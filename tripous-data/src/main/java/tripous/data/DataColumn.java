@@ -10,16 +10,149 @@ package tripous.data;
 
 import java.util.Objects;
 
-/** Describes a named column and the Java type of its values. */
-public record DataColumn<T>(String name, Class<T> type) {
+/** Describes the schema of a typed column. */
+public final class DataColumn<T> {
+    private String name = "";
+    private Class<T> type;
+    private String caption;
+    private T defaultValue;
+    private int maxLength = -1;
+    private boolean unique;
+    private boolean registered;
 
     //  ● Construction
-    /** Creates a column and validates its name and type. */
-    public DataColumn {
+    /** Creates a column whose name and type must be set before registration. */
+    public DataColumn() {
+    }
+    /** Creates a named column with the specified type. */
+    public DataColumn(String name, Class<T> type) {
+        this(name, type, null, null, -1);
+    }
+    /** Creates a typed column with a custom caption. */
+    public DataColumn(String name, Class<T> type, String caption) {
+        this(name, type, caption, null, -1);
+    }
+    /** Creates and configures a typed column. */
+    public DataColumn(String name, Class<T> type, String caption, T defaultValue, int maxLength) {
+        setName(name);
+        setType(type);
+        setCaption(caption);
+        setMaxLength(maxLength);
+        setDefaultValue(defaultValue);
+    }
+
+    //  ● Schema
+    /** Returns the column name. */
+    public String name() {
+        return name;
+    }
+    /** Sets the name before the column is registered. */
+    public void setName(String name) {
+        requireConfigurable();
         Objects.requireNonNull(name, "name");
+        if (name.isBlank()) {
+            throw new IllegalArgumentException("A column needs a name");
+        }
+        this.name = name;
+    }
+    /** Returns the value type, or null before it has been configured. */
+    public Class<T> type() {
+        return type;
+    }
+    /** Sets the value type before the column is registered. */
+    public void setType(Class<T> type) {
+        requireConfigurable();
         Objects.requireNonNull(type, "type");
-        if (name.isBlank() || type.isPrimitive()) {
-            throw new IllegalArgumentException("A column needs a name and a reference type");
+        if (type.isPrimitive()) {
+            throw new IllegalArgumentException("A column needs a reference type");
+        }
+        validateMaxLength(type, maxLength);
+        type.cast(defaultValue);
+        this.type = type;
+    }
+    /** Returns the maximum text length, or -1 for no limit. */
+    public int maxLength() {
+        return maxLength;
+    }
+    /** Sets the text length limit before the column is registered. */
+    public void setMaxLength(int maxLength) {
+        requireConfigurable();
+        validateMaxLength(type, maxLength);
+        validateLength(defaultValue, maxLength);
+        this.maxLength = maxLength;
+    }
+    /** Reports whether active rows must have distinct values in this column. */
+    public boolean unique() {
+        return unique;
+    }
+    /** Sets the uniqueness requirement before the column is registered. */
+    public void setUnique(boolean unique) {
+        requireConfigurable();
+        this.unique = unique;
+    }
+
+    //  ● Caption and defaults
+    /** Returns the caption, falling back to the column name. */
+    public String caption() {
+        return Objects.requireNonNullElse(caption, name);
+    }
+    /** Sets the caption. Null restores the column name as the caption. */
+    public void setCaption(String caption) {
+        this.caption = caption;
+    }
+    /** Returns the default value used for new empty rows. */
+    public T defaultValue() {
+        return defaultValue;
+    }
+    /** Sets the default value for future new empty rows. */
+    public void setDefaultValue(T defaultValue) {
+        this.defaultValue = defaultValue == null ? null : validateValue(defaultValue);
+    }
+
+    //  ● Table registration
+    /** Requires a complete schema before using the column in a table. */
+    void validateSchema() {
+        if (name.isBlank() || type == null) {
+            throw new IllegalStateException("Set the column name and type before adding it to a table");
+        }
+    }
+    /** Freezes the schema properties used to store and locate row values. */
+    void register() {
+        registered = true;
+    }
+    /** Copies the column settings for a separate table. */
+    DataColumn<T> copy() {
+        DataColumn<T> col = new DataColumn<>(name, type, caption, defaultValue, maxLength);
+        col.setUnique(unique);
+        return col;
+    }
+    /** Prevents schema edits once the column has been used in a table. */
+    private void requireConfigurable() {
+        if (registered) {
+            throw new IllegalStateException("Column schema is fixed after registration");
+        }
+    }
+
+    //  ● Value validation
+    /** Checks whether the value fits this column's type and text length. */
+    T validateValue(Object value) {
+        if (type == null) {
+            throw new IllegalStateException("Set the column type before assigning a value");
+        }
+        T checkedValue = type.cast(value);
+        validateLength(checkedValue, maxLength);
+        return checkedValue;
+    }
+    /** Validates the length limit for the configured type. */
+    private static void validateMaxLength(Class<?> type, int maxLength) {
+        if (maxLength < -1 || (maxLength >= 0 && type != String.class)) {
+            throw new IllegalArgumentException("A maximum length can only be set on a text column");
+        }
+    }
+    /** Validates the length of a text value. */
+    private void validateLength(Object value, int maxLength) {
+        if (maxLength >= 0 && value instanceof String text && text.length() > maxLength) {
+            throw new IllegalArgumentException("Value exceeds the maximum length for column: " + name);
         }
     }
 }

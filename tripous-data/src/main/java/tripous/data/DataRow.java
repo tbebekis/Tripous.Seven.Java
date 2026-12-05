@@ -9,20 +9,34 @@
 package tripous.data;
 
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /** A row whose values follow the column order of its table. */
 public final class DataRow {
     private final DataTable tbl;
+    private long insertionOrder;
+    private List<DataColumn<?>> detachedColumns;
     private Object[] values;
+    private Object[] originalValues;
     private DataRowState state;
 
     //  ● Construction
     /** Creates a row with a copy of the supplied values. */
-    DataRow(DataTable tbl, Object[] values, DataRowState state) {
+    DataRow(DataTable tbl, Object[] values, DataRowState state, long insertionOrder) {
         this.tbl = tbl;
+        this.insertionOrder = insertionOrder;
         this.values = values.clone();
         this.state = state;
+        if (state == DataRowState.Detached) {
+            detachedColumns = tbl.columns();
+        }
+        if (state == DataRowState.Unchanged) {
+            originalValues = values.clone();
+        }
     }
 
     //  ● Row state
@@ -30,32 +44,241 @@ public final class DataRow {
     public DataRowState state() {
         return state;
     }
+    /** Removes this row from its table if it is active. */
+    public boolean remove() {
+        return tbl.deleteRow(this);
+    }
+    /** Returns the stable table order assigned when the row was created. */
+    long insertionOrder() {
+        return insertionOrder;
+    }
+    /** Detaches a newly added row or marks an existing row as deleted. */
+    void markRemoved() {
+        if (state == DataRowState.Added) {
+            detach();
+        } else {
+            state = DataRowState.Deleted;
+        }
+    }
+    /** Attaches a detached row whose schema still matches the owning table. */
+    void attach(DataTable owner, long order) {
+        if (tbl != owner || state != DataRowState.Detached || detachedColumns.size() != tbl.columnCount()) {
+            throw new IllegalArgumentException("Expected a detached row with the current table schema");
+        }
+        for (int index = 0; index < detachedColumns.size(); index++) {
+            DataColumn<?> previous = detachedColumns.get(index);
+            DataColumn<?> current = tbl.columnAt(index);
+            if (!previous.name().equals(current.name()) || previous.type() != current.type()) {
+                throw new IllegalArgumentException("Expected a detached row with the current table schema");
+            }
+            current.validateValue(values[index]);
+        }
+        tbl.validateUniqueValues(this, values);
+        detachedColumns = null;
+        insertionOrder = order;
+        state = DataRowState.Added;
+    }
+
+    //  ● Change tracking
+    /** Accepts this row's pending changes in its owning table. */
+    public void acceptChanges() {
+        tbl.acceptRowChanges(this);
+    }
+    /** Makes the current values the baseline for subsequent edits. */
+    void acceptValues() {
+        originalValues = values.clone();
+        state = DataRowState.Unchanged;
+    }
+    /** Restores the baseline values and marks the row unchanged. */
+    void restoreValues() {
+        values = originalValues.clone();
+        state = DataRowState.Unchanged;
+    }
+    /** Detaches this row and preserves the schema needed to read its values. */
+    void detach() {
+        detachedColumns = tbl.columns();
+        originalValues = null;
+        state = DataRowState.Detached;
+    }
+    /** Copies values, baseline, and state for another table with the same schema. */
+    DataRow copyFor(DataTable owner) {
+        DataRow copy = new DataRow(owner, values, state, insertionOrder);
+        copy.originalValues = originalValues == null ? null : originalValues.clone();
+        return copy;
+    }
+
+    //  ● Object projection
+    /** Returns the current values as a property map in column order. */
+    public Map<String, Object> toObject() {
+        List<DataColumn<?>> schema = schema();
+        Map<String, Object> properties = new LinkedHashMap<>();
+        for (int index = 0; index < schema.size(); index++) {
+            properties.put(schema.get(index).name(), get(index));
+        }
+        return properties;
+    }
+    /** Applies matching properties as edits. Omitted properties retain their values. */
+    public void fromObject(Map<String, ?> properties) {
+        fromObject(properties, Set.of());
+    }
+    /** Applies matching properties except for the named exclusions. */
+    public void fromObject(Map<String, ?> properties, Set<String> excludedColumns) {
+        requireEditable();
+        Objects.requireNonNull(properties, "properties");
+        Objects.requireNonNull(excludedColumns, "excludedColumns");
+        List<DataColumn<?>> schema = schema();
+        Object[] updated = values.clone();
+        for (int index = 0; index < schema.size(); index++) {
+            DataColumn<?> col = schema.get(index);
+            String name = col.name();
+            if (!excludedColumns.contains(name) && properties.containsKey(name)) {
+                updated[index] = col.validateValue(properties.get(name));
+            }
+        }
+        if (!Arrays.equals(values, updated)) {
+            if (state != DataRowState.Detached) {
+                tbl.validateUniqueValues(this, updated);
+            }
+            values = updated;
+            valuesChanged(null, null, null);
+        }
+    }
+    /** Copies values from columns with matching names. */
+    public void copyFromRow(DataRow row) {
+        copyFromRow(row, Set.of());
+    }
+    /** Copies matching columns by name, except for the named exclusions. */
+    public void copyFromRow(DataRow row, Set<String> excludedColumns) {
+        fromObject(row.toObject(), excludedColumns);
+    }
 
     //  ● Schema updates
-    /** Appends a null value for a newly added column. */
-    void appendColumn() {
-        values = Arrays.copyOf(values, values.length + 1);
+    /** Inserts a null value at the new column position in both versions. */
+    void insertColumn(int index) {
+        values = insertValue(values, index);
+        if (originalValues != null) {
+            originalValues = insertValue(originalValues, index);
+        }
+    }
+    /** Removes the column position from both versions. */
+    void removeColumn(int index) {
+        values = removeValue(values, index);
+        if (originalValues != null) {
+            originalValues = removeValue(originalValues, index);
+        }
+    }
+    /** Inserts a null into a value array. */
+    private static Object[] insertValue(Object[] source, int index) {
+        Object[] result = Arrays.copyOf(source, source.length + 1);
+        System.arraycopy(source, index, result, index + 1, source.length - index);
+        result[index] = null;
+        return result;
+    }
+    /** Removes a position from a value array. */
+    private static Object[] removeValue(Object[] source, int index) {
+        Object[] result = Arrays.copyOf(source, source.length - 1);
+        System.arraycopy(source, index + 1, result, index, source.length - index - 1);
+        return result;
     }
 
     //  ● Field values
+    /** Returns the value at the specified column position. */
+    public Object get(int index) {
+        return values[index];
+    }
     /** Returns the value of the named column. */
     public Object get(String columnName) {
-        return values[tbl.columnIndex(columnName)];
+        return get(columnIndex(columnName));
     }
     /** Returns the value of the column using its declared type. */
     public <T> T get(DataColumn<T> col) {
-        return col.type().cast(values[tbl.columnIndex(col)]);
+        return col.type().cast(get(columnIndex(col)));
     }
-    /** Sets a field value and notifies the table when the value changes. */
-    public <T> void set(DataColumn<T> col, T value) {
-        int index = tbl.columnIndex(col);
-        T checkedValue = col.type().cast(value);
-        if (!Objects.equals(values[index], checkedValue)) {
-            values[index] = checkedValue;
-            if (state == DataRowState.Unchanged) {
-                state = DataRowState.Modified;
-            }
-            tbl.changed();
+    /** Returns the fallback when the column value is null. */
+    public <T> T get(DataColumn<T> col, T fallback) {
+        T value = get(col);
+        return value == null ? fallback : value;
+    }
+    /** Returns the baseline value. Added and detached rows have no baseline. */
+    public <T> T getOriginal(DataColumn<T> col) {
+        if (originalValues == null) {
+            throw new IllegalStateException("Row has no original values");
         }
+        return col.type().cast(originalValues[tbl.columnIndex(col)]);
+    }
+    /** Sets a typed column value. */
+    public <T> void set(DataColumn<T> col, T value) {
+        set(columnIndex(col), value);
+    }
+    /** Sets a column value by name. */
+    public void set(String columnName, Object value) {
+        set(columnIndex(columnName), value);
+    }
+    /** Sets a column value by position and checks its declared type. */
+    public void set(int index, Object value) {
+        requireEditable();
+        DataColumn<?> col = detachedColumns == null ? tbl.columnAt(index) : detachedColumns.get(index);
+        Object checkedValue = col.validateValue(value);
+        Object previous = values[index];
+        if (!Objects.equals(previous, checkedValue)) {
+            if (state != DataRowState.Detached) {
+                tbl.validateUniqueValue(this, index, checkedValue);
+            }
+            values[index] = checkedValue;
+            valuesChanged(col, previous, checkedValue);
+        }
+    }
+    /** Reports whether the named column has a null value. */
+    public boolean isNull(String columnName) {
+        return get(columnName) == null;
+    }
+    /** Reports whether the named column has a null or blank string value. */
+    public boolean isNullOrEmpty(String columnName) {
+        Object value = get(columnName);
+        return value == null || value instanceof String text && text.isBlank();
+    }
+
+    //  ● Internal value handling
+    /** Updates the row state and notifies the table after an edit. */
+    private void valuesChanged(DataColumn<?> col, Object oldValue, Object newValue) {
+        if (state == DataRowState.Unchanged) {
+            state = DataRowState.Modified;
+        }
+        if (state != DataRowState.Detached) {
+            tbl.changed(DataTableEvent.Kind.RowModified, this, col, oldValue, newValue);
+        }
+    }
+    /** Rejects attempts to edit deleted rows. */
+    private void requireEditable() {
+        if (state == DataRowState.Deleted) {
+            throw new IllegalStateException("Cannot edit a deleted row");
+        }
+    }
+    /** Returns the schema that matches the row's stored values. */
+    private List<DataColumn<?>> schema() {
+        return detachedColumns == null ? tbl.columns() : detachedColumns;
+    }
+    /** Resolves a name against the current or detached schema. */
+    private int columnIndex(String name) {
+        if (detachedColumns == null) {
+            return tbl.columnIndex(name);
+        }
+        for (int index = 0; index < detachedColumns.size(); index++) {
+            if (detachedColumns.get(index).name().equals(name)) {
+                return index;
+            }
+        }
+        throw new IllegalArgumentException("Unknown column: " + name);
+    }
+    /** Resolves a typed column against the row's current or detached schema. */
+    private int columnIndex(DataColumn<?> col) {
+        if (detachedColumns == null) {
+            return tbl.columnIndex(col);
+        }
+        int index = columnIndex(col.name());
+        if (detachedColumns.get(index).type() != col.type()) {
+            throw new IllegalArgumentException("Column type does not match: " + col.name());
+        }
+        return index;
     }
 }

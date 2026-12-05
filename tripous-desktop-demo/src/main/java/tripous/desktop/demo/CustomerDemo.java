@@ -17,11 +17,13 @@ import javafx.beans.property.SimpleLongProperty;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.geometry.Insets;
 import javafx.scene.Scene;
+import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
 import javafx.scene.control.cell.TextFieldTableCell;
+import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 import tripous.data.DataColumn;
@@ -29,14 +31,15 @@ import tripous.data.DataRow;
 import tripous.data.DataSource;
 import tripous.data.DataTable;
 
-/** Demonstrates filtering, editing, and sorting customers through a shared data source. */
+/** Demonstrates filtering, editing, sorting, and deleting customers. */
 public class CustomerDemo extends Application {
-    private static final DataColumn<Long> colId = new DataColumn<>("Id", Long.class);
+    private static final DataColumn<Long> colId = new DataColumn<>("Id", Long.class, "ID");
     private static final DataColumn<String> colName = new DataColumn<>("Name", String.class);
 
     private final TableView<DataRow> grid = new TableView<>();
     private final TextField edtId = new TextField();
     private final TextField edtName = new TextField();
+    private final Button btnDelete = new Button("Delete selected customer");
     private DataSource DS;
     private boolean refreshing;
 
@@ -62,6 +65,18 @@ public class CustomerDemo extends Application {
                 row.set(colName, edtName.getText());
             }
         });
+        btnDelete.setOnAction(event -> tblCustomers.deleteRow(DS.current()));
+        Button btnAccept = new Button("Accept changes");
+        Button btnRevert = new Button("Revert changes");
+        btnAccept.setOnAction(event -> tblCustomers.acceptChanges());
+        btnRevert.setOnAction(event -> tblCustomers.rejectChanges());
+        btnAccept.setDisable(true);
+        btnRevert.setDisable(true);
+        DS.addChangeListener(() -> {
+            boolean hasChanges = tblCustomers.hasChanges();
+            btnAccept.setDisable(!hasChanges);
+            btnRevert.setDisable(!hasChanges);
+        });
         DS.addChangeListener(this::refresh);
         refresh();
 
@@ -69,14 +84,15 @@ public class CustomerDemo extends Application {
         Label lblFilter = new Label("Filter by name");
         lblFilter.setLabelFor(edtFilter);
         edtFilter.textProperty().addListener((observable, previous, text) -> filterCustomers(text));
-        Label lblId = new Label("ID");
+        Label lblId = new Label(colId.caption());
         lblId.setLabelFor(edtId);
-        Label lblName = new Label("Name (Enter to apply)");
+        Label lblName = new Label(colName.caption() + " (Enter to apply)");
         lblName.setLabelFor(edtName);
-        VBox content = new VBox(8, lblFilter, edtFilter, grid, lblId, edtId, lblName, edtName);
+        HBox actions = new HBox(8, btnDelete, btnAccept, btnRevert);
+        VBox content = new VBox(8, lblFilter, edtFilter, grid, lblId, edtId, lblName, edtName, actions);
         content.setPadding(new Insets(16));
         stage.setTitle("Tripous.Seven — Customers");
-        stage.setScene(new Scene(content, 440, 390));
+        stage.setScene(new Scene(content, 440, 430));
         stage.show();
     }
 
@@ -93,11 +109,11 @@ public class CustomerDemo extends Application {
     //  ● Grid binding
     /** Connects grid columns, sorting, editing, and selection to the data source. */
     private void configureGrid() {
-        TableColumn<DataRow, Number> colGridId = new TableColumn<>("ID");
+        TableColumn<DataRow, Number> colGridId = new TableColumn<>(colId.caption());
         colGridId.setCellValueFactory(cell -> new SimpleLongProperty(cell.getValue().get(colId)));
         colGridId.setEditable(false);
 
-        TableColumn<DataRow, String> colGridName = new TableColumn<>("Name");
+        TableColumn<DataRow, String> colGridName = new TableColumn<>(colName.caption());
         colGridName.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().get(colName)));
         colGridName.setCellFactory(TextFieldTableCell.forTableColumn());
         colGridName.setOnEditCommit(event -> event.getRowValue().set(colName, event.getNewValue()));
@@ -128,6 +144,7 @@ public class CustomerDemo extends Application {
             edtId.setText(row == null ? "" : row.get(colId).toString());
             edtName.setText(row == null ? "" : row.get(colName));
             edtName.setDisable(row == null);
+            btnDelete.setDisable(row == null);
             grid.refresh();
         } finally {
             refreshing = false;
