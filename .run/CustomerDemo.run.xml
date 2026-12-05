@@ -1,0 +1,11 @@
+<component name="ProjectRunConfigurationManager">
+    <configuration default="false" name="Customer Demo" type="Application" factoryName="Application">
+        <option name="MAIN_CLASS_NAME" value="tripous.desktop.demo.CustomerDemoLauncher" />
+        <module name="tripous-desktop-demo" />
+        <option name="VM_PARAMETERS" value="--enable-native-access=javafx.graphics" />
+        <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
+        <method v="2">
+            <option name="Make" enabled="true" />
+        </method>
+    </configuration>
+</component>
