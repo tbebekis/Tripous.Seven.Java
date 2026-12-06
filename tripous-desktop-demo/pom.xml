@@ -12,13 +12,8 @@
     <dependencies>
         <dependency>
             <groupId>tripous</groupId>
-            <artifactId>tripous-data</artifactId>
+            <artifactId>tripous-desktop-fx</artifactId>
             <version>${project.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.openjfx</groupId>
-            <artifactId>javafx-controls</artifactId>
-            <version>${javafx.version}</version>
         </dependency>
     </dependencies>
 

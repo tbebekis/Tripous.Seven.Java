@@ -24,6 +24,59 @@ public final class DataRow {
     private Object[] originalValues;
     private DataRowState state;
 
+    //  ● Private methods
+    /** Inserts a null into a value array. */
+    private static Object[] insertValue(Object[] source, int index) {
+        Object[] result = Arrays.copyOf(source, source.length + 1);
+        System.arraycopy(source, index, result, index + 1, source.length - index);
+        result[index] = null;
+        return result;
+    }
+    /** Removes a position from a value array. */
+    private static Object[] removeValue(Object[] source, int index) {
+        Object[] result = Arrays.copyOf(source, source.length - 1);
+        System.arraycopy(source, index + 1, result, index, source.length - index - 1);
+        return result;
+    }
+    /** Updates the row state and notifies the table after an edit. */
+    private void valuesChanged(DataColumn<?> col, Object oldValue, Object newValue) {
+        if (state == DataRowState.Unchanged) {
+            state = DataRowState.Modified;
+        }
+        if (state != DataRowState.Detached) {
+            tbl.changed(DataTableEvent.Kind.RowModified, this, col, oldValue, newValue);
+        }
+    }
+    /** Rejects attempts to edit deleted rows. */
+    private void requireEditable() {
+        if (state == DataRowState.Deleted) {
+            throw new IllegalStateException("Cannot edit a deleted row");
+        }
+    }
+    /** Returns the schema that matches the row's stored values. */
+    private List<DataColumn<?>> schema() {
+        return detachedColumns == null ? tbl.columns() : detachedColumns;
+    }
+    /** Resolves a name against the current or detached schema. */
+    private int columnIndex(String name) {
+        int index = indexOfColumn(name);
+        if (index < 0) {
+            throw new IllegalArgumentException("Unknown column: " + name);
+        }
+        return index;
+    }
+    /** Resolves a typed column against the row's current or detached schema. */
+    private int columnIndex(DataColumn<?> col) {
+        if (detachedColumns == null) {
+            return tbl.columnIndex(col);
+        }
+        int index = columnIndex(col.name());
+        if (detachedColumns.get(index).type() != col.type()) {
+            throw new IllegalArgumentException("Column type does not match: " + col.name());
+        }
+        return index;
+    }
+
     //  ● Construction
     /** Creates a row with a copy of the supplied values. */
     DataRow(DataTable tbl, Object[] values, DataRowState state, long insertionOrder) {
@@ -40,6 +93,10 @@ public final class DataRow {
     }
 
     //  ● Row state
+    /** Returns the table that created this row, including while it is detached. */
+    public DataTable table() {
+        return tbl;
+    }
     /** Returns the current change state of the row. */
     public DataRowState state() {
         return state;
@@ -68,7 +125,7 @@ public final class DataRow {
         for (int index = 0; index < detachedColumns.size(); index++) {
             DataColumn<?> previous = detachedColumns.get(index);
             DataColumn<?> current = tbl.columnAt(index);
-            if (!previous.name().equals(current.name()) || previous.type() != current.type()) {
+            if (!previous.name().equalsIgnoreCase(current.name()) || previous.type() != current.type()) {
                 throw new IllegalArgumentException("Expected a detached row with the current table schema");
             }
             current.validateValue(values[index]);
@@ -124,15 +181,15 @@ public final class DataRow {
     /** Applies matching properties except for the named exclusions. */
     public void fromObject(Map<String, ?> properties, Set<String> excludedColumns) {
         requireEditable();
-        Objects.requireNonNull(properties, "properties");
+        Map<String, Object> namedValues = DataTable.indexProperties(properties);
         Objects.requireNonNull(excludedColumns, "excludedColumns");
         List<DataColumn<?>> schema = schema();
         Object[] updated = values.clone();
         for (int index = 0; index < schema.size(); index++) {
             DataColumn<?> col = schema.get(index);
             String name = col.name();
-            if (!excludedColumns.contains(name) && properties.containsKey(name)) {
-                updated[index] = col.validateValue(properties.get(name));
+            if (namedValues.containsKey(name) && excludedColumns.stream().noneMatch(name::equalsIgnoreCase)) {
+                updated[index] = col.validateValue(namedValues.get(name));
             }
         }
         if (!Arrays.equals(values, updated)) {
@@ -166,19 +223,6 @@ public final class DataRow {
         if (originalValues != null) {
             originalValues = removeValue(originalValues, index);
         }
-    }
-    /** Inserts a null into a value array. */
-    private static Object[] insertValue(Object[] source, int index) {
-        Object[] result = Arrays.copyOf(source, source.length + 1);
-        System.arraycopy(source, index, result, index + 1, source.length - index);
-        result[index] = null;
-        return result;
-    }
-    /** Removes a position from a value array. */
-    private static Object[] removeValue(Object[] source, int index) {
-        Object[] result = Arrays.copyOf(source, source.length - 1);
-        System.arraycopy(source, index + 1, result, index, source.length - index - 1);
-        return result;
     }
 
     //  ● Field values
@@ -238,47 +282,54 @@ public final class DataRow {
         return value == null || value instanceof String text && text.isBlank();
     }
 
-    //  ● Internal value handling
-    /** Updates the row state and notifies the table after an edit. */
-    private void valuesChanged(DataColumn<?> col, Object oldValue, Object newValue) {
-        if (state == DataRowState.Unchanged) {
-            state = DataRowState.Modified;
-        }
-        if (state != DataRowState.Detached) {
-            tbl.changed(DataTableEvent.Kind.RowModified, this, col, oldValue, newValue);
-        }
-    }
-    /** Rejects attempts to edit deleted rows. */
-    private void requireEditable() {
-        if (state == DataRowState.Deleted) {
-            throw new IllegalStateException("Cannot edit a deleted row");
-        }
-    }
-    /** Returns the schema that matches the row's stored values. */
-    private List<DataColumn<?>> schema() {
-        return detachedColumns == null ? tbl.columns() : detachedColumns;
-    }
-    /** Resolves a name against the current or detached schema. */
-    private int columnIndex(String name) {
+    //  ● Column lookup
+    /** Returns the position of the named column ignoring case, or -1. */
+    public int indexOfColumn(String name) {
         if (detachedColumns == null) {
-            return tbl.columnIndex(name);
+            return tbl.indexOfColumn(name);
         }
         for (int index = 0; index < detachedColumns.size(); index++) {
-            if (detachedColumns.get(index).name().equals(name)) {
+            if (detachedColumns.get(index).name().equalsIgnoreCase(name)) {
                 return index;
             }
         }
-        throw new IllegalArgumentException("Unknown column: " + name);
+        return -1;
     }
-    /** Resolves a typed column against the row's current or detached schema. */
-    private int columnIndex(DataColumn<?> col) {
-        if (detachedColumns == null) {
-            return tbl.columnIndex(col);
-        }
-        int index = columnIndex(col.name());
-        if (detachedColumns.get(index).type() != col.type()) {
-            throw new IllegalArgumentException("Column type does not match: " + col.name());
-        }
-        return index;
+    /** Returns the column position if valid for this row, or -1. */
+    public int indexOfColumn(int index) {
+        return index >= 0 && index < values.length ? index : -1;
     }
+    /** Returns the position of this exact column instance, or -1. */
+    public int indexOfColumn(DataColumn<?> col) {
+        int index = col == null ? -1 : indexOfColumn(col.name());
+        return index >= 0 && findColumn(index) == col ? index : -1;
+    }
+    /** Reports whether the named column exists in this row's schema. */
+    public boolean containsColumn(String name) {
+        return indexOfColumn(name) >= 0;
+    }
+    /** Reports whether a column exists at the given position. */
+    public boolean containsColumn(int index) {
+        return indexOfColumn(index) >= 0;
+    }
+    /** Reports whether this exact column instance belongs to the row's schema. */
+    public boolean containsColumn(DataColumn<?> col) {
+        return indexOfColumn(col) >= 0;
+    }
+    /** Returns the named column, or null if absent. */
+    public DataColumn<?> findColumn(String name) {
+        return findColumn(indexOfColumn(name));
+    }
+    /** Returns the column at the given position, or null if absent. */
+    public DataColumn<?> findColumn(int index) {
+        if (!containsColumn(index)) {
+            return null;
+        }
+        return detachedColumns == null ? tbl.columnAt(index) : detachedColumns.get(index);
+    }
+    /** Returns the supplied column if it belongs to the row's schema, or null. */
+    public DataColumn<?> findColumn(DataColumn<?> col) {
+        return containsColumn(col) ? col : null;
+    }
+
 }

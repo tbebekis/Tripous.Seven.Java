@@ -8,8 +8,7 @@
 
 /** JavaFX demo for the Tripous data model. */
 module tripous.desktop.demo {
-    requires javafx.controls;
-    requires tripous.data;
+    requires tripous.desktop.fx;
 
     exports tripous.desktop.demo to javafx.graphics;
 }

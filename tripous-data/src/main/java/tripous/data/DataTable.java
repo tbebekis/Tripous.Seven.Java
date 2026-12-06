@@ -16,12 +16,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Consumer;
 
 /** Holds typed columns and rows independently of a UI toolkit. */
 public class DataTable {
+    private DataSet dataSet;
     private final List<DataColumn<?>> columns = new ArrayList<>();
-    private final Map<String, Integer> columnIndexes = new LinkedHashMap<>();
+    private final Map<String, Integer> columnIndexes = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private final List<DataRow> rows = new ArrayList<>();
     private final List<DataRow> deletedRows = new ArrayList<>();
     private final List<Runnable> listeners = new ArrayList<>();
@@ -35,12 +37,154 @@ public class DataTable {
     private int batchDepth;
     private boolean batchChanged;
 
+    //  ● Private methods
+    /** Adds a column and extends existing rows before the caller notifies listeners. */
+    private void appendColumn(DataColumn<?> col) {
+        insertColumn(columns.size(), col);
+    }
+    /** Inserts a validated column and updates the row layouts. */
+    private void insertColumn(int index, DataColumn<?> col) {
+        Objects.requireNonNull(col, "column");
+        col.validateSchema();
+        if (containsColumn(col.name())) {
+            throw new IllegalArgumentException("Duplicate column: " + col.name());
+        }
+        if (col.unique() && (rows.size() > 1 || baselineRows().size() > 1)) {
+            throw duplicateValue(col, null);
+        }
+        Objects.checkIndex(index, columns.size() + 1);
+        col.register(this);
+        columns.add(index, col);
+        rebuildColumnIndexes();
+        rows.forEach(row -> row.insertColumn(index));
+        deletedRows.forEach(row -> row.insertColumn(index));
+    }
+    /** Rebuilds the name index after a schema change. */
+    private void rebuildColumnIndexes() {
+        columnIndexes.clear();
+        for (int index = 0; index < columns.size(); index++) {
+            columnIndexes.put(columns.get(index).name(), index);
+        }
+    }
+    /** Reads and validates a property map in schema order. */
+    private static Object[] readValues(List<DataColumn<?>> schema, Map<String, ?> properties) {
+        Map<String, Object> namedValues = indexProperties(properties);
+        Object[] values = new Object[schema.size()];
+        for (int index = 0; index < schema.size(); index++) {
+            DataColumn<?> col = schema.get(index);
+            values[index] = col.validateValue(namedValues.get(col.name()));
+        }
+        return values;
+    }
+    /** Creates a detached row and publishes its creation without refreshing views. */
+    private DataRow createDetachedRow(Object[] values) {
+        DataRow row = new DataRow(this, values, DataRowState.Detached, 0);
+        if (!isBatch()) {
+            notifyTableListeners(new DataTableEvent(this, DataTableEvent.Kind.RowCreated, row, null, null, null));
+        }
+        return row;
+    }
+    /** Detaches existing rows and clears the internal collections. */
+    private void resetContents() {
+        resetRows();
+        columns.forEach(DataColumn::unregister);
+        columns.clear();
+        columnIndexes.clear();
+    }
+    /** Detaches all stored rows and resets their insertion order. */
+    private void resetRows() {
+        rows.forEach(DataRow::detach);
+        deletedRows.forEach(DataRow::detach);
+        rows.clear();
+        deletedRows.clear();
+        nextInsertionOrder = 0;
+    }
+    /** Notifies a snapshot of the detailed listeners. */
+    private void notifyTableListeners(DataTableEvent event) {
+        List.copyOf(tableListeners).forEach(listener -> listener.accept(event));
+    }
+    /** Validates and appends a row, then notifies the table listeners. */
+    private DataRow appendRow(DataRowState state, Object[] values) {
+        validateValues(values);
+        validateUniqueValues(null, values);
+        if (state == DataRowState.Unchanged) {
+            for (int index = 0; index < columns.size(); index++) {
+                DataColumn<?> col = columns.get(index);
+                if (col.unique()) {
+                    validateBaselineValue(null, col, values[index]);
+                }
+            }
+        }
+        DataRow row = new DataRow(this, values, state, nextInsertionOrder++);
+        rows.add(row);
+        changed(DataTableEvent.Kind.RowAdded, row, null, null, null);
+        return row;
+    }
+    /** Validates the number and types of the supplied column values. */
+    private void validateValues(Object[] values) {
+        if (values.length != columns.size()) {
+            throw new IllegalArgumentException("Expected " + columns.size() + " column values");
+        }
+        for (int index = 0; index < values.length; index++) {
+            columns.get(index).validateValue(values[index]);
+        }
+    }
+    /** Returns the rows that would remain after rejecting pending changes. */
+    private List<DataRow> baselineRows() {
+        List<DataRow> baseline = new ArrayList<>(deletedRows);
+        for (DataRow row : rows) {
+            if (row.state() != DataRowState.Added) {
+                baseline.add(row);
+            }
+        }
+        return baseline;
+    }
+    /** Checks a proposed baseline value against the other original values. */
+    private void validateBaselineValue(DataRow row, DataColumn<?> col, Object value) {
+        for (DataRow existing : baselineRows()) {
+            if (existing != row && Objects.equals(existing.getOriginal(col), value)) {
+                throw duplicateValue(col, value);
+            }
+        }
+    }
+    /** Checks a batch against the existing active or baseline values. */
+    private void validateUniqueRows(List<DataRow> existing, List<DataRow> incoming, boolean baseline) {
+        for (int index = 0; index < columns.size(); index++) {
+            DataColumn<?> col = columns.get(index);
+            if (!col.unique()) {
+                continue;
+            }
+            Set<Object> values = new HashSet<>();
+            for (DataRow row : existing) {
+                values.add(baseline ? row.getOriginal(col) : row.get(index));
+            }
+            for (DataRow row : incoming) {
+                Object value = row.get(index);
+                if (!values.add(value)) {
+                    throw duplicateValue(col, value);
+                }
+            }
+        }
+    }
+    /** Creates the error for a duplicate value in a unique column. */
+    private IllegalArgumentException duplicateValue(DataColumn<?> col, Object value) {
+        return new IllegalArgumentException("Duplicate value in column " + col.name() + ": " + value);
+    }
+
     //  ● Construction
     /** Creates a table with no columns or rows. */
     public DataTable() {
     }
 
     //  ● Table metadata
+    /** Returns the containing data set, or null when the table stands alone. */
+    public DataSet dataSet() {
+        return dataSet;
+    }
+    /** Updates membership on behalf of the containing data set. */
+    void setDataSet(DataSet dataSet) {
+        this.dataSet = dataSet;
+    }
     /** Returns the table name. */
     public String name() {
         return name;
@@ -49,6 +193,9 @@ public class DataTable {
     public void setName(String name) {
         String newName = Objects.requireNonNullElse(name, "");
         if (!this.name.equals(newName)) {
+            if (dataSet != null) {
+                dataSet.validateTableName(this, newName);
+            }
             String previousName = this.name;
             this.name = newName;
             changed(DataTableEvent.Kind.NameChanged, null, null, previousName, newName);
@@ -133,38 +280,12 @@ public class DataTable {
             return false;
         }
         DataColumn<?> col = columns.remove(index);
+        col.unregister();
         rebuildColumnIndexes();
         rows.forEach(row -> row.removeColumn(index));
         deletedRows.forEach(row -> row.removeColumn(index));
         changed(DataTableEvent.Kind.ColumnRemoved, null, col, null, null);
         return true;
-    }
-    /** Adds a column and extends existing rows before the caller notifies listeners. */
-    private void appendColumn(DataColumn<?> col) {
-        insertColumn(columns.size(), col);
-    }
-    /** Inserts a validated column and updates the row layouts. */
-    private void insertColumn(int index, DataColumn<?> col) {
-        Objects.requireNonNull(col, "column");
-        col.validateSchema();
-        if (containsColumn(col.name())) {
-            throw new IllegalArgumentException("Duplicate column: " + col.name());
-        }
-        if (col.unique() && (rows.size() > 1 || baselineRows().size() > 1)) {
-            throw duplicateValue(col, null);
-        }
-        columns.add(index, col);
-        col.register();
-        rebuildColumnIndexes();
-        rows.forEach(row -> row.insertColumn(index));
-        deletedRows.forEach(row -> row.insertColumn(index));
-    }
-    /** Rebuilds the name index after a schema change. */
-    private void rebuildColumnIndexes() {
-        columnIndexes.clear();
-        for (int index = 0; index < columns.size(); index++) {
-            columnIndexes.put(columns.get(index).name(), index);
-        }
     }
 
     //  ● List loading
@@ -232,15 +353,17 @@ public class DataTable {
             changed();
         }
     }
-    /** Reads and validates a property map in schema order. */
-    private static Object[] readValues(List<DataColumn<?>> schema, Map<String, ?> properties) {
+    /** Indexes property names without case distinctions and rejects ambiguous names. */
+    static Map<String, Object> indexProperties(Map<String, ?> properties) {
         Objects.requireNonNull(properties, "source row");
-        Object[] values = new Object[schema.size()];
-        for (int index = 0; index < schema.size(); index++) {
-            DataColumn<?> col = schema.get(index);
-            values[index] = col.validateValue(properties.get(col.name()));
-        }
-        return values;
+        Map<String, Object> indexed = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        properties.forEach((name, value) -> {
+            if (indexed.containsKey(name)) {
+                throw new IllegalArgumentException("Duplicate property name: " + name);
+            }
+            indexed.put(name, value);
+        });
+        return indexed;
     }
 
     //  ● Table contents
@@ -279,14 +402,6 @@ public class DataTable {
     public DataRow newRow(Object... values) {
         validateValues(values);
         return createDetachedRow(values);
-    }
-    /** Creates a detached row and publishes its creation without refreshing views. */
-    private DataRow createDetachedRow(Object[] values) {
-        DataRow row = new DataRow(this, values, DataRowState.Detached, 0);
-        if (!isBatch()) {
-            notifyTableListeners(new DataTableEvent(this, DataTableEvent.Kind.RowCreated, row, null, null, null));
-        }
-        return row;
     }
     /** Adds a detached row created for this table. */
     public DataRow addRow(DataRow row) {
@@ -345,20 +460,6 @@ public class DataTable {
             changed();
         }
     }
-    /** Detaches existing rows and clears the internal collections. */
-    private void resetContents() {
-        resetRows();
-        columns.clear();
-        columnIndexes.clear();
-    }
-    /** Detaches all stored rows and resets their insertion order. */
-    private void resetRows() {
-        rows.forEach(DataRow::detach);
-        deletedRows.forEach(DataRow::detach);
-        rows.clear();
-        deletedRows.clear();
-        nextInsertionOrder = 0;
-    }
 
     //  ● Copying and assignment
     /** Creates a new table with the same schema and no rows. */
@@ -377,10 +478,13 @@ public class DataTable {
     /** Replaces the contents with the source schema and starts with no rows. */
     public void assignSchema(DataTable tblSource) {
         Objects.requireNonNull(tblSource, "source");
+        if (dataSet != null) {
+            dataSet.validateTableName(this, tblSource.name);
+        }
         List<DataColumn<?>> sourceColumns = new ArrayList<>();
         for (DataColumn<?> col : tblSource.columns) {
             DataColumn<?> colCopy = col.copy();
-            colCopy.register();
+            colCopy.register(this);
             sourceColumns.add(colCopy);
         }
         resetContents();
@@ -512,9 +616,18 @@ public class DataTable {
     }
 
     //  ● Column lookup
-    /** Returns the column position, or -1 if the name is absent. */
+    /** Returns the column position ignoring case, or -1 if the name is absent. */
     public int indexOfColumn(String name) {
-        return columnIndexes.getOrDefault(name, -1);
+        return name == null ? -1 : columnIndexes.getOrDefault(name, -1);
+    }
+    /** Returns the column position if valid, or -1. */
+    public int indexOfColumn(int index) {
+        return index >= 0 && index < columns.size() ? index : -1;
+    }
+    /** Returns the position of this exact column instance, or -1. */
+    public int indexOfColumn(DataColumn<?> col) {
+        int index = col == null ? -1 : indexOfColumn(col.name());
+        return index >= 0 && columns.get(index) == col ? index : -1;
     }
     /** Returns the column at the given position. */
     DataColumn<?> columnAt(int index) {
@@ -524,15 +637,30 @@ public class DataTable {
     public boolean containsColumn(String name) {
         return indexOfColumn(name) >= 0;
     }
+    /** Reports whether a column exists at the given position. */
+    public boolean containsColumn(int index) {
+        return indexOfColumn(index) >= 0;
+    }
+    /** Reports whether this exact column instance belongs to the table. */
+    public boolean containsColumn(DataColumn<?> col) {
+        return indexOfColumn(col) >= 0;
+    }
     /** Returns a named column, or null if it is absent. */
     public DataColumn<?> findColumn(String name) {
-        int index = indexOfColumn(name);
-        return index < 0 ? null : columns.get(index);
+        return findColumn(indexOfColumn(name));
+    }
+    /** Returns the column at the given position, or null if absent. */
+    public DataColumn<?> findColumn(int index) {
+        return containsColumn(index) ? columns.get(index) : null;
+    }
+    /** Returns the supplied column if it belongs to the table, or null. */
+    public DataColumn<?> findColumn(DataColumn<?> col) {
+        return containsColumn(col) ? col : null;
     }
     /** Returns the index of the named column. */
     int columnIndex(String name) {
-        Integer index = columnIndexes.get(name);
-        if (index == null) {
+        int index = indexOfColumn(name);
+        if (index < 0) {
             throw new IllegalArgumentException("Unknown column: " + name);
         }
         return index;
@@ -593,36 +721,6 @@ public class DataTable {
             notifyTableListeners(new DataTableEvent(this, kind, row, col, oldValue, newValue));
         }
     }
-    /** Notifies a snapshot of the detailed listeners. */
-    private void notifyTableListeners(DataTableEvent event) {
-        List.copyOf(tableListeners).forEach(listener -> listener.accept(event));
-    }
-    /** Validates and appends a row, then notifies the table listeners. */
-    private DataRow appendRow(DataRowState state, Object[] values) {
-        validateValues(values);
-        validateUniqueValues(null, values);
-        if (state == DataRowState.Unchanged) {
-            for (int index = 0; index < columns.size(); index++) {
-                DataColumn<?> col = columns.get(index);
-                if (col.unique()) {
-                    validateBaselineValue(null, col, values[index]);
-                }
-            }
-        }
-        DataRow row = new DataRow(this, values, state, nextInsertionOrder++);
-        rows.add(row);
-        changed(DataTableEvent.Kind.RowAdded, row, null, null, null);
-        return row;
-    }
-    /** Validates the number and types of the supplied column values. */
-    private void validateValues(Object[] values) {
-        if (values.length != columns.size()) {
-            throw new IllegalArgumentException("Expected " + columns.size() + " column values");
-        }
-        for (int index = 0; index < values.length; index++) {
-            columns.get(index).validateValue(values[index]);
-        }
-    }
 
     //  ● Unique columns
     /** Checks all proposed values against other active rows. */
@@ -641,46 +739,5 @@ public class DataTable {
                 }
             }
         }
-    }
-    /** Returns the rows that would remain after rejecting pending changes. */
-    private List<DataRow> baselineRows() {
-        List<DataRow> baseline = new ArrayList<>(deletedRows);
-        for (DataRow row : rows) {
-            if (row.state() != DataRowState.Added) {
-                baseline.add(row);
-            }
-        }
-        return baseline;
-    }
-    /** Checks a proposed baseline value against the other original values. */
-    private void validateBaselineValue(DataRow row, DataColumn<?> col, Object value) {
-        for (DataRow existing : baselineRows()) {
-            if (existing != row && Objects.equals(existing.getOriginal(col), value)) {
-                throw duplicateValue(col, value);
-            }
-        }
-    }
-    /** Checks a batch against the existing active or baseline values. */
-    private void validateUniqueRows(List<DataRow> existing, List<DataRow> incoming, boolean baseline) {
-        for (int index = 0; index < columns.size(); index++) {
-            DataColumn<?> col = columns.get(index);
-            if (!col.unique()) {
-                continue;
-            }
-            Set<Object> values = new HashSet<>();
-            for (DataRow row : existing) {
-                values.add(baseline ? row.getOriginal(col) : row.get(index));
-            }
-            for (DataRow row : incoming) {
-                Object value = row.get(index);
-                if (!values.add(value)) {
-                    throw duplicateValue(col, value);
-                }
-            }
-        }
-    }
-    /** Creates the error for a duplicate value in a unique column. */
-    private IllegalArgumentException duplicateValue(DataColumn<?> col, Object value) {
-        return new IllegalArgumentException("Duplicate value in column " + col.name() + ": " + value);
     }
 }

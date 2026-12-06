@@ -6,8 +6,10 @@
         <sourceOutputDir name="target/generated-sources/annotations" />
         <sourceTestOutputDir name="target/generated-test-sources/test-annotations" />
         <outputRelativeToContentRoot value="true" />
+        <module name="tripous-desktop-fx" />
         <module name="tripous-desktop-demo" />
         <module name="tripous-data" />
+        <module name="tripous" />
       </profile>
     </annotationProcessing>
   </component>

@@ -17,9 +17,36 @@ mvn -pl tripous-desktop-demo javafx:run
 
 In IntelliJ IDEA, open the root `pom.xml` as a Maven project and select **Customer Demo** from the Run/Debug configurations. This configuration starts `CustomerDemoLauncher` and enables native access for the `javafx.graphics` module.
 
-Select a customer, edit the name in the text field, and press Enter. You can also edit the name by double-clicking its cell in the grid. Click the **Name** column header to sort. If editing a name changes its position in the sorted grid, the same record remains selected.
+Select a customer, edit the name in the text field, and leave the field. You can also edit the name by double-clicking its cell in the grid. Click the **Name** column header to sort. If editing a name changes its position in the sorted grid, the same record remains selected.
 
 The **Filter by name** field filters the grid as you type. The current record stays selected while it remains visible. If the filter hides it, the first visible row becomes selected. When there are no matches, the fields are cleared.
+
+Use **First**, **Previous**, **Next**, and **Last** to move through the visible customers. The **Contacts** grid shows the contacts for the current customer.
+
+Enter a contact name and click **Add contact** to add it to the selected customer. The customer key is filled in automatically.
+
+The customer fields include an **Active** check box, a **Notes** editor, and two controls for **Country**. Choose a country in either control and the other follows. **Revert changes** restores the last accepted customer values in all editors.
+
+The customer name field uses `Binder.Bind(edtName, dsCustomers, colName)` from the `tripous-desktop-fx` module. The binding follows the current customer and applies edits on focus loss.
+
+## JavaFX field bindings
+
+Use the `Binder.Bind` overload for the control. Text fields and text areas apply edits when they lose focus. In a bound text area, Shift+Enter inserts a newline. Check boxes update boolean columns when toggled.
+
+A `DatePicker` binds to a `LocalDate` column. Select a date from the calendar or type it and leave the field. Partial dates follow the Tripous date-entry rules and the locale's short date order. For example, with day-month-year order, `26` means January 26 of the current year, and `2030-03` means March 1, 2030. An empty editor clears the date on commit.
+
+Press Escape in a text, numeric, or date editor to discard uncommitted input and restore the value displayed before the edit.
+
+Use `Binder.BindNumber` for `BigDecimal`, `Integer`, or `Long` fields. The editor uses the application locale supplied to the binder and accepts numbers without digit grouping. Focus loss applies the edit. Blank input clears the value, and invalid input restores the last displayed value. The customer form demonstrates this with **Credit limit** and **Payment days**.
+
+For a list-only `ComboBox<DataRow>` or a single-selection `ListView<DataRow>`, supply a second data source for the choices, a value column, and a string display column. The control displays the label and writes the selected key to the edited row.
+
+```java
+Binding countryBinding = Binder.Bind(cboCountry, dsCustomers, colCountryId,
+        dsCountries, colId, colCountryName);
+```
+
+Filtering out the selected choice clears its visible selection and preserves the stored key. Call `close()` on each binding when the form closes.
 
 Click **Delete selected customer** to remove the current customer from the in-memory table. The first remaining visible row becomes selected.
 

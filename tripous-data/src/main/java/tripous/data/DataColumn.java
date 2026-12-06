@@ -19,6 +19,27 @@ public final class DataColumn<T> {
     private int maxLength = -1;
     private boolean unique;
     private boolean registered;
+    private DataTable tbl;
+
+    //  ● Private methods
+    /** Prevents schema edits once the column has been used in a table. */
+    private void requireConfigurable() {
+        if (registered) {
+            throw new IllegalStateException("Column schema is fixed after registration");
+        }
+    }
+    /** Validates the length limit for the configured type. */
+    private static void validateMaxLength(Class<?> type, int maxLength) {
+        if (maxLength < -1 || (maxLength >= 0 && type != String.class)) {
+            throw new IllegalArgumentException("A maximum length can only be set on a text column");
+        }
+    }
+    /** Validates the length of a text value. */
+    private void validateLength(Object value, int maxLength) {
+        if (maxLength >= 0 && value instanceof String text && text.length() > maxLength) {
+            throw new IllegalArgumentException("Value exceeds the maximum length for column: " + name);
+        }
+    }
 
     //  ● Construction
     /** Creates a column whose name and type must be set before registration. */
@@ -110,6 +131,10 @@ public final class DataColumn<T> {
     }
 
     //  ● Table registration
+    /** Returns the owning table, or null when the column stands alone. */
+    public DataTable table() {
+        return tbl;
+    }
     /** Requires a complete schema before using the column in a table. */
     void validateSchema() {
         if (name.isBlank() || type == null) {
@@ -117,20 +142,22 @@ public final class DataColumn<T> {
         }
     }
     /** Freezes the schema properties used to store and locate row values. */
-    void register() {
+    void register(DataTable owner) {
+        if (tbl != null) {
+            throw new IllegalArgumentException("Column already belongs to a table");
+        }
+        tbl = owner;
         registered = true;
+    }
+    /** Clears ownership when the column leaves a table. */
+    void unregister() {
+        tbl = null;
     }
     /** Copies the column settings for a separate table. */
     DataColumn<T> copy() {
         DataColumn<T> col = new DataColumn<>(name, type, caption, defaultValue, maxLength);
         col.setUnique(unique);
         return col;
-    }
-    /** Prevents schema edits once the column has been used in a table. */
-    private void requireConfigurable() {
-        if (registered) {
-            throw new IllegalStateException("Column schema is fixed after registration");
-        }
     }
 
     //  ● Value validation
@@ -142,17 +169,5 @@ public final class DataColumn<T> {
         T checkedValue = type.cast(value);
         validateLength(checkedValue, maxLength);
         return checkedValue;
-    }
-    /** Validates the length limit for the configured type. */
-    private static void validateMaxLength(Class<?> type, int maxLength) {
-        if (maxLength < -1 || (maxLength >= 0 && type != String.class)) {
-            throw new IllegalArgumentException("A maximum length can only be set on a text column");
-        }
-    }
-    /** Validates the length of a text value. */
-    private void validateLength(Object value, int maxLength) {
-        if (maxLength >= 0 && value instanceof String text && text.length() > maxLength) {
-            throw new IllegalArgumentException("Value exceeds the maximum length for column: " + name);
-        }
     }
 }
