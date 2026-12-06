@@ -1,0 +1,110 @@
+/*
+ * Tripous.Seven
+ * Copyright (c) 2026 Theodoros Bebekis
+ *
+ * SPDX-License-Identifier: MIT
+ * See LICENSE for details.
+ */
+
+package tripous.desktop.fx;
+
+import java.util.List;
+
+import javafx.event.EventHandler;
+import javafx.scene.control.TableCell;
+import javafx.scene.control.TableColumn;
+import javafx.scene.control.TablePosition;
+import javafx.scene.control.TableView;
+import javafx.scene.input.KeyEvent;
+import tripous.data.DataRow;
+
+/** Handles keyboard navigation and entry into cell editing. */
+final class GridEditController {
+    private final TableView<DataRow> grid;
+    private final boolean previousCellSelection;
+    private final EventHandler<KeyEvent> pressedHandler = this::keyPressed;
+    private final EventHandler<KeyEvent> typedHandler = this::keyTyped;
+
+    //  ● Keyboard handling
+    /** Moves the focused cell or starts editing when the grid has no active editor. */
+    private void keyPressed(KeyEvent event) {
+        if (grid.getEditingCell() != null || event.isControlDown() || event.isAltDown() || event.isMetaDown()) {
+            return;
+        }
+        TablePosition<DataRow, ?> cell = grid.getFocusModel().getFocusedCell();
+        int row = cell.getRow();
+        int col = grid.getVisibleLeafIndex(cell.getTableColumn());
+        int direction = event.isShiftDown() ? -1 : 1;
+        switch (event.getCode()) {
+            case TAB -> select(grid, row, col < 0 ? 0 : col + direction);
+            case LEFT -> select(grid, row, col < 0 ? 0 : col - 1);
+            case RIGHT -> select(grid, row, col < 0 ? 0 : col + 1);
+            case UP -> select(grid, row < 0 || col < 0 ? row : row - 1, col);
+            case DOWN -> select(grid, row < 0 || col < 0 ? row : row + 1, col);
+            case ENTER, F2 -> startEdit();
+            default -> { return; }
+        }
+        event.consume();
+    }
+    /** Opens the editor for printable input and consumes the initiating character. */
+    private void keyTyped(KeyEvent event) {
+        if (grid.getEditingCell() == null && !event.isControlDown() && !event.isMetaDown()
+                && event.getCharacter().codePoints().anyMatch(value -> !Character.isISOControl(value))) {
+            startEdit();
+            event.consume();
+        }
+    }
+    /** Opens the focused cell only when both the grid and the column allow editing. */
+    private void startEdit() {
+        TablePosition<DataRow, ?> cell = grid.getFocusModel().getFocusedCell();
+        TableColumn<DataRow, ?> col = cell.getTableColumn();
+        if (cell.getRow() >= 0 && col != null && grid.isEditable() && col.isEditable()) {
+            grid.edit(cell.getRow(), col);
+        }
+    }
+
+    //  ● Construction
+    /** Enables cell selection and installs keyboard handlers for the grid. */
+    GridEditController(TableView<DataRow> grid) {
+        this.grid = grid;
+        previousCellSelection = grid.getSelectionModel().isCellSelectionEnabled();
+        grid.getSelectionModel().setCellSelectionEnabled(true);
+        grid.addEventFilter(KeyEvent.KEY_PRESSED, pressedHandler);
+        grid.addEventFilter(KeyEvent.KEY_TYPED, typedHandler);
+    }
+
+    //  ● Cell selection
+    /** Selects a visible cell, clamping movement to the grid boundaries. */
+    static void select(TableView<DataRow> grid, int row, int col) {
+        List<TableColumn<DataRow, ?>> columns = grid.getVisibleLeafColumns();
+        if (grid.getItems().isEmpty() || columns.isEmpty()) {
+            return;
+        }
+        int rowIndex = Math.clamp(row, 0, grid.getItems().size() - 1);
+        TableColumn<DataRow, ?> column = columns.get(Math.clamp(col, 0, columns.size() - 1));
+        grid.getSelectionModel().clearAndSelect(rowIndex, column);
+        grid.scrollTo(rowIndex);
+        grid.scrollToColumn(column);
+    }
+    /** Finishes an edit and resumes navigation from the same row after sorting. */
+    static void finishEdit(TableCell<DataRow, ?> cell, int direction, Runnable finish) {
+        TableView<DataRow> grid = cell.getTableView();
+        TableColumn<DataRow, ?> col = cell.getTableColumn();
+        DataRow row = grid.getItems().get(cell.getIndex());
+        finish.run();
+        int index = grid.getItems().indexOf(row);
+        int columnIndex = grid.getVisibleLeafIndex(col);
+        grid.requestFocus();
+        if (index >= 0 && columnIndex >= 0) {
+            select(grid, index, columnIndex + direction);
+        }
+    }
+
+    //  ● Lifecycle
+    /** Removes keyboard handlers and restores the original selection mode. */
+    void close() {
+        grid.removeEventFilter(KeyEvent.KEY_PRESSED, pressedHandler);
+        grid.removeEventFilter(KeyEvent.KEY_TYPED, typedHandler);
+        grid.getSelectionModel().setCellSelectionEnabled(previousCellSelection);
+    }
+}

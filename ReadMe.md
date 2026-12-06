@@ -12,7 +12,7 @@ With JDK 25, run these commands from the project directory.
 
 ```sh
 mvn install
-mvn -pl tripous-desktop-demo javafx:run
+mvn -pl Demos/tripous-desktop-demo javafx:run
 ```
 
 In IntelliJ IDEA, open the root `pom.xml` as a Maven project and select **Customer Demo** from the Run/Debug configurations. This configuration starts `CustomerDemoLauncher` and enables native access for the `javafx.graphics` module.
@@ -25,9 +25,15 @@ Use **First**, **Previous**, **Next**, and **Last** to move through the visible 
 
 Enter a contact name and click **Add contact** to add it to the selected customer. The customer key is filled in automatically.
 
+Click **Edit customer** to edit the name and notes in a modal dialog. **OK** applies the active editor and copies the changes back to the customer row. **Cancel** or Escape closes the dialog and discards its draft.
+
 The customer fields include an **Active** check box, a **Notes** editor, and two controls for **Country**. Choose a country in either control and the other follows. **Revert changes** restores the last accepted customer values in all editors.
 
 The customer name field uses `Binder.Bind(edtName, dsCustomers, colName)` from the `tripous-desktop-fx` module. The binding follows the current customer and applies edits on focus loss.
+
+## Run the unit tests
+
+Run `mvn test` from the project directory. The JUnit tests under `Tests/tripous-tests` exercise the public API of the core and data libraries.
 
 ## JavaFX field bindings
 
@@ -47,6 +53,8 @@ Binding countryBinding = Binder.Bind(cboCountry, dsCustomers, colCountryId,
 ```
 
 Filtering out the selected choice clears its visible selection and preserves the stored key. Call `close()` on each binding when the form closes.
+
+Bind a `TableView<DataRow>` with `Binder.Bind(grid, ds, autoCreateColumns)`. Use `true` for generated display columns based on the table schema, or `false` to keep the grid columns and editors configured by the form. Both modes synchronize visible rows, selection, and sorting with the data source.
 
 Click **Delete selected customer** to remove the current customer from the in-memory table. The first remaining visible row becomes selected.
 

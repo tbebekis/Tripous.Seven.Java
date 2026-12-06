@@ -115,6 +115,10 @@ public final class DataSource implements AutoCloseable {
     }
 
     //  ● Rows and selection
+    /** Returns the table behind this view. */
+    public DataTable table() {
+        return tbl;
+    }
     /** Returns the rows in their current display order. */
     public List<DataRow> rows() {
         return rows;

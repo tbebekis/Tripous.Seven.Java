@@ -11,7 +11,8 @@
         <module>tripous</module>
         <module>tripous-data</module>
         <module>tripous-desktop-fx</module>
-        <module>tripous-desktop-demo</module>
+        <module>Demos/tripous-desktop-demo</module>
+        <module>Tests/tripous-tests</module>
     </modules>
 
     <properties>

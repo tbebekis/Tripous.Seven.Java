@@ -28,7 +28,7 @@ final class TextBinding<T> extends FieldBinding<T> {
     private final EventHandler<KeyEvent> keyHandler = this::keyPressed;
     private final ChangeListener<Boolean> focusListener = (observable, previous, focused) -> {
         if (!focused) {
-            applyText();
+            applyPendingEdit();
         }
     };
     private String displayedText;
@@ -46,21 +46,6 @@ final class TextBinding<T> extends FieldBinding<T> {
             }
         }
     }
-    /** Writes the editor contents to the bound row when editable. */
-    private void applyText() {
-        if (edt.isEditable() && !Objects.equals(displayedText, edt.getText())) {
-            T value;
-            try {
-                value = parse.apply(edt.getText());
-            } catch (NumberFormatException | ArithmeticException exception) {
-                edt.setText(displayedText);
-                return;
-            }
-            writeValue(value);
-            edt.setText(displayedText);
-        }
-    }
-
     //  ● Construction
     /** Installs focus and keyboard handlers for applying edits. */
     TextBinding(TextInputControl edt, DataSource ds, DataColumn<T> col,
@@ -72,6 +57,23 @@ final class TextBinding<T> extends FieldBinding<T> {
         initialize();
         edt.focusedProperty().addListener(focusListener);
         edt.addEventFilter(KeyEvent.KEY_PRESSED, keyHandler);
+    }
+
+    //  ● Pending edits
+    /** Writes the editor contents to the bound row when editable. */
+    @Override
+    public void applyPendingEdit() {
+        if (edt.isEditable() && !Objects.equals(displayedText, edt.getText())) {
+            T value;
+            try {
+                value = parse.apply(edt.getText());
+            } catch (NumberFormatException | ArithmeticException exception) {
+                edt.setText(displayedText);
+                return;
+            }
+            writeValue(value);
+            edt.setText(displayedText);
+        }
     }
 
     //  ● Event handling

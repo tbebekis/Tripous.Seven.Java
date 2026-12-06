@@ -9,6 +9,7 @@
 package tripous.desktop.fx;
 
 import java.time.LocalDate;
+import java.time.DateTimeException;
 import java.time.chrono.IsoChronology;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
@@ -81,6 +82,19 @@ final class DatePickerBinding extends FieldBinding<LocalDate> {
         initialize();
         picker.valueProperty().addListener(valueListener);
         picker.getEditor().addEventFilter(KeyEvent.KEY_PRESSED, editorHandler);
+    }
+
+    //  ● Pending edits
+    /** Applies typed date text before a form accepts its result. */
+    @Override
+    public void applyPendingEdit() {
+        if (picker.isEditable() && !picker.isDisabled()) {
+            try {
+                picker.commitValue();
+            } catch (DateTimeException exception) {
+                picker.cancelEdit();
+            }
+        }
     }
 
     //  ● Display

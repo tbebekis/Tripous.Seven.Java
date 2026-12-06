@@ -11,6 +11,7 @@ package tripous.desktop.demo;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -18,24 +19,30 @@ import java.util.Map;
 import javafx.application.Application;
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.SimpleLongProperty;
+import javafx.beans.property.SimpleObjectProperty;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.geometry.Insets;
+import javafx.event.ActionEvent;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonType;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.DatePicker;
+import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
-import javafx.scene.control.cell.TextFieldTableCell;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
+import javafx.stage.Modality;
 import tripous.data.DataColumn;
 import tripous.data.DataRow;
 import tripous.data.DataSource;
@@ -60,6 +67,7 @@ public class CustomerDemo extends Application {
     private final TextField edtName = new TextField();
     private final TextField edtContact = new TextField();
     private final Button btnDelete = new Button("Delete selected customer");
+    private final Button btnEdit = new Button("Edit customer");
     private final Button btnFirst = new Button("First");
     private final Button btnPrevious = new Button("Previous");
     private final Button btnNext = new Button("Next");
@@ -68,8 +76,9 @@ public class CustomerDemo extends Application {
     private DataSource dsCustomers;
     private DataSource dsContacts;
     private DataSource dsCountries;
+    private final DataColumn<Long> colCountryKey = new DataColumn<>("Id", Long.class);
+    private final DataColumn<String> colCountryName = new DataColumn<>("Name", String.class);
     private final List<Binding> bindings = new ArrayList<>();
-    private boolean refreshing;
 
     //  ● Startup
     /** Creates and shows the customer form with sample data. */
@@ -95,6 +104,7 @@ public class CustomerDemo extends Application {
         ));
         dsCustomers = new DataSource(tblCustomers);
 
+        configureCountries();
         configureGrid();
         configureContacts();
         btnFirst.setOnAction(event -> dsCustomers.first());
@@ -104,6 +114,7 @@ public class CustomerDemo extends Application {
         edtId.setEditable(false);
         bindings.add(Binder.Bind(edtName, dsCustomers, colName));
         btnDelete.setOnAction(event -> tblCustomers.deleteRow(dsCustomers.current()));
+        btnEdit.setOnAction(event -> editCustomer(stage));
         Button btnAccept = new Button("Accept changes");
         Button btnRevert = new Button("Revert changes");
         btnAccept.setOnAction(event -> tblCustomers.acceptChanges());
@@ -126,7 +137,7 @@ public class CustomerDemo extends Application {
         lblId.setLabelFor(edtId);
         Label lblName = new Label(colName.caption());
         lblName.setLabelFor(edtName);
-        HBox actions = new HBox(8, btnDelete, btnAccept, btnRevert);
+        HBox actions = new HBox(8, btnEdit, btnDelete, btnAccept, btnRevert);
         HBox navigation = new HBox(8, btnFirst, btnPrevious, btnNext, btnLast);
         Label lblContactName = new Label("Contact name");
         lblContactName.setLabelFor(edtContact);
@@ -138,23 +149,72 @@ public class CustomerDemo extends Application {
         layout.setPadding(new Insets(16));
         HBox.setHgrow(content, Priority.ALWAYS);
         stage.setTitle("Tripous.Seven — Customers");
-        stage.setScene(new Scene(layout, 760, 680));
+        stage.setScene(new Scene(layout, 850, 680));
         stage.show();
     }
 
+    //  ● Modal editing
+    /** Edits a temporary customer row and copies its values back only on OK. */
+    private void editCustomer(Stage owner) {
+        DataRow customer = dsCustomers.current();
+        if (customer == null) {
+            return;
+        }
+        DataTable tblDraft = customer.table().clone();
+        tblDraft.loadObjectList(List.of(customer.toObject()));
+        TextField edtDraftName = new TextField();
+        TextArea edtDraftNotes = new TextArea();
+        edtDraftNotes.setPrefRowCount(4);
+        Label lblDraftName = new Label(colName.caption());
+        lblDraftName.setLabelFor(edtDraftName);
+        Label lblDraftNotes = new Label(colNotes.caption());
+        lblDraftNotes.setLabelFor(edtDraftNotes);
+        Dialog<ButtonType> dialog = new Dialog<>();
+        dialog.setTitle("Edit customer");
+        dialog.initOwner(owner);
+        dialog.initModality(Modality.WINDOW_MODAL);
+        var pane = dialog.getDialogPane();
+        pane.setContent(new VBox(8, lblDraftName, edtDraftName, lblDraftNotes, edtDraftNotes));
+        pane.getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+        Button btnCancel = (Button) pane.lookupButton(ButtonType.CANCEL);
+        pane.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
+            if (event.getCode() == KeyCode.ESCAPE) {
+                event.consume();
+                btnCancel.fire();
+            }
+        });
+
+        try (DataSource DS = new DataSource(tblDraft);
+             Binding nameBinding = Binder.Bind(edtDraftName, DS, colName);
+             Binding notesBinding = Binder.Bind(edtDraftNotes, DS, colNotes)) {
+            pane.lookupButton(ButtonType.OK).addEventFilter(ActionEvent.ACTION, event -> {
+                nameBinding.applyPendingEdit();
+                notesBinding.applyPendingEdit();
+            });
+            dialog.setOnShown(event -> edtDraftName.requestFocus());
+            if (dialog.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK) {
+                DataRow draft = DS.current();
+                Map<String, Object> values = new LinkedHashMap<>();
+                values.put(colName.name(), draft.get(colName));
+                values.put(colNotes.name(), draft.get(colNotes));
+                customer.fromObject(values);
+            }
+        }
+    }
+
     //  ● Bound customer fields
-    /** Creates the customer editors and two lookup controls for the same country. */
-    private VBox createBoundFields() {
+    /** Creates the country lookup used by the grid and the form. */
+    private void configureCountries() {
         DataTable tblCountries = new DataTable();
-        DataColumn<Long> colId = new DataColumn<>("Id", Long.class);
-        DataColumn<String> colCountryName = new DataColumn<>("Name", String.class);
-        tblCountries.addColumn(colId);
+        tblCountries.addColumn(colCountryKey);
         tblCountries.addColumn(colCountryName);
         tblCountries.loadRow(1L, "Greece");
         tblCountries.loadRow(2L, "Italy");
         tblCountries.loadRow(3L, "Spain");
         dsCountries = new DataSource(tblCountries);
-
+    }
+    /** Creates the customer editors and two lookup controls for the same country. */
+    private VBox createBoundFields() {
         CheckBox chActive = new CheckBox(colActive.caption());
         TextArea edtNotes = new TextArea();
         edtNotes.setWrapText(true);
@@ -181,8 +241,8 @@ public class CustomerDemo extends Application {
 
         bindings.add(Binder.Bind(chActive, dsCustomers, colActive));
         bindings.add(Binder.Bind(edtNotes, dsCustomers, colNotes));
-        bindings.add(Binder.Bind(cboCountry, dsCustomers, colCountryId, dsCountries, colId, colCountryName));
-        bindings.add(Binder.Bind(lboCountries, dsCustomers, colCountryId, dsCountries, colId, colCountryName));
+        bindings.add(Binder.Bind(cboCountry, dsCustomers, colCountryId, dsCountries, colCountryKey, colCountryName));
+        bindings.add(Binder.Bind(lboCountries, dsCustomers, colCountryId, dsCountries, colCountryKey, colCountryName));
         bindings.add(Binder.Bind(edtSince, dsCustomers, colSince));
         Locale applicationLocale = Locale.getDefault(Locale.Category.FORMAT);
         bindings.add(Binder.BindNumber(edtCreditLimit, dsCustomers, colCreditLimit, applicationLocale));
@@ -220,21 +280,12 @@ public class CustomerDemo extends Application {
         btnAddContact.setOnAction(event -> {
             DataRow row = dsContacts.addRow(Map.of(colContact.name(), edtContact.getText().strip()));
             edtContact.clear();
-            gridContacts.getSelectionModel().select(row);
+            dsContacts.select(row);
         });
         edtContact.setOnAction(event -> btnAddContact.fire());
 
-        TableColumn<DataRow, String> colGridContact = new TableColumn<>(colContact.caption());
-        colGridContact.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().get(colContact)));
-        colGridContact.setPrefWidth(280);
-        gridContacts.getColumns().add(colGridContact);
         gridContacts.setPrefHeight(160);
-        gridContacts.setSortPolicy(table -> {
-            dsContacts.sort(table.getComparator());
-            return true;
-        });
-        dsContacts.addChangeListener(() -> gridContacts.getItems().setAll(dsContacts.rows()));
-        gridContacts.getItems().setAll(dsContacts.rows());
+        bindings.add(Binder.Bind(gridContacts, dsContacts, true));
     }
 
     //  ● Filtering
@@ -256,45 +307,35 @@ public class CustomerDemo extends Application {
 
         TableColumn<DataRow, String> colGridName = new TableColumn<>(colName.caption());
         colGridName.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().get(colName)));
-        colGridName.setCellFactory(TextFieldTableCell.forTableColumn());
+        colGridName.setCellFactory(Binder.TextCell());
         colGridName.setOnEditCommit(event -> event.getRowValue().set(colName, event.getNewValue()));
         colGridName.setPrefWidth(280);
 
+        TableColumn<DataRow, Long> colGridCountry = new TableColumn<>("Country");
+        colGridCountry.setCellValueFactory(cell -> new SimpleObjectProperty<>(cell.getValue().get(colCountryId)));
+        colGridCountry.setCellFactory(Binder.LookupCell(dsCountries, colCountryKey, colCountryName));
+        colGridCountry.setOnEditCommit(event -> event.getRowValue().set(colCountryId, event.getNewValue()));
+        colGridCountry.setPrefWidth(110);
+
         gridCustomers.getColumns().add(colGridId);
         gridCustomers.getColumns().add(colGridName);
+        gridCustomers.getColumns().add(colGridCountry);
         gridCustomers.setEditable(true);
-        gridCustomers.setSortPolicy(table -> {
-            dsCustomers.sort(table.getComparator());
-            return true;
-        });
-        gridCustomers.getSelectionModel().selectedItemProperty().addListener((observable, previous, row) -> {
-            if (!refreshing) {
-                dsCustomers.select(row);
-            }
-        });
+        bindings.add(Binder.Bind(gridCustomers, dsCustomers, false));
     }
-    /** Synchronizes the grid and fields with the data source. */
+    /** Updates the current customer ID and the form's navigation controls. */
     private void refresh() {
-        refreshing = true;
-        try {
-            if (!gridCustomers.getItems().equals(dsCustomers.rows())) {
-                gridCustomers.getItems().setAll(dsCustomers.rows());
-            }
-            DataRow row = dsCustomers.current();
-            gridCustomers.getSelectionModel().select(row);
-            edtId.setText(row == null ? "" : row.get(colId).toString());
-            edtContact.setDisable(row == null);
-            btnDelete.setDisable(row == null);
-            int position = dsCustomers.position();
-            int count = dsCustomers.count();
-            btnFirst.setDisable(count == 0 || position == 0);
-            btnPrevious.setDisable(position <= 0);
-            btnNext.setDisable(position >= count - 1);
-            btnLast.setDisable(position == count - 1);
-            gridCustomers.refresh();
-        } finally {
-            refreshing = false;
-        }
+        DataRow row = dsCustomers.current();
+        edtId.setText(row == null ? "" : row.get(colId).toString());
+        edtContact.setDisable(row == null);
+        btnDelete.setDisable(row == null);
+        btnEdit.setDisable(row == null);
+        int position = dsCustomers.position();
+        int count = dsCustomers.count();
+        btnFirst.setDisable(count == 0 || position == 0);
+        btnPrevious.setDisable(position <= 0);
+        btnNext.setDisable(position >= count - 1);
+        btnLast.setDisable(position == count - 1);
     }
 
     //  ● Shutdown

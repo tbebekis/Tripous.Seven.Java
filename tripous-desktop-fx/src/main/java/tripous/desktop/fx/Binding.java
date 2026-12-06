@@ -15,6 +15,11 @@ public abstract class Binding implements AutoCloseable {
     protected Binding() {
     }
 
+    //  ● Pending edits
+    /** Applies pending editor text before a form accepts its result. */
+    public void applyPendingEdit() {
+    }
+
     //  ● Lifecycle
     /** Disconnects the binding and releases its listeners. */
     @Override

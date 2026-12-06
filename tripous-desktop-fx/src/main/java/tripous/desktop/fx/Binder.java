@@ -17,6 +17,10 @@ import javafx.scene.control.DatePicker;
 import javafx.scene.control.ListView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.control.TableCell;
+import javafx.scene.control.TableColumn;
+import javafx.scene.control.TableView;
+import javafx.util.Callback;
 import tripous.NumberTextConverter;
 import tripous.data.DataColumn;
 import tripous.data.DataRow;
@@ -60,5 +64,20 @@ public final class Binder {
     public static <T> Binding Bind(ListView<DataRow> lbo, DataSource ds, DataColumn<T> col,
                                    DataSource dsChoices, DataColumn<T> colValue, DataColumn<String> colDisplay) {
         return new LookupBinding<>(lbo, ds, col, dsChoices, colValue, colDisplay);
+    }
+    /** Binds a grid and optionally creates its columns from the table schema. */
+    public static Binding Bind(TableView<DataRow> grid, DataSource ds, boolean autoCreateColumns) {
+        return new GridBinding(grid, ds, autoCreateColumns);
+    }
+
+    //  ● Grid editors
+    /** Creates text cells that follow the Tripous grid keyboard rules. */
+    public static Callback<TableColumn<DataRow, String>, TableCell<DataRow, String>> TextCell() {
+        return col -> new GridTextCell();
+    }
+    /** Creates lookup cells that display labels and commit keys. */
+    public static <T> Callback<TableColumn<DataRow, T>, TableCell<DataRow, T>> LookupCell(
+            DataSource dsChoices, DataColumn<T> colValue, DataColumn<String> colDisplay) {
+        return col -> new GridLookupCell<>(dsChoices, colValue, colDisplay);
     }
 }
