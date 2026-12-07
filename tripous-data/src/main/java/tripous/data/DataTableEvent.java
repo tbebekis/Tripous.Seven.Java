@@ -8,19 +8,45 @@
 
 package tripous.data;
 
-/** Describes a completed table operation. Row and column details are optional. */
+import java.util.List;
+
+/** Describes a notification during a table operation. Row and column details are optional. */
 public record DataTableEvent(DataTable tbl, Kind kind, DataRow row, DataColumn<?> column,
-                             Object oldValue, Object newValue) {
+                             Object oldValue, Object newValue, List<ColumnChange> columnChanges) {
+    /** Captures the old and new values of one changed column. */
+    public record ColumnChange(DataColumn<?> column, Object oldValue, Object newValue) {
+    }
+
+    //  ● Construction
+    /** Makes an immutable snapshot of the changed columns. */
+    public DataTableEvent {
+        columnChanges = List.copyOf(columnChanges);
+    }
+    /** Creates an event with optional single-column edit details. */
+    public DataTableEvent(DataTable tbl, Kind kind, DataRow row, DataColumn<?> column,
+                          Object oldValue, Object newValue) {
+        this(tbl, kind, row, column, oldValue, newValue,
+                column != null && (kind == Kind.RowModifying || kind == Kind.RowModified)
+                        ? List.of(new ColumnChange(column, oldValue, newValue)) : List.of());
+    }
+
+    //  ● Event kinds
     /** Identifies the operation that produced the notification. */
     public enum Kind {
         TableChanged,
+        NameChanging,
         NameChanged,
         ColumnAdded,
         ColumnRemoved,
         RowCreated,
+        RowAdding,
         RowAdded,
+        RowModifying,
         RowModified,
+        RowRemoving,
         RowRemoved,
+        RowsClearing,
+        RowsCleared,
         BatchModified
     }
 }

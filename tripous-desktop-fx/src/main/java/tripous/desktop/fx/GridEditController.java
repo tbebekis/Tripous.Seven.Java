@@ -42,6 +42,12 @@ final class GridEditController {
             case UP -> select(grid, row < 0 || col < 0 ? row : row - 1, col);
             case DOWN -> select(grid, row < 0 || col < 0 ? row : row + 1, col);
             case ENTER, F2 -> startEdit();
+            case SPACE -> {
+                if (!(cell.getTableColumn() instanceof GridBooleanColumn booleanColumn)) {
+                    return;
+                }
+                booleanColumn.toggle(row);
+            }
             default -> { return; }
         }
         event.consume();
@@ -58,7 +64,8 @@ final class GridEditController {
     private void startEdit() {
         TablePosition<DataRow, ?> cell = grid.getFocusModel().getFocusedCell();
         TableColumn<DataRow, ?> col = cell.getTableColumn();
-        if (cell.getRow() >= 0 && col != null && grid.isEditable() && col.isEditable()) {
+        if (cell.getRow() >= 0 && col != null && !(col instanceof GridBooleanColumn)
+                && grid.isEditable() && col.isEditable()) {
             grid.edit(cell.getRow(), col);
         }
     }

@@ -28,11 +28,11 @@ navigation stops at the first and last visible columns, and vertical navigation
 stops at the first and last rows. Tab stays in the grid at both ends of a row.
 
 When a commit reorders the view, selection follows the edited row by identity.
-If filtering removes that row, selection follows the data source's current row.
+If filtering removes that row, selection follows the data view's current row.
 
 ## Responsibilities
 
-- `GridBinding` synchronizes the data source and the grid. It can generate
+- `GridBinding` synchronizes the data view and the grid. It can generate
   columns from the schema or use the columns configured by the caller.
 - `GridEditController` handles keyboard navigation and uses JavaFX's
   `editingCell` to determine whether an edit is active.
@@ -44,7 +44,9 @@ If filtering removes that row, selection follows the data source's current row.
 
 A manually configured column can use `Binder.LookupCell` with a lookup data
 source, a key column, and a label column. The cell displays the label of the
-stored key. If the lookup table has no matching row, the cell displays the key.
+stored key. If the lookup table has no matching row, the cell displays the key. Use
+`Binder.LookupComparator` to sort a lookup column by this visible text using
+the application locale.
 
 Entering edit mode opens the dropdown with the stored key selected when it is
 among the available choices. The dropdown takes its choices from the lookup
@@ -52,3 +54,24 @@ source's visible rows at the start of each edit. Up and Down move within the
 dropdown. Selecting an option stages its key until Enter or Tab confirms it.
 Enter keeps the cell selected, Tab and Shift+Tab commit before navigating, and
 Escape discards the pending selection.
+
+## Number and date cells
+
+Manually configured columns can use `Binder.NumberCell` for `BigDecimal`,
+`Integer`, and `Long`, or `Binder.DateCell` for `LocalDate`. Both use an
+in-place text field and the supplied application locale. Numeric input uses
+the locale's decimal separator. Dates use the locale's short date order
+and the same partial date completion as the form's date picker.
+
+Enter and Tab apply valid values. Blank input clears the value. Invalid
+input keeps the editor open with its text selected for correction. A red
+border and a message below the cell explain the expected input. The feedback
+clears when the draft changes or the edit ends. Escape discards the draft.
+
+## Boolean columns
+
+A manually configured boolean column can use `Binder.BooleanColumn`.
+A true value displays a centered lowercase `x`. False and null display
+a blank cell. A primary click or Space toggles the value directly when
+the grid and column are editable. A null value toggles to true. The cell
+stays out of edit mode and takes part in normal grid navigation.

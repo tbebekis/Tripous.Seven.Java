@@ -2,7 +2,12 @@
 
 Tripous.Seven is a library in development for data entry and business applications. The Java implementation draws on C# Tripous.Seven and TripousJS and is intended to accompany a book on the architecture of these applications.
 
-The first milestone is an in-memory table model and a JavaFX demo in which a grid and editing fields share the current record through a `DataSource`.
+The first milestone is an in-memory table model and a JavaFX demo in which a grid and editing fields share the current record through a `DataView`.
+
+Use `DataTable.DefaultView()` to share a view between controls. Use
+`DataTable.CreateDataView()` when a view needs its own current row, filter,
+or sort order. Callers can close independent views early. Closing the table closes all
+of its views, and accessing a closed view throws `IllegalStateException`.
 
 The project uses JDK 25, Maven, and JavaFX.
 

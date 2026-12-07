@@ -20,8 +20,11 @@ import java.util.TreeMap;
 import java.util.function.Consumer;
 
 /** Holds typed columns and rows independently of a UI toolkit. */
-public class DataTable {
+public class DataTable implements AutoCloseable {
     private DataSet dataSet;
+    private DataView defaultView;
+    private final Set<DataView> openViews = new HashSet<>();
+    private boolean closed;
     private final List<DataColumn<?>> columns = new ArrayList<>();
     private final Map<String, Integer> columnIndexes = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private final List<DataRow> rows = new ArrayList<>();
@@ -38,6 +41,12 @@ public class DataTable {
     private boolean batchChanged;
 
     //  ● Private methods
+    /** Rejects requests for new views after the table releases its default view. */
+    private void requireOpenForViews() {
+        if (closed) {
+            throw new IllegalStateException("DataTable is closed");
+        }
+    }
     /** Adds a column and extends existing rows before the caller notifies listeners. */
     private void appendColumn(DataColumn<?> col) {
         insertColumn(columns.size(), col);
@@ -76,13 +85,21 @@ public class DataTable {
         }
         return values;
     }
-    /** Creates a detached row and publishes its creation without refreshing views. */
-    private DataRow createDetachedRow(Object[] values) {
+    /** Creates a detached row and publishes it after its initial values are ready. */
+    private DataRow createDetachedRow(Object[] values, Consumer<DataRow> initialize) {
         DataRow row = new DataRow(this, values, DataRowState.Detached, 0);
-        if (!isBatch()) {
-            notifyTableListeners(new DataTableEvent(this, DataTableEvent.Kind.RowCreated, row, null, null, null));
+        if (initialize != null) {
+            initialize.accept(row);
         }
+        notifyOperation(DataTableEvent.Kind.RowCreated, row, null, null, null);
         return row;
+    }
+    /** Applies the change-tracking rules for a row removed from the active collection. */
+    private void markRowRemoved(DataRow row) {
+        row.markRemoved();
+        if (row.state() == DataRowState.Deleted) {
+            deletedRows.add(row);
+        }
     }
     /** Detaches existing rows and clears the internal collections. */
     private void resetContents() {
@@ -104,18 +121,16 @@ public class DataTable {
         List.copyOf(tableListeners).forEach(listener -> listener.accept(event));
     }
     /** Validates and appends a row, then notifies the table listeners. */
-    private DataRow appendRow(DataRowState state, Object[] values) {
+    private DataRow appendLoadedRow(Object[] values) {
         validateValues(values);
         validateUniqueValues(null, values);
-        if (state == DataRowState.Unchanged) {
-            for (int index = 0; index < columns.size(); index++) {
-                DataColumn<?> col = columns.get(index);
-                if (col.unique()) {
-                    validateBaselineValue(null, col, values[index]);
-                }
+        for (int index = 0; index < columns.size(); index++) {
+            DataColumn<?> col = columns.get(index);
+            if (col.unique()) {
+                validateBaselineValue(null, col, values[index]);
             }
         }
-        DataRow row = new DataRow(this, values, state, nextInsertionOrder++);
+        DataRow row = new DataRow(this, values, DataRowState.Unchanged, nextInsertionOrder++);
         rows.add(row);
         changed(DataTableEvent.Kind.RowAdded, row, null, null, null);
         return row;
@@ -197,6 +212,10 @@ public class DataTable {
                 dataSet.validateTableName(this, newName);
             }
             String previousName = this.name;
+            notifyOperation(DataTableEvent.Kind.NameChanging, null, null, previousName, newName);
+            if (dataSet != null) {
+                dataSet.validateTableName(this, newName);
+            }
             this.name = newName;
             changed(DataTableEvent.Kind.NameChanged, null, null, previousName, newName);
         }
@@ -263,6 +282,56 @@ public class DataTable {
         return name;
     }
 
+    //  ● Data views
+    /** Returns the shared view, creating it on first use. The table owns this view. */
+    public DataView DefaultView() {
+        requireOpenForViews();
+        if (defaultView == null) {
+            defaultView = CreateDataView();
+        }
+        return defaultView;
+    }
+    /** Creates an independent view that the caller is responsible for closing. */
+    public DataView CreateDataView() {
+        requireOpenForViews();
+        DataView view = new DataView(this);
+        openViews.add(view);
+        return view;
+    }
+
+    //  ● Lifecycle
+    /** Closes every view created by the table. */
+    @Override
+    public void close() {
+        closed = true;
+        RuntimeException failure = null;
+        for (DataView view : List.copyOf(openViews)) {
+            try {
+                view.close();
+            } catch (RuntimeException exception) {
+                if (failure == null) {
+                    failure = exception;
+                } else if (failure != exception) {
+                    failure.addSuppressed(exception);
+                }
+            }
+        }
+        if (failure != null) {
+            throw failure;
+        }
+    }
+    /** Reports whether the table has started closing its views. */
+    boolean isClosed() {
+        return closed;
+    }
+    /** Stops tracking a closed view and releases it if it was the default. */
+    void releaseView(DataView view) {
+        openViews.remove(view);
+        if (defaultView == view) {
+            defaultView = null;
+        }
+    }
+
     //  ● Column definition
     /** Adds a column and initializes its value to null in existing rows. */
     public void addColumn(DataColumn<?> col) {
@@ -275,8 +344,15 @@ public class DataTable {
     }
     /** Removes a named column and its values from both versions of every row. */
     public boolean removeColumn(String name) {
-        int index = indexOfColumn(name);
-        if (index < 0) {
+        return removeColumn(indexOfColumn(name));
+    }
+    /** Removes the given column instance if it belongs to this table. */
+    public boolean removeColumn(DataColumn<?> col) {
+        return removeColumn(indexOfColumn(col));
+    }
+    /** Removes the column at the given position and updates all row versions. */
+    public boolean removeColumn(int index) {
+        if (!containsColumn(index)) {
             return false;
         }
         DataColumn<?> col = columns.remove(index);
@@ -395,16 +471,22 @@ public class DataTable {
     //  ● Row creation
     /** Creates a detached row initialized with the column defaults. */
     public DataRow newRow() {
+        return newInitializedRow(null);
+    }
+    /** Applies initial values over the column defaults before publishing RowCreated. */
+    DataRow newInitializedRow(Consumer<DataRow> initialize) {
         Object[] values = columns.stream().map(DataColumn::defaultValue).toArray();
-        return createDetachedRow(values);
+        return createDetachedRow(values, initialize);
     }
     /** Creates a detached row from values in column order. */
     public DataRow newRow(Object... values) {
         validateValues(values);
-        return createDetachedRow(values);
+        return createDetachedRow(values, null);
     }
     /** Adds a detached row created for this table. */
     public DataRow addRow(DataRow row) {
+        row.validateAttachment(this);
+        notifyOperation(DataTableEvent.Kind.RowAdding, row, null, null, null);
         row.attach(this, nextInsertionOrder);
         nextInsertionOrder++;
         rows.add(row);
@@ -417,11 +499,11 @@ public class DataTable {
     }
     /** Appends an existing row in the unchanged state. */
     public DataRow loadRow(Object... values) {
-        return appendRow(DataRowState.Unchanged, values);
+        return appendLoadedRow(values);
     }
     /** Appends a new row in the added state. */
     public DataRow addRow(Object... values) {
-        return appendRow(DataRowState.Added, values);
+        return values.length == 0 ? addEmptyRow() : addRow(newRow(values));
     }
 
     //  ● Row deletion
@@ -434,24 +516,26 @@ public class DataTable {
      * is retained in the deleted rows. Returns false if the row is absent.
      */
     public boolean deleteRow(DataRow row) {
+        if (!rows.contains(row)) {
+            return false;
+        }
+        notifyOperation(DataTableEvent.Kind.RowRemoving, row, null, null, null);
         if (!rows.remove(row)) {
             return false;
         }
-        row.markRemoved();
-        if (row.state() == DataRowState.Deleted) {
-            deletedRows.add(row);
-        }
+        markRowRemoved(row);
         changed(DataTableEvent.Kind.RowRemoved, row, null, null, null);
         return true;
     }
     /** Deletes every active row as a single change notification. */
     public void clearRows() {
-        beginBatch();
-        try {
-            rows().forEach(this::deleteRow);
-        } finally {
-            endBatch();
+        if (rows.isEmpty()) {
+            return;
         }
+        notifyOperation(DataTableEvent.Kind.RowsClearing, null, null, null, null);
+        rows.forEach(this::markRowRemoved);
+        rows.clear();
+        changed(DataTableEvent.Kind.RowsCleared, null, null, null, null);
     }
     /** Clears the schema and data, including any pending changes. */
     public void clear() {
@@ -587,7 +671,7 @@ public class DataTable {
     public void removeChangeListener(Runnable listener) {
         listeners.remove(listener);
     }
-    /** Registers a listener that receives details of completed table operations. */
+    /** Registers a listener for detailed table lifecycle events. */
     public void addTableListener(Consumer<DataTableEvent> listener) {
         tableListeners.add(Objects.requireNonNull(listener, "listener"));
     }
@@ -675,10 +759,17 @@ public class DataTable {
     }
 
     //  ● Row lookup
-    /** Returns the first active row matching a column value. */
+    /** Returns the first active row matching a named column value. */
     public DataRow findRow(String columnName, Object value) {
-        int index = indexOfColumn(columnName);
-        if (index >= 0) {
+        return findRow(indexOfColumn(columnName), value);
+    }
+    /** Returns the first active row matching a value in the given column. */
+    public DataRow findRow(DataColumn<?> col, Object value) {
+        return findRow(indexOfColumn(col), value);
+    }
+    /** Returns the first active row matching a value at the given column position. */
+    public DataRow findRow(int index, Object value) {
+        if (containsColumn(index)) {
             for (DataRow row : rows) {
                 if (Objects.equals(row.get(index), value)) {
                     return row;
@@ -691,18 +782,59 @@ public class DataTable {
     public DataRow findRowByKey(Object keyValue) {
         return findRow(keyField, keyValue);
     }
-    /** Returns all active rows matching a column value. */
+    /** Returns all active rows matching a named column value. */
     public List<DataRow> selectRows(String columnName, Object value) {
-        int index = indexOfColumn(columnName);
-        if (index < 0) {
+        return selectRows(indexOfColumn(columnName), value);
+    }
+    /** Returns all active rows matching a value in the given column. */
+    public List<DataRow> selectRows(DataColumn<?> col, Object value) {
+        return selectRows(indexOfColumn(col), value);
+    }
+    /** Returns all active rows matching a value at the given column position. */
+    public List<DataRow> selectRows(int index, Object value) {
+        if (!containsColumn(index)) {
             return List.of();
         }
         return rows.stream().filter(row -> Objects.equals(row.get(index), value)).toList();
     }
-    /** Returns a value from the first matching row, or null if no row matches. */
+
+    //  ● Value lookup
+    /** Looks up a value by key column name and result column name. */
+    public Object lookup(String keyColumn, Object keyValue, String resultColumn) {
+        return lookup(indexOfColumn(keyColumn), keyValue, indexOfColumn(resultColumn));
+    }
+    /** Looks up a value by key column name and typed result column reference. */
     public <T> T lookup(String keyColumn, Object keyValue, DataColumn<T> colResult) {
-        DataRow row = findRow(keyColumn, keyValue);
-        return row == null ? null : row.get(colResult);
+        return lookup(indexOfColumn(keyColumn), keyValue, colResult);
+    }
+    /** Looks up a value by key column name and result column position. */
+    public Object lookup(String keyColumn, Object keyValue, int resultIndex) {
+        return lookup(indexOfColumn(keyColumn), keyValue, resultIndex);
+    }
+    /** Looks up a value by key column reference and result column name. */
+    public Object lookup(DataColumn<?> colKey, Object keyValue, String resultColumn) {
+        return lookup(indexOfColumn(colKey), keyValue, indexOfColumn(resultColumn));
+    }
+    /** Looks up a value by key column reference and typed result column reference. */
+    public <T> T lookup(DataColumn<?> colKey, Object keyValue, DataColumn<T> colResult) {
+        return lookup(indexOfColumn(colKey), keyValue, colResult);
+    }
+    /** Looks up a value by key column reference and result column position. */
+    public Object lookup(DataColumn<?> colKey, Object keyValue, int resultIndex) {
+        return lookup(indexOfColumn(colKey), keyValue, resultIndex);
+    }
+    /** Looks up a value by key column position and result column name. */
+    public Object lookup(int keyIndex, Object keyValue, String resultColumn) {
+        return lookup(keyIndex, keyValue, indexOfColumn(resultColumn));
+    }
+    /** Looks up a value by key column position and typed result column reference. */
+    public <T> T lookup(int keyIndex, Object keyValue, DataColumn<T> colResult) {
+        return colResult == null ? null : colResult.type().cast(lookup(keyIndex, keyValue, indexOfColumn(colResult)));
+    }
+    /** Looks up a value by key column position and result column position. */
+    public Object lookup(int keyIndex, Object keyValue, int resultIndex) {
+        DataRow row = containsColumn(resultIndex) ? findRow(keyIndex, keyValue) : null;
+        return row == null ? null : row.get(resultIndex);
     }
 
     //  ● Table updates
@@ -710,15 +842,29 @@ public class DataTable {
     void changed() {
         changed(DataTableEvent.Kind.TableChanged, null, null, null, null);
     }
+    /** Publishes a lifecycle event without refreshing views or marking the batch dirty. */
+    void notifyOperation(DataTableEvent.Kind kind, DataRow row, DataColumn<?> col, Object oldValue, Object newValue) {
+        notifyOperation(new DataTableEvent(this, kind, row, col, oldValue, newValue));
+    }
+    /** Publishes an event carrying the operation's full details. */
+    void notifyOperation(DataTableEvent event) {
+        if (!isBatch() && !tableListeners.isEmpty()) {
+            notifyTableListeners(event);
+        }
+    }
     /** Publishes a completed operation or defers it to the outer batch. */
     void changed(DataTableEvent.Kind kind, DataRow row, DataColumn<?> col, Object oldValue, Object newValue) {
+        changed(new DataTableEvent(this, kind, row, col, oldValue, newValue));
+    }
+    /** Refreshes views before publishing the details of a completed operation. */
+    void changed(DataTableEvent event) {
         if (isBatch()) {
             batchChanged = true;
             return;
         }
         List.copyOf(listeners).forEach(Runnable::run);
         if (!tableListeners.isEmpty()) {
-            notifyTableListeners(new DataTableEvent(this, kind, row, col, oldValue, newValue));
+            notifyTableListeners(event);
         }
     }
 

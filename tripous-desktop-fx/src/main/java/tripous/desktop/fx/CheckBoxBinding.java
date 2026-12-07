@@ -11,7 +11,7 @@ package tripous.desktop.fx;
 import javafx.beans.value.ChangeListener;
 import javafx.scene.control.CheckBox;
 import tripous.data.DataColumn;
-import tripous.data.DataSource;
+import tripous.data.DataView;
 
 /** Binds a check box to a boolean column. */
 final class CheckBoxBinding extends FieldBinding<Boolean> {
@@ -20,7 +20,7 @@ final class CheckBoxBinding extends FieldBinding<Boolean> {
 
     //  ● Construction
     /** Configures a two-state check box and listens for selection changes. */
-    CheckBoxBinding(CheckBox ch, DataSource ds, DataColumn<Boolean> col) {
+    CheckBoxBinding(CheckBox ch, DataView ds, DataColumn<Boolean> col) {
         super(ch, ds, col);
         this.ch = ch;
         ch.setAllowIndeterminate(false);

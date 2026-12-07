@@ -22,11 +22,11 @@ import javafx.scene.control.ListView;
 import javafx.scene.control.SelectionMode;
 import tripous.data.DataColumn;
 import tripous.data.DataRow;
-import tripous.data.DataSource;
+import tripous.data.DataView;
 
 /** Displays lookup rows while storing their key in the bound column. */
 final class LookupBinding<T> extends FieldBinding<T> {
-    private final DataSource dsChoices;
+    private final DataView dsChoices;
     private final DataColumn<T> colValue;
     private final ObservableList<DataRow> choices = FXCollections.observableArrayList();
     private final ObservableValue<DataRow> selection;
@@ -58,8 +58,8 @@ final class LookupBinding<T> extends FieldBinding<T> {
 
     //  ● Construction
     /** Binds a list-only combo box to the lookup rows. */
-    LookupBinding(ComboBox<DataRow> cbo, DataSource ds, DataColumn<T> col,
-                  DataSource dsChoices, DataColumn<T> colValue, DataColumn<String> colDisplay) {
+    LookupBinding(ComboBox<DataRow> cbo, DataView ds, DataColumn<T> col,
+                  DataView dsChoices, DataColumn<T> colValue, DataColumn<String> colDisplay) {
         this(cbo, ds, col, dsChoices, colValue, colDisplay, cbo.valueProperty(), cbo::setValue,
                 () -> cbo.setButtonCell(new DisplayCell(colDisplay)));
         cbo.setEditable(false);
@@ -68,8 +68,8 @@ final class LookupBinding<T> extends FieldBinding<T> {
         connect();
     }
     /** Binds a single-selection list box to the lookup rows. */
-    LookupBinding(ListView<DataRow> lbo, DataSource ds, DataColumn<T> col,
-                  DataSource dsChoices, DataColumn<T> colValue, DataColumn<String> colDisplay) {
+    LookupBinding(ListView<DataRow> lbo, DataView ds, DataColumn<T> col,
+                  DataView dsChoices, DataColumn<T> colValue, DataColumn<String> colDisplay) {
         this(lbo, ds, col, dsChoices, colValue, colDisplay, lbo.getSelectionModel().selectedItemProperty(),
                 row -> {
                     if (row == null) {
@@ -84,8 +84,8 @@ final class LookupBinding<T> extends FieldBinding<T> {
         connect();
     }
     /** Stores the control-specific selection and rendering operations. */
-    private LookupBinding(Control control, DataSource ds, DataColumn<T> col,
-                          DataSource dsChoices, DataColumn<T> colValue, DataColumn<String> colDisplay,
+    private LookupBinding(Control control, DataView ds, DataColumn<T> col,
+                          DataView dsChoices, DataColumn<T> colValue, DataColumn<String> colDisplay,
                           ObservableValue<DataRow> selection, Consumer<DataRow> select, Runnable refreshLabels) {
         super(control, ds, col);
         this.dsChoices = Objects.requireNonNull(dsChoices, "lookup source");

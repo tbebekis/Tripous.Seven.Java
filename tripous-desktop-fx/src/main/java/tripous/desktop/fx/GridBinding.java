@@ -22,12 +22,12 @@ import javafx.scene.control.TableView;
 import javafx.util.Callback;
 import tripous.data.DataColumn;
 import tripous.data.DataRow;
-import tripous.data.DataSource;
+import tripous.data.DataView;
 
 /** Synchronizes a grid's visible rows, selection, and sort with a data source. */
 final class GridBinding extends Binding {
     private final TableView<DataRow> grid;
-    private final DataSource DS;
+    private final DataView DS;
     private final GridEditController controller;
     private final boolean autoCreateColumns;
     private final Callback<TableView<DataRow>, Boolean> previousSortPolicy;
@@ -113,7 +113,7 @@ final class GridBinding extends Binding {
 
     //  ● Construction
     /** Connects the grid and applies its initial view. */
-    GridBinding(TableView<DataRow> grid, DataSource ds, boolean autoCreateColumns) {
+    GridBinding(TableView<DataRow> grid, DataView ds, boolean autoCreateColumns) {
         this.grid = Objects.requireNonNull(grid, "grid");
         this.DS = Objects.requireNonNull(ds, "data source");
         this.autoCreateColumns = autoCreateColumns;

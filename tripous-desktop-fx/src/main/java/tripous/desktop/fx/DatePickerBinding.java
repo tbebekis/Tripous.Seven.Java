@@ -10,10 +10,6 @@ package tripous.desktop.fx;
 
 import java.time.LocalDate;
 import java.time.DateTimeException;
-import java.time.chrono.IsoChronology;
-import java.time.format.DateTimeFormatterBuilder;
-import java.time.format.DateTimeParseException;
-import java.time.format.FormatStyle;
 import java.util.Locale;
 import java.util.Objects;
 
@@ -23,9 +19,8 @@ import javafx.scene.control.DatePicker;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.util.StringConverter;
-import tripous.DateTextNormalizer;
 import tripous.data.DataColumn;
-import tripous.data.DataSource;
+import tripous.data.DataView;
 
 /** Binds a date picker to a LocalDate column. */
 final class DatePickerBinding extends FieldBinding<LocalDate> {
@@ -58,23 +53,14 @@ final class DatePickerBinding extends FieldBinding<LocalDate> {
             /** Completes partial text using the current locale and date. */
             @Override
             public LocalDate fromString(String text) {
-                if (text == null || text.isBlank()) {
-                    return null;
-                }
-                String pattern = DateTimeFormatterBuilder.getLocalizedDateTimePattern(
-                        FormatStyle.SHORT, null, IsoChronology.INSTANCE, Locale.getDefault(Locale.Category.FORMAT));
-                LocalDate date = DateTextNormalizer.parse(text, pattern, LocalDate.now());
-                if (date == null) {
-                    throw new DateTimeParseException("Invalid date", text, 0);
-                }
-                return date;
+                return DateInput.parse(text, Locale.getDefault(Locale.Category.FORMAT));
             }
         };
     }
 
     //  ● Construction
     /** Initializes the date picker and listens for selected and typed values. */
-    DatePickerBinding(DatePicker picker, DataSource ds, DataColumn<LocalDate> col) {
+    DatePickerBinding(DatePicker picker, DataView ds, DataColumn<LocalDate> col) {
         super(picker, ds, col);
         this.picker = picker;
         originalConverter = picker.converterProperty().get();

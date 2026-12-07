@@ -10,6 +10,7 @@ package tripous.desktop.fx;
 
 import java.util.Objects;
 
+import javafx.beans.binding.Bindings;
 import javafx.scene.Node;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.ListCell;
@@ -19,37 +20,29 @@ import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import tripous.data.DataColumn;
 import tripous.data.DataRow;
-import tripous.data.DataSource;
+import tripous.data.DataView;
 
 /** Displays a lookup label and edits the stored key through a dropdown. */
 final class GridLookupCell<T> extends TableCell<DataRow, T> {
-    private final DataSource dsChoices;
+    private final DataView dsChoices;
     private final DataColumn<T> colValue;
     private final DataColumn<String> colDisplay;
     private ComboBox<DataRow> cbo;
 
     //  ● Display and editing helpers
-    /** Finds the lookup row for a stored key in the underlying table. */
-    private DataRow findChoice(T key) {
-        if (key != null) {
-            for (DataRow row : dsChoices.table().rows()) {
-                if (Objects.equals(key, row.get(colValue))) {
-                    return row;
-                }
-            }
-        }
-        return null;
-    }
-    /** Displays a lookup label, falling back to the key if its row is missing. */
+    /** Displays the label corresponding to the stored value. */
     private void showValue() {
-        T key = getItem();
-        DataRow choice = isEmpty() ? null : findChoice(key);
-        setText(isEmpty() ? null : choice == null ? Objects.toString(key, null) : choice.get(colDisplay));
+        setText(isEmpty() ? null : displayText(dsChoices, colValue, colDisplay, getItem()));
         setGraphic(null);
     }
     /** Creates the dropdown editor and attaches keyboard rules to its popup. */
     private void createEditor() {
         cbo = new ComboBox<>();
+        cbo.setMinWidth(0);
+        cbo.setMaxWidth(Double.MAX_VALUE);
+        cbo.prefWidthProperty().bind(Bindings.createDoubleBinding(
+                () -> Math.max(0, getWidth() - snappedLeftInset() - snappedRightInset()),
+                widthProperty(), insetsProperty()));
         cbo.setCellFactory(view -> new DisplayCell(colDisplay));
         cbo.setButtonCell(new DisplayCell(colDisplay));
         cbo.addEventFilter(KeyEvent.KEY_PRESSED, this::editorKeyPressed);
@@ -79,12 +72,32 @@ final class GridLookupCell<T> extends TableCell<DataRow, T> {
         GridEditController.finishEdit(this, direction, finish);
     }
 
+    /** Finds the lookup row for a stored key in the underlying table. */
+    private static <T> DataRow findChoice(DataView dsChoices, DataColumn<T> colValue, T key) {
+        if (key != null) {
+            for (DataRow row : dsChoices.table().rows()) {
+                if (Objects.equals(key, row.get(colValue))) {
+                    return row;
+                }
+            }
+        }
+        return null;
+    }
+
     //  ● Construction
     /** Configures the source, stored key column, and visible label column. */
-    GridLookupCell(DataSource dsChoices, DataColumn<T> colValue, DataColumn<String> colDisplay) {
+    GridLookupCell(DataView dsChoices, DataColumn<T> colValue, DataColumn<String> colDisplay) {
         this.dsChoices = dsChoices;
         this.colValue = colValue;
         this.colDisplay = colDisplay;
+    }
+
+    //  ● Lookup labels
+    /** Returns the visible label, falling back to the key if its row is missing. */
+    static <T> String displayText(DataView dsChoices, DataColumn<T> colValue,
+                                  DataColumn<String> colDisplay, T key) {
+        DataRow choice = findChoice(dsChoices, colValue, key);
+        return choice == null ? Objects.toString(key, "") : Objects.toString(choice.get(colDisplay), "");
     }
 
     //  ● Editing
@@ -99,7 +112,7 @@ final class GridLookupCell<T> extends TableCell<DataRow, T> {
             createEditor();
         }
         cbo.getItems().setAll(dsChoices.rows());
-        DataRow choice = findChoice(getItem());
+        DataRow choice = findChoice(dsChoices, colValue, getItem());
         cbo.setValue(cbo.getItems().contains(choice) ? choice : null);
         setText(null);
         setGraphic(cbo);

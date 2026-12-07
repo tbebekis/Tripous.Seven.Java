@@ -18,7 +18,7 @@ import javafx.scene.control.TextInputControl;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import tripous.data.DataColumn;
-import tripous.data.DataSource;
+import tripous.data.DataView;
 
 /** Binds text and applies changes on focus loss. */
 final class TextBinding<T> extends FieldBinding<T> {
@@ -48,7 +48,7 @@ final class TextBinding<T> extends FieldBinding<T> {
     }
     //  ● Construction
     /** Installs focus and keyboard handlers for applying edits. */
-    TextBinding(TextInputControl edt, DataSource ds, DataColumn<T> col,
+    TextBinding(TextInputControl edt, DataView ds, DataColumn<T> col,
                 Function<String, T> parse, Function<T, String> format) {
         super(edt, ds, col);
         this.edt = edt;

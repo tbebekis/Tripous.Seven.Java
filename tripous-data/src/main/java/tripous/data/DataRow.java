@@ -8,7 +8,9 @@
 
 package tripous.data;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.ConcurrentModificationException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,13 +40,23 @@ public final class DataRow {
         System.arraycopy(source, index + 1, result, index, source.length - index - 1);
         return result;
     }
+    /** Notifies listeners before changing an attached row. */
+    private void valuesChanging(DataColumn<?> col, Object oldValue, Object newValue) {
+        if (state != DataRowState.Detached) {
+            tbl.notifyOperation(DataTableEvent.Kind.RowModifying, this, col, oldValue, newValue);
+        }
+    }
     /** Updates the row state and notifies the table after an edit. */
     private void valuesChanged(DataColumn<?> col, Object oldValue, Object newValue) {
-        if (state == DataRowState.Unchanged) {
-            state = DataRowState.Modified;
-        }
+        markModified();
         if (state != DataRowState.Detached) {
             tbl.changed(DataTableEvent.Kind.RowModified, this, col, oldValue, newValue);
+        }
+    }
+    /** Marks a baseline row as modified. */
+    private void markModified() {
+        if (state == DataRowState.Unchanged) {
+            state = DataRowState.Modified;
         }
     }
     /** Rejects attempts to edit deleted rows. */
@@ -117,8 +129,8 @@ public final class DataRow {
             state = DataRowState.Deleted;
         }
     }
-    /** Attaches a detached row whose schema still matches the owning table. */
-    void attach(DataTable owner, long order) {
+    /** Checks whether this row still matches the schema of its owning table. */
+    void validateAttachment(DataTable owner) {
         if (tbl != owner || state != DataRowState.Detached || detachedColumns.size() != tbl.columnCount()) {
             throw new IllegalArgumentException("Expected a detached row with the current table schema");
         }
@@ -130,6 +142,10 @@ public final class DataRow {
             }
             current.validateValue(values[index]);
         }
+    }
+    /** Attaches a detached row after validating its proposed values. */
+    void attach(DataTable owner, long order) {
+        validateAttachment(owner);
         tbl.validateUniqueValues(this, values);
         detachedColumns = null;
         insertionOrder = order;
@@ -184,20 +200,38 @@ public final class DataRow {
         Map<String, Object> namedValues = DataTable.indexProperties(properties);
         Objects.requireNonNull(excludedColumns, "excludedColumns");
         List<DataColumn<?>> schema = schema();
-        Object[] updated = values.clone();
+        Object[] previous = values.clone();
+        Object[] updated = previous.clone();
+        List<DataTableEvent.ColumnChange> changes = new ArrayList<>();
         for (int index = 0; index < schema.size(); index++) {
             DataColumn<?> col = schema.get(index);
             String name = col.name();
             if (namedValues.containsKey(name) && excludedColumns.stream().noneMatch(name::equalsIgnoreCase)) {
                 updated[index] = col.validateValue(namedValues.get(name));
+                if (!Objects.equals(previous[index], updated[index])) {
+                    changes.add(new DataTableEvent.ColumnChange(col, previous[index], updated[index]));
+                }
             }
         }
-        if (!Arrays.equals(values, updated)) {
+        if (!changes.isEmpty()) {
+            if (state != DataRowState.Detached) {
+                tbl.validateUniqueValues(this, updated);
+                tbl.notifyOperation(new DataTableEvent(tbl, DataTableEvent.Kind.RowModifying, this,
+                        null, null, null, changes));
+            }
+            requireEditable();
+            if (!schema.equals(schema()) || !Arrays.equals(previous, values)) {
+                throw new ConcurrentModificationException("Row or schema changed during RowModifying");
+            }
             if (state != DataRowState.Detached) {
                 tbl.validateUniqueValues(this, updated);
             }
             values = updated;
-            valuesChanged(null, null, null);
+            markModified();
+            if (state != DataRowState.Detached) {
+                tbl.changed(new DataTableEvent(tbl, DataTableEvent.Kind.RowModified, this,
+                        null, null, null, changes));
+            }
         }
     }
     /** Copies values from columns with matching names. */
@@ -268,17 +302,41 @@ public final class DataRow {
             if (state != DataRowState.Detached) {
                 tbl.validateUniqueValue(this, index, checkedValue);
             }
+            valuesChanging(col, previous, checkedValue);
+            requireEditable();
+            if (columnIndex(col) != index || !Objects.equals(previous, values[index])) {
+                throw new ConcurrentModificationException("Cell or schema changed during RowModifying");
+            }
+            if (state != DataRowState.Detached) {
+                tbl.validateUniqueValue(this, index, checkedValue);
+            }
             values[index] = checkedValue;
             valuesChanged(col, previous, checkedValue);
         }
     }
     /** Reports whether the named column has a null value. */
     public boolean isNull(String columnName) {
-        return get(columnName) == null;
+        return isNull(columnIndex(columnName));
+    }
+    /** Reports whether the given column has a null value. */
+    public boolean isNull(DataColumn<?> col) {
+        return isNull(columnIndex(col));
+    }
+    /** Reports whether the column at the given position has a null value. */
+    public boolean isNull(int index) {
+        return get(index) == null;
     }
     /** Reports whether the named column has a null or blank string value. */
     public boolean isNullOrEmpty(String columnName) {
-        Object value = get(columnName);
+        return isNullOrEmpty(columnIndex(columnName));
+    }
+    /** Reports whether the given column has a null or blank string value. */
+    public boolean isNullOrEmpty(DataColumn<?> col) {
+        return isNullOrEmpty(columnIndex(col));
+    }
+    /** Reports whether the column at the given position has a null or blank string value. */
+    public boolean isNullOrEmpty(int index) {
+        Object value = get(index);
         return value == null || value instanceof String text && text.isBlank();
     }
 

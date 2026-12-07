@@ -14,16 +14,16 @@ import java.util.function.Consumer;
 import javafx.scene.control.Control;
 import tripous.data.DataColumn;
 import tripous.data.DataRow;
-import tripous.data.DataSource;
+import tripous.data.DataView;
 import tripous.data.DataTableEvent;
 
 /** Shares current-row synchronization and listener lifetime across field bindings. */
 abstract class FieldBinding<T> extends Binding {
     private final Control control;
-    private final DataSource DS;
+    private final DataView DS;
     private final DataColumn<T> col;
     private final boolean initiallyDisabled;
-    private final Consumer<DataSource.PositionChangedArgs> positionListener = this::positionChanged;
+    private final Consumer<DataView.PositionChangedArgs> positionListener = this::positionChanged;
     private final Consumer<DataTableEvent> dataListener = this::dataChanged;
     private DataRow displayedRow;
     private T displayedValue;
@@ -32,7 +32,7 @@ abstract class FieldBinding<T> extends Binding {
 
     //  ● Private methods
     /** Updates the control when the current row changes. */
-    private void positionChanged(DataSource.PositionChangedArgs args) {
+    private void positionChanged(DataView.PositionChangedArgs args) {
         if (args.previousRow() != args.row()) {
             refresh(false);
         }
@@ -79,7 +79,7 @@ abstract class FieldBinding<T> extends Binding {
 
     //  ● Construction
     /** Stores the control and column before a concrete binding installs its handlers. */
-    FieldBinding(Control control, DataSource ds, DataColumn<T> col) {
+    FieldBinding(Control control, DataView ds, DataColumn<T> col) {
         this.control = Objects.requireNonNull(control, "control");
         this.DS = Objects.requireNonNull(ds, "data source");
         this.col = Objects.requireNonNull(col, "column");
