@@ -9,6 +9,7 @@
 package tripous.data;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -33,14 +34,30 @@ public class DataTable implements AutoCloseable {
     private final List<Consumer<DataTableEvent>> tableListeners = new ArrayList<>();
     private long nextInsertionOrder;
     private String name = "";
-    private String keyField = "Id";
-    private String masterField = "Id";
-    private String detailField = "Id";
+    private final List<String> keyFields = new ArrayList<>(List.of("Id"));
+    private final List<String> keyFieldsView = Collections.unmodifiableList(keyFields);
+    private final List<String> masterFields = new ArrayList<>(List.of("Id"));
+    private final List<String> masterFieldsView = Collections.unmodifiableList(masterFields);
+    private final List<String> detailFields = new ArrayList<>(List.of("Id"));
+    private final List<String> detailFieldsView = Collections.unmodifiableList(detailFields);
     private String masterTableName = "";
     private int batchDepth;
     private boolean batchChanged;
 
     //  ● Private methods
+    /** Replaces a field list in place so existing read-only views stay live. */
+    private static boolean replaceFields(List<String> target, List<String> source) {
+        var names = List.copyOf(source);
+        if (names.isEmpty() || names.stream().anyMatch(String::isBlank)) {
+            throw new IllegalArgumentException("Expected nonblank field names");
+        }
+        if (target.equals(names)) {
+            return false;
+        }
+        target.clear();
+        target.addAll(names);
+        return true;
+    }
     /** Rejects requests for new views after the table releases its default view. */
     private void requireOpenForViews() {
         if (closed) {
@@ -91,6 +108,7 @@ public class DataTable implements AutoCloseable {
         if (initialize != null) {
             initialize.accept(row);
         }
+        applyNewRowContext(row);
         notifyOperation(DataTableEvent.Kind.RowCreated, row, null, null, null);
         return row;
     }
@@ -222,45 +240,75 @@ public class DataTable implements AutoCloseable {
     }
     /** Returns the name of the key column. */
     public String keyField() {
-        return keyField;
+        return keyFields.getFirst();
     }
     /** Sets the key column name. A blank name restores the default. */
     public void setKeyField(String name) {
         String newKey = name == null || name.isBlank() ? "Id" : name;
-        if (!keyField.equals(newKey)) {
-            keyField = newKey;
+        if (!keyField().equals(newKey)) {
+            keyFields.set(0, newKey);
+            changed();
+        }
+    }
+    /** Returns a live read-only view of the key fields in key order. */
+    public List<String> keyFields() {
+        return keyFieldsView;
+    }
+    /** Replaces the key fields, including the first field used by the single-field API. */
+    public void setKeyFields(List<String> fields) {
+        if (replaceFields(keyFields, fields)) {
             changed();
         }
     }
     /** Returns the key column index, or -1 if the column is absent. */
     public int keyFieldIndex() {
-        return indexOfColumn(keyField);
+        return indexOfColumn(keyField());
     }
     /** Returns the key column, or null if the column is absent. */
     public DataColumn<?> keyFieldColumn() {
-        return findColumn(keyField);
+        return findColumn(keyField());
     }
     /** Returns the field name used on the master side of a relation. */
     public String masterField() {
-        return masterField;
+        return masterFields.getFirst();
     }
     /** Sets the master field name. A blank name restores the default. */
     public void setMasterField(String name) {
         String field = name == null || name.isBlank() ? "Id" : name;
-        if (!masterField.equals(field)) {
-            masterField = field;
+        if (!masterField().equals(field)) {
+            masterFields.set(0, field);
+            changed();
+        }
+    }
+    /** Returns a live read-only view of the master fields in key order. */
+    public List<String> masterFields() {
+        return masterFieldsView;
+    }
+    /** Replaces the master fields, including the first field used by the single-field API. */
+    public void setMasterFields(List<String> fields) {
+        if (replaceFields(masterFields, fields)) {
             changed();
         }
     }
     /** Returns the field name used on the detail side of a relation. */
     public String detailField() {
-        return detailField;
+        return detailFields.getFirst();
     }
     /** Sets the detail field name. A blank name uses the current key field. */
     public void setDetailField(String name) {
-        String field = name == null || name.isBlank() ? keyField : name;
-        if (!detailField.equals(field)) {
-            detailField = field;
+        String field = name == null || name.isBlank() ? keyField() : name;
+        if (!detailField().equals(field)) {
+            detailFields.set(0, field);
+            changed();
+        }
+    }
+    /** Returns a live read-only view of the detail fields in key order. */
+    public List<String> detailFields() {
+        return detailFieldsView;
+    }
+    /** Replaces the detail fields, including the first field used by the single-field API. */
+    public void setDetailFields(List<String> fields) {
+        if (replaceFields(detailFields, fields)) {
             changed();
         }
     }
@@ -284,15 +332,15 @@ public class DataTable implements AutoCloseable {
 
     //  ● Data views
     /** Returns the shared view, creating it on first use. The table owns this view. */
-    public DataView DefaultView() {
+    public DataView defaultView() {
         requireOpenForViews();
         if (defaultView == null) {
-            defaultView = CreateDataView();
+            defaultView = createDataView();
         }
         return defaultView;
     }
     /** Creates an independent view that the caller is responsible for closing. */
-    public DataView CreateDataView() {
+    public DataView createDataView() {
         requireOpenForViews();
         DataView view = new DataView(this);
         openViews.add(view);
@@ -414,7 +462,7 @@ public class DataTable implements AutoCloseable {
      * Replaces all rows and pending row changes using the existing schema.
      * An empty input clears the rows. Loaded rows form a new baseline.
      */
-    public void AssignRows(List<? extends Map<String, ?>> source) {
+    public void assignRows(List<? extends Map<String, ?>> source) {
         Objects.requireNonNull(source, "source");
         List<DataRow> loaded = new ArrayList<>();
         for (Map<String, ?> properties : source) {
@@ -486,6 +534,7 @@ public class DataTable implements AutoCloseable {
     /** Adds a detached row created for this table. */
     public DataRow addRow(DataRow row) {
         row.validateAttachment(this);
+        applyNewRowContext(row);
         notifyOperation(DataTableEvent.Kind.RowAdding, row, null, null, null);
         row.attach(this, nextInsertionOrder);
         nextInsertionOrder++;
@@ -496,6 +545,9 @@ public class DataTable implements AutoCloseable {
     /** Creates and adds a row initialized with the column defaults. */
     public DataRow addEmptyRow() {
         return addRow(newRow());
+    }
+    /** Applies table-specific values when creating or attaching a new row. */
+    void applyNewRowContext(DataRow row) {
     }
     /** Appends an existing row in the unchanged state. */
     public DataRow loadRow(Object... values) {
@@ -537,6 +589,13 @@ public class DataTable implements AutoCloseable {
         rows.clear();
         changed(DataTableEvent.Kind.RowsCleared, null, null, null, null);
     }
+    /** Discards all rows and pending deletions while preserving the schema. */
+    void discardRows() {
+        if (!rows.isEmpty() || !deletedRows.isEmpty()) {
+            resetRows();
+            changed();
+        }
+    }
     /** Clears the schema and data, including any pending changes. */
     public void clear() {
         if (!columns.isEmpty() || !rows.isEmpty() || !deletedRows.isEmpty()) {
@@ -573,9 +632,9 @@ public class DataTable implements AutoCloseable {
         }
         resetContents();
         name = tblSource.name;
-        keyField = tblSource.keyField;
-        masterField = tblSource.masterField;
-        detailField = tblSource.detailField;
+        replaceFields(keyFields, tblSource.keyFields);
+        replaceFields(masterFields, tblSource.masterFields);
+        replaceFields(detailFields, tblSource.detailFields);
         masterTableName = tblSource.masterTableName;
         columns.addAll(sourceColumns);
         rebuildColumnIndexes();
@@ -780,7 +839,7 @@ public class DataTable implements AutoCloseable {
     }
     /** Returns the first active row matching the configured key value. */
     public DataRow findRowByKey(Object keyValue) {
-        return findRow(keyField, keyValue);
+        return findRow(keyField(), keyValue);
     }
     /** Returns all active rows matching a named column value. */
     public List<DataRow> selectRows(String columnName, Object value) {

@@ -27,6 +27,7 @@ public final class DataView implements AutoCloseable {
     private final Runnable tableListener = this::refresh;
     private final Consumer<DataTableEvent> tableEventListener = this::forwardTableEvent;
     private final List<Runnable> listeners = new ArrayList<>();
+    private final List<Predicate<Comparator<DataRow>>> sortChangingListeners = new ArrayList<>();
     private final List<Runnable> sortListeners = new ArrayList<>();
     private final List<Runnable> filterListeners = new ArrayList<>();
     private final List<Consumer<DataTableEvent>> dataListeners = new ArrayList<>();
@@ -36,11 +37,14 @@ public final class DataView implements AutoCloseable {
     private List<DataRow> rows = List.of();
     private DataRow current;
     private boolean closed;
+    private boolean preparingViewChange;
+    private boolean refreshPending;
+    private final List<Predicate<PositionChangedArgs>> positionChangingListeners = new ArrayList<>();
     private Comparator<DataRow> sortOrder;
     private Predicate<DataRow> rowFilter;
     private DataView masterSource;
-    private DataColumn<?> colMasterKey;
-    private DataColumn<?> colDetailKey;
+    private List<DataColumn<?>> masterKeys = List.of();
+    private List<DataColumn<?>> detailKeys = List.of();
 
     //  ● Private methods
     /** Rejects operations on a view that has been closed. */
@@ -55,8 +59,8 @@ public final class DataView implements AutoCloseable {
             masterSource.removeChangeListener(masterListener);
             masterSource.detailViews.remove(this);
             masterSource = null;
-            colMasterKey = null;
-            colDetailKey = null;
+            masterKeys = List.of();
+            detailKeys = List.of();
         }
     }
     /** Refreshes an open detail when its master closes. */
@@ -67,43 +71,80 @@ public final class DataView implements AutoCloseable {
     }
     /** Removes rows outside the current master relationship. */
     private void applyMasterFilter(List<DataRow> ordered) {
-        Object key = currentMasterKey();
-        if (key == null) {
+        List<Object> key = currentMasterKey();
+        if (key.isEmpty()) {
             ordered.clear();
             return;
         }
-        ordered.removeIf(row -> !key.equals(row.get(colDetailKey)));
+        ordered.removeIf(row -> !key.equals(rowKey(row, detailKeys)));
     }
-    /** Returns the current master key when the relationship is usable. */
-    private Object currentMasterKey() {
+    /** Reads the key fields in the declared order. */
+    private static List<Object> rowKey(DataRow row, List<DataColumn<?>> columns) {
+        return columns.stream().map(col -> (Object) row.get(col)).toList();
+    }
+    /** Returns the current master key when all key fields are usable. */
+    private List<Object> currentMasterKey() {
         DataRow masterRow = masterSource.closed ? null : masterSource.current();
-        if (masterRow == null || !masterRow.containsColumn(colMasterKey) || !tbl.containsColumn(colDetailKey)) {
-            return null;
+        if (masterRow == null || !masterKeys.stream().allMatch(masterRow::containsColumn)
+                || !detailKeys.stream().allMatch(tbl::containsColumn)) {
+            return List.of();
         }
-        return masterRow.get(colMasterKey);
+        List<Object> key = rowKey(masterRow, masterKeys);
+        return key.contains(null) ? List.of() : key;
     }
     /** Filters and sorts the view, preserving the current row while it is visible. */
     private void refresh() {
         if (closed) {
             return;
         }
-        DataRow previousRow = current;
-        int previousPosition = position();
+        if (preparingViewChange) {
+            refreshPending = true;
+            return;
+        }
+        publishRows(visibleRows(rowFilter));
+    }
+    /** Builds rows for a proposed filter without changing the current view. */
+    private List<DataRow> visibleRows(Predicate<DataRow> predicate) {
         List<DataRow> ordered = new ArrayList<>(tbl.rows());
         if (masterSource != null) {
             applyMasterFilter(ordered);
         }
-        if (rowFilter != null) {
-            ordered.removeIf(rowFilter.negate());
+        if (predicate != null) {
+            ordered.removeIf(predicate.negate());
         }
         if (sortOrder != null) {
             ordered.sort(sortOrder);
         }
-        rows = List.copyOf(ordered);
+        return List.copyOf(ordered);
+    }
+    /** Installs the rebuilt rows and updates the current position. */
+    private void publishRows(List<DataRow> visible) {
+        DataRow previousRow = current;
+        int previousPosition = position();
+        rows = visible;
+        refreshPending = false;
         if (current == null || !rows.contains(current)) {
             current = rows.isEmpty() ? null : rows.getFirst();
         }
         notifyViewChanged(previousRow, previousPosition);
+    }
+    /** Lets bindings validate and post edits while the former row is still current. */
+    private boolean allowPositionChange(DataRow row, int index) {
+        if (current == null || current == row) {
+            return true;
+        }
+        preparingViewChange = true;
+        try {
+            var args = new PositionChangedArgs(current, position(), row, index);
+            for (var listener : List.copyOf(positionChangingListeners)) {
+                if (!listener.test(args)) {
+                    return false;
+                }
+            }
+            return true;
+        } finally {
+            preparingViewChange = false;
+        }
     }
     /** Notifies general listeners and reports an actual position or selection change. */
     private void notifyViewChanged(DataRow previousRow, int previousPosition) {
@@ -150,10 +191,21 @@ public final class DataView implements AutoCloseable {
         if (row != null && !rows.contains(row)) {
             throw new IllegalArgumentException("Row does not belong to this view");
         }
-        if (current != row) {
+        if (!preparingViewChange && current != row) {
+            if (!allowPositionChange(row, row == null ? -1 : rows.indexOf(row))) {
+                if (refreshPending) {
+                    refresh();
+                }
+                return;
+            }
             DataRow previousRow = current;
             int previousPosition = position();
-            current = row;
+            if (refreshPending) {
+                rows = visibleRows(rowFilter);
+                refreshPending = false;
+            }
+            current = row == null || rows.contains(row) ? row : rows.contains(previousRow)
+                    ? previousRow : rows.isEmpty() ? null : rows.getFirst();
             notifyViewChanged(previousRow, previousPosition);
         }
     }
@@ -215,41 +267,92 @@ public final class DataView implements AutoCloseable {
     }
 
     //  ● Sorting
-    /** Sets the sort order and rebuilds the view. A null order restores table order. */
-    public void sort(Comparator<DataRow> order) {
+    /** Applies or clears the ordering unless a listener vetoes the request. */
+    public boolean sort(Comparator<DataRow> order) {
         requireOpen();
+        if (preparingViewChange) {
+            return false;
+        }
+        boolean allowed;
+        preparingViewChange = true;
+        try {
+            allowed = List.copyOf(sortChangingListeners).stream().allMatch(listener -> listener.test(order));
+        } finally {
+            preparingViewChange = false;
+        }
+        if (!allowed) {
+            if (refreshPending) {
+                refresh();
+            }
+            return false;
+        }
         sortOrder = order;
         refresh();
         List.copyOf(sortListeners).forEach(Runnable::run);
+        return true;
     }
 
     //  ● Filtering
     /** Keeps rows that match the predicate. A null predicate clears the filter. */
     public void filter(Predicate<DataRow> predicate) {
         requireOpen();
+        if (preparingViewChange) {
+            return;
+        }
+        var visible = visibleRows(predicate);
+        if (current != null && !visible.contains(current)
+                && !allowPositionChange(visible.isEmpty() ? null : visible.getFirst(), visible.isEmpty() ? -1 : 0)) {
+            if (refreshPending) {
+                refresh();
+            }
+            return;
+        }
         rowFilter = predicate;
-        refresh();
+        publishRows(refreshPending ? visibleRows(predicate) : visible);
         List.copyOf(filterListeners).forEach(Runnable::run);
     }
 
     //  ● Master-detail view
     /** Limits this view to rows that match the current master key. */
     public void setMasterSource(DataView master, DataColumn<?> colMaster, DataColumn<?> colDetail) {
+        setMasterSource(master, List.of(colMaster), List.of(colDetail));
+    }
+    /** Limits this view to rows that match every field of the current master key. */
+    public void setMasterSource(DataView master, List<DataColumn<?>> masterColumns,
+                                List<DataColumn<?>> detailColumns) {
+        setMasterSource(master, masterColumns, detailColumns, null);
+    }
+    /** Updates the table relation after validating it and before refreshing the view. */
+    void setMasterSource(DataView master, List<DataColumn<?>> masterColumns,
+                         List<DataColumn<?>> detailColumns, Runnable beforeConnect) {
         requireOpen();
         Objects.requireNonNull(master, "master").requireOpen();
-        if (!master.tbl.containsColumn(colMaster) || !tbl.containsColumn(colDetail)
-                || colMaster.type() != colDetail.type()) {
-            throw new IllegalArgumentException("Expected master and detail columns with the same type");
+        var parentKeys = List.copyOf(masterColumns);
+        var childKeys = List.copyOf(detailColumns);
+        if (parentKeys.isEmpty() || parentKeys.size() != childKeys.size()
+                || Set.copyOf(parentKeys).size() != parentKeys.size()
+                || Set.copyOf(childKeys).size() != childKeys.size()) {
+            throw new IllegalArgumentException("Expected matching, nonempty master and detail key columns");
+        }
+        for (int i = 0; i < parentKeys.size(); i++) {
+            var parent = parentKeys.get(i);
+            var child = childKeys.get(i);
+            if (!master.tbl.containsColumn(parent) || !tbl.containsColumn(child) || parent.type() != child.type()) {
+                throw new IllegalArgumentException("Expected master and detail columns with the same type");
+            }
         }
         for (DataView ancestor = master; ancestor != null; ancestor = ancestor.masterSource) {
             if (ancestor == this) {
                 throw new IllegalArgumentException("Master-detail sources cannot form a cycle");
             }
         }
+        if (beforeConnect != null) {
+            beforeConnect.run();
+        }
         detachMaster();
         masterSource = master;
-        colMasterKey = colMaster;
-        colDetailKey = colDetail;
+        masterKeys = parentKeys;
+        detailKeys = childKeys;
         master.addChangeListener(masterListener);
         master.detailViews.add(this);
         refresh();
@@ -270,19 +373,30 @@ public final class DataView implements AutoCloseable {
         if (masterSource == null) {
             return tbl.addRow(tbl.newInitializedRow(row -> row.fromObject(properties)));
         }
-        Object key = currentMasterKey();
-        if (key == null) {
+        List<Object> key = currentMasterKey();
+        if (key.isEmpty()) {
             throw new IllegalStateException("Select a master row with a key before adding a detail row");
         }
-        String detailKey = colDetailKey.name();
+        var excluded = Set.copyOf(detailKeys.stream().map(DataColumn::name).toList());
         DataRow row = tbl.newInitializedRow(created -> {
-            created.fromObject(properties, Set.of(detailKey));
-            created.set(detailKey, key);
+            created.fromObject(properties, excluded);
+            for (int i = 0; i < detailKeys.size(); i++) {
+                created.set(detailKeys.get(i).name(), key.get(i));
+            }
         });
         return tbl.addRow(row);
     }
 
     //  ● Subscriptions
+    /** Registers a listener that receives the requested comparator and can veto sorting. */
+    public void addSortChangingListener(Predicate<Comparator<DataRow>> listener) {
+        requireOpen();
+        sortChangingListeners.add(Objects.requireNonNull(listener, "listener"));
+    }
+    /** Removes a listener for sort requests. */
+    public void removeSortChangingListener(Predicate<Comparator<DataRow>> listener) {
+        sortChangingListeners.remove(listener);
+    }
     /** Registers a listener called after sort applies or clears the ordering. */
     public void addSortListener(Runnable listener) {
         requireOpen();
@@ -319,6 +433,15 @@ public final class DataView implements AutoCloseable {
     public void removeDataListener(Consumer<DataTableEvent> listener) {
         dataListeners.remove(listener);
     }
+    /** Registers a listener that returns false to cancel a requested current-row change. */
+    public void addPositionChangingListener(Predicate<PositionChangedArgs> listener) {
+        requireOpen();
+        positionChangingListeners.add(Objects.requireNonNull(listener, "listener"));
+    }
+    /** Removes a listener for requested current-row changes. */
+    public void removePositionChangingListener(Predicate<PositionChangedArgs> listener) {
+        positionChangingListeners.remove(listener);
+    }
     /** Registers a listener for changes to the current row or its visible position. */
     public void addPositionListener(Consumer<PositionChangedArgs> listener) {
         requireOpen();
@@ -343,9 +466,11 @@ public final class DataView implements AutoCloseable {
         tbl.removeTableListener(tableEventListener);
         listeners.clear();
         sortListeners.clear();
+        sortChangingListeners.clear();
         filterListeners.clear();
         dataListeners.clear();
         positionListeners.clear();
+        positionChangingListeners.clear();
         List<DataView> details = List.copyOf(detailViews);
         detailViews.clear();
         RuntimeException failure = null;

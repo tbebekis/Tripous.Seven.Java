@@ -63,17 +63,23 @@ final class TextBinding<T> extends FieldBinding<T> {
     /** Writes the editor contents to the bound row when editable. */
     @Override
     public void applyPendingEdit() {
-        if (edt.isEditable() && !Objects.equals(displayedText, edt.getText())) {
-            T value;
-            try {
-                value = parse.apply(edt.getText());
-            } catch (NumberFormatException | ArithmeticException exception) {
-                edt.setText(displayedText);
-                return;
-            }
-            writeValue(value);
+        if (!postBeforeNavigation()) {
             edt.setText(displayedText);
         }
+    }
+    /** Posts valid text and keeps invalid input available for correction. */
+    @Override
+    boolean postBeforeNavigation() {
+        if (!edt.isEditable() || edt.isDisabled() || Objects.equals(displayedText, edt.getText())) {
+            return true;
+        }
+        try {
+            writeValue(parse.apply(edt.getText()));
+        } catch (IllegalArgumentException | ArithmeticException exception) {
+            return false;
+        }
+        edt.setText(displayedText);
+        return true;
     }
 
     //  ● Event handling

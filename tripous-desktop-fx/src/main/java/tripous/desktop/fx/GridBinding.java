@@ -9,16 +9,24 @@
 package tripous.desktop.fx;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Predicate;
 
+import javafx.application.Platform;
 import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.beans.value.ChangeListener;
 import javafx.collections.FXCollections;
+import javafx.event.EventHandler;
+import javafx.scene.Node;
+import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
+import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
 import javafx.util.Callback;
 import tripous.data.DataColumn;
 import tripous.data.DataRow;
@@ -32,14 +40,58 @@ final class GridBinding extends Binding {
     private final boolean autoCreateColumns;
     private final Callback<TableView<DataRow>, Boolean> previousSortPolicy;
     private final Callback<TableView<DataRow>, Boolean> sortPolicy = this::sort;
+    private final EventHandler<MouseEvent> mousePressed = this::focusBeforeSelection;
+    private final Predicate<DataView.PositionChangedArgs> positionChangingListener = args -> postActiveEditor();
+    private final Predicate<Comparator<DataRow>> sortChangingListener = order -> postActiveEditor();
     private final Runnable dataListener = this::refresh;
     private final ChangeListener<DataRow> selectionListener = (observable, previous, row) -> selectionChanged(row);
     private final Map<DataColumn<?>, TableColumn<DataRow, ?>> generatedColumns = new HashMap<>();
     private List<DataColumn<?>> schema;
     private boolean refreshing;
     private boolean closed;
+    private boolean transferringFocus;
 
     //  ● Private methods
+    /** Lets the previous editor post before the pressed cell changes the selection. */
+    private void focusBeforeSelection(MouseEvent event) {
+        if (event.getButton() != MouseButton.PRIMARY || grid.isFocused()
+                || !(event.getTarget() instanceof Node target)) {
+            return;
+        }
+        for (Node node = target; node != null && node != grid; node = node.getParent()) {
+            if (node instanceof TableCell<?, ?> cell && cell.getTableView() == grid
+                    && cell.getIndex() >= 0 && cell.getIndex() < grid.getItems().size()) {
+                if (grid.getEditingCell() != null) {
+                    var editing = grid.getEditingCell();
+                    if (cell.getIndex() == editing.getRow() && cell.getTableColumn() == editing.getTableColumn()) {
+                        return;
+                    }
+                }
+                transferringFocus = true;
+                try {
+                    grid.requestFocus();
+                } finally {
+                    transferringFocus = false;
+                }
+                return;
+            }
+        }
+    }
+    /** Posts the active in-place editor before the view changes. */
+    private boolean postActiveEditor() {
+        if (grid.getEditingCell() == null) {
+            return true;
+        }
+        for (Node node : grid.lookupAll(".table-cell")) {
+            if (node instanceof GridTextCell<?> cell && cell.isEditing()) {
+                return cell.postBeforeNavigation();
+            }
+            if (node instanceof GridLookupCell<?> cell && cell.isEditing()) {
+                return cell.postBeforeNavigation();
+            }
+        }
+        return true;
+    }
     /** Sends grid selection changes to the data source. */
     private void selectionChanged(DataRow row) {
         if (!refreshing && (row == null || DS.rows().contains(row))) {
@@ -48,14 +100,16 @@ final class GridBinding extends Binding {
     }
     /** Lets the data source sort its view instead of sorting the grid items in place. */
     private boolean sort(TableView<DataRow> table) {
-        if (!refreshing) {
-            DS.sort(table.getComparator());
-        }
-        return true;
+        return refreshing || DS.sort(table.getComparator());
     }
     /** Updates the grid while suppressing intermediate selection and sort events. */
     private void refresh() {
-        if (refreshing) {
+        if (closed || refreshing) {
+            return;
+        }
+        if (transferringFocus) {
+            // Keep the pressed cell in place until JavaFX finishes handling the click.
+            Platform.runLater(this::refresh);
             return;
         }
         refreshing = true;
@@ -128,7 +182,10 @@ final class GridBinding extends Binding {
         }
         refresh();
         grid.getSelectionModel().selectedItemProperty().addListener(selectionListener);
+        DS.addPositionChangingListener(positionChangingListener);
+        DS.addSortChangingListener(sortChangingListener);
         DS.addChangeListener(dataListener);
+        grid.addEventFilter(MouseEvent.MOUSE_PRESSED, mousePressed);
     }
 
     //  ● Lifecycle
@@ -137,7 +194,10 @@ final class GridBinding extends Binding {
     public void close() {
         if (!closed) {
             closed = true;
+            DS.removePositionChangingListener(positionChangingListener);
+            DS.removeSortChangingListener(sortChangingListener);
             DS.removeChangeListener(dataListener);
+            grid.removeEventFilter(MouseEvent.MOUSE_PRESSED, mousePressed);
             grid.getSelectionModel().selectedItemProperty().removeListener(selectionListener);
             controller.close();
             if (grid.getSortPolicy() == sortPolicy) {

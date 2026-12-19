@@ -83,6 +83,19 @@ final class DatePickerBinding extends FieldBinding<LocalDate> {
         }
     }
 
+    /** Posts valid date text and vetoes navigation if validation fails. */
+    @Override
+    boolean postBeforeNavigation() {
+        if (picker.isEditable() && !picker.isDisabled()) {
+            try {
+                picker.commitValue();
+            } catch (DateTimeException | IllegalArgumentException exception) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     //  ● Display
     /** Shows the date from the current row. */
     @Override

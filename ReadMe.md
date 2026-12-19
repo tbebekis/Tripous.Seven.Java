@@ -4,8 +4,8 @@ Tripous.Seven is a library in development for data entry and business applicatio
 
 The first milestone is an in-memory table model and a JavaFX demo in which a grid and editing fields share the current record through a `DataView`.
 
-Use `DataTable.DefaultView()` to share a view between controls. Use
-`DataTable.CreateDataView()` when a view needs its own current row, filter,
+Call `tbl.defaultView()` to share a view between controls. Call
+`tbl.createDataView()` when a view needs its own current row, filter,
 or sort order. Callers can close independent views early. Closing the table closes all
 of its views, and accessing a closed view throws `IllegalStateException`.
 
@@ -34,7 +34,7 @@ Click **Edit customer** to edit the name and notes in a modal dialog. **OK** app
 
 The customer fields include an **Active** check box, a **Notes** editor, and two controls for **Country**. Choose a country in either control and the other follows. **Revert changes** restores the last accepted customer values in all editors.
 
-The customer name field uses `Binder.Bind(edtName, dsCustomers, colName)` from the `tripous-desktop-fx` module. The binding follows the current customer and applies edits on focus loss.
+The customer name field uses `Binder.bind(edtName, dsCustomers, colName)` from the `tripous-desktop-fx` module. The binding follows the current customer and applies edits on focus loss.
 
 ## Run the unit tests
 
@@ -42,24 +42,24 @@ Run `mvn test` from the project directory. The JUnit tests under `Tests/tripous-
 
 ## JavaFX field bindings
 
-Use the `Binder.Bind` overload for the control. Text fields and text areas apply edits when they lose focus. In a bound text area, Shift+Enter inserts a newline. Check boxes update boolean columns when toggled.
+Use the `Binder.bind` overload for the control. Text fields and text areas apply edits when they lose focus. In a bound text area, Shift+Enter inserts a newline. Check boxes update boolean columns when toggled.
 
 A `DatePicker` binds to a `LocalDate` column. Select a date from the calendar or type it and leave the field. Partial dates follow the Tripous date-entry rules and the locale's short date order. For example, with day-month-year order, `26` means January 26 of the current year, and `2030-03` means March 1, 2030. An empty editor clears the date on commit.
 
 Press Escape in a text, numeric, or date editor to discard uncommitted input and restore the value displayed before the edit.
 
-Use `Binder.BindNumber` for `BigDecimal`, `Integer`, or `Long` fields. The editor uses the application locale supplied to the binder and accepts numbers without digit grouping. Focus loss applies the edit. Blank input clears the value, and invalid input restores the last displayed value. The customer form demonstrates this with **Credit limit** and **Payment days**.
+Use `Binder.bindNumber` for `BigDecimal`, `Integer`, or `Long` fields. The editor uses the application locale supplied to the binder and accepts numbers without digit grouping. Focus loss applies the edit. Blank input clears the value, and invalid input restores the last displayed value. The customer form demonstrates this with **Credit limit** and **Payment days**.
 
 For a list-only `ComboBox<DataRow>` or a single-selection `ListView<DataRow>`, supply a second data source for the choices, a value column, and a string display column. The control displays the label and writes the selected key to the edited row.
 
 ```java
-Binding countryBinding = Binder.Bind(cboCountry, dsCustomers, colCountryId,
+Binding countryBinding = Binder.bind(cboCountry, dsCustomers, colCountryId,
         dsCountries, colId, colCountryName);
 ```
 
 Filtering out the selected choice clears its visible selection and preserves the stored key. Call `close()` on each binding when the form closes.
 
-Bind a `TableView<DataRow>` with `Binder.Bind(grid, ds, autoCreateColumns)`. Use `true` for generated display columns based on the table schema, or `false` to keep the grid columns and editors configured by the form. Both modes synchronize visible rows, selection, and sorting with the data source.
+Bind a `TableView<DataRow>` with `Binder.bind(grid, ds, autoCreateColumns)`. Use `true` for generated display columns based on the table schema, or `false` to keep the grid columns and editors configured by the form. Both modes synchronize visible rows, selection, and sorting with the data source.
 
 Click **Delete selected customer** to remove the current customer from the in-memory table. The first remaining visible row becomes selected.
 

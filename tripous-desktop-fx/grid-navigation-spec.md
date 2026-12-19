@@ -36,16 +36,16 @@ If filtering removes that row, selection follows the data view's current row.
   columns from the schema or use the columns configured by the caller.
 - `GridEditController` handles keyboard navigation and uses JavaFX's
   `editingCell` to determine whether an edit is active.
-- `Binder.TextCell()` supplies the in-place text editor for a manually
+- `Binder.textCell()` supplies the in-place text editor for a manually
   configured editable column. The column's edit-commit handler writes the
   accepted value to the data row.
 
 ## Lookup cells
 
-A manually configured column can use `Binder.LookupCell` with a lookup data
+A manually configured column can use `Binder.lookupCell` with a lookup data
 source, a key column, and a label column. The cell displays the label of the
 stored key. If the lookup table has no matching row, the cell displays the key. Use
-`Binder.LookupComparator` to sort a lookup column by this visible text using
+`Binder.lookupComparator` to sort a lookup column by this visible text using
 the application locale.
 
 Entering edit mode opens the dropdown with the stored key selected when it is
@@ -57,8 +57,8 @@ Escape discards the pending selection.
 
 ## Number and date cells
 
-Manually configured columns can use `Binder.NumberCell` for `BigDecimal`,
-`Integer`, and `Long`, or `Binder.DateCell` for `LocalDate`. Both use an
+Manually configured columns can use `Binder.numberCell` for `BigDecimal`,
+`Integer`, and `Long`, or `Binder.dateCell` for `LocalDate`. Both use an
 in-place text field and the supplied application locale. Numeric input uses
 the locale's decimal separator. Dates use the locale's short date order
 and the same partial date completion as the form's date picker.
@@ -70,8 +70,19 @@ clears when the draft changes or the edit ends. Escape discards the draft.
 
 ## Boolean columns
 
-A manually configured boolean column can use `Binder.BooleanColumn`.
+A manually configured boolean column can use `Binder.booleanColumn`.
 A true value displays a centered lowercase `x`. False and null display
 a blank cell. A primary click or Space toggles the value directly when
 the grid and column are editable. A null value toggles to true. The cell
 stays out of edit mode and takes part in normal grid navigation.
+
+Text-based cell editors commit valid input when they lose focus. Clicking
+another cell posts the edit before moving the selection. Invalid input is
+discarded when the editor loses focus.
+
+## Sorting with an active editor
+
+A sort request posts the active editor before rebuilding the view. A valid
+value applies to the edited row, and the selection follows that row into
+its new position. Invalid text cancels sorting and stays in the editor for
+correction.

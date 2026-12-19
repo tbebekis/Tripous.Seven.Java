@@ -22,11 +22,11 @@ class DataSetTest {
     void transfersTableBetweenDataSets() {
         var first = new DataSet();
         var second = new DataSet();
-        var tbl = first.AddTable("Customers");
+        var tbl = first.addTable("Customers");
 
-        assertSame(tbl, second.AddTable(tbl));
-        assertFalse(first.ContainsTable(tbl));
-        assertSame(tbl, second.FindTable("customers"));
+        assertSame(tbl, second.addTable(tbl));
+        assertFalse(first.containsTable(tbl));
+        assertSame(tbl, second.findTable("customers"));
         assertSame(second, tbl.dataSet());
     }
 }

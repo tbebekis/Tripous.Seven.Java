@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 
 import org.junit.jupiter.api.Test;
 import tripous.data.DataColumn;
@@ -120,6 +121,84 @@ class DataTableTest {
         assertFalse(tbl.hasChanges());
     }
 
+    /** Preserves the original value through edit and deletion and updates it on acceptance. */
+    @Test
+    void preservesOriginalValuesUntilChangesAreAccepted() {
+        try (var tbl = new DataTable()) {
+            var colName = new DataColumn<>("Name", String.class);
+            tbl.addColumn(colName);
+            var row = tbl.loadRow("Dana");
+
+            row.set(colName, "Dana edited");
+            assertEquals("Dana", row.getOriginal(colName));
+            tbl.deleteRow(row);
+            assertEquals(DataRowState.Deleted, row.state());
+            assertEquals("Dana", row.getOriginal(colName));
+
+            tbl.rejectChanges();
+            assertSame(row, tbl.rows().getFirst());
+            assertEquals("Dana", row.get(colName));
+            assertEquals("Dana", row.getOriginal(colName));
+
+            row.set(colName, "Dana accepted");
+            tbl.acceptChanges();
+            assertEquals(DataRowState.Unchanged, row.state());
+            assertEquals("Dana accepted", row.getOriginal(colName));
+            row.set(colName, "Dana edited again");
+            tbl.rejectChanges();
+            assertEquals("Dana accepted", row.get(colName));
+        }
+    }
+    /** Accepts and rejects changes while sorted and filtered master-detail views remain active. */
+    @Test
+    void acceptsAndRejectsChangesWithActiveMasterDetailViews() {
+        try (var tblCustomers = new DataTable(); var tblContacts = new DataTable()) {
+            var colId = new DataColumn<>("Id", Long.class);
+            var colName = new DataColumn<>("Name", String.class);
+            var colCustomerId = new DataColumn<>("CustomerId", Long.class);
+            tblCustomers.addColumn(colId);
+            tblCustomers.addColumn(colName);
+            tblContacts.addColumn(colCustomerId);
+            var dana = tblCustomers.loadRow(1L, "Dana");
+            var alex = tblCustomers.loadRow(2L, "Alex");
+            tblCustomers.loadRow(3L, "#Archived");
+            var danaContact = tblContacts.loadRow(1L);
+            var alexContact = tblContacts.loadRow(2L);
+
+            var dsCustomers = tblCustomers.defaultView();
+            var dsContacts = tblContacts.defaultView();
+            dsCustomers.filter(row -> !row.get(colName).startsWith("#"));
+            dsCustomers.sort(Comparator.comparing(row -> row.get(colName)));
+            dsCustomers.select(dana);
+            dsContacts.setMasterSource(dsCustomers, colId, colCustomerId);
+            assertEquals(List.of(alex, dana), dsCustomers.rows());
+            assertEquals(List.of(danaContact), dsContacts.rows());
+
+            dana.set(colName, "Ada");
+            tblCustomers.acceptChanges();
+            assertFalse(tblCustomers.hasChanges());
+            assertEquals(List.of(dana, alex), dsCustomers.rows());
+            assertSame(dana, dsCustomers.current());
+            assertEquals(0, dsCustomers.position());
+            assertSame(danaContact, dsContacts.current());
+
+            dana.set(colName, "#Temporarily hidden");
+            assertEquals(List.of(alex), dsCustomers.rows());
+            assertSame(alex, dsCustomers.current());
+            assertEquals(List.of(alexContact), dsContacts.rows());
+
+            tblCustomers.rejectChanges();
+            assertFalse(tblCustomers.hasChanges());
+            assertEquals("Ada", dana.get(colName));
+            assertEquals(List.of(dana, alex), dsCustomers.rows());
+            assertSame(alex, dsCustomers.current());
+            assertEquals(1, dsCustomers.position());
+            assertSame(alexContact, dsContacts.current());
+            dsCustomers.select(dana);
+            assertEquals(List.of(danaContact), dsContacts.rows());
+        }
+    }
+
     //  ● Row loading
     /** An invalid replacement preserves the previous table contents. */
     @Test
@@ -131,7 +210,7 @@ class DataTableTest {
         var existing = tbl.loadRow(1L);
 
         assertThrows(IllegalArgumentException.class,
-                () -> tbl.AssignRows(List.of(Map.of("ID", 2L), Map.of("id", 2L))));
+                () -> tbl.assignRows(List.of(Map.of("ID", 2L), Map.of("id", 2L))));
         assertEquals(List.of(existing), tbl.rows());
         assertFalse(tbl.hasChanges());
     }
@@ -170,7 +249,7 @@ class DataTableTest {
         assertEquals("Initialized", tbl.addRow().get(colName));
         assertEquals(List.of(Kind.RowCreated, Kind.RowAdding, Kind.RowAdded), events);
         events.clear();
-        try (var DS = tbl.CreateDataView()) {
+        try (var DS = tbl.createDataView()) {
             var values = new ArrayList<String>();
             DS.addDataListener(event -> {
                 if (event.kind() == Kind.RowCreated) {
@@ -293,13 +372,13 @@ class DataTableTest {
     /** Independent views share data while keeping separate current rows, filters, and sort orders. */
     @Test
     void createsIndependentViewsAlongsideTheDefaultView() {
-        try (var tbl = new DataTable(); var independent = tbl.CreateDataView()) {
+        try (var tbl = new DataTable(); var independent = tbl.createDataView()) {
             var colName = new DataColumn<>("Name", String.class);
             tbl.addColumn(colName);
             var first = tbl.loadRow("Alex");
             var second = tbl.loadRow("Dana");
-            var defaultView = tbl.DefaultView();
-            assertSame(defaultView, tbl.DefaultView());
+            var defaultView = tbl.defaultView();
+            assertSame(defaultView, tbl.defaultView());
             assertSame(tbl, independent.table());
 
             independent.select(second);
@@ -325,7 +404,7 @@ class DataTableTest {
             var first = tbl.loadRow("Alex");
             var second = tbl.loadRow("Dana");
             tbl.loadRow("Maria");
-            var view = tbl.DefaultView();
+            var view = tbl.defaultView();
             view.filter(row -> !"Maria".equals(row.get(colName)));
             view.sort(Comparator.comparing(row -> row.get(colName), Comparator.reverseOrder()));
 
@@ -367,7 +446,7 @@ class DataTableTest {
             tbl.addColumn(colName);
             var first = tbl.loadRow("Dana");
             var second = tbl.loadRow("Alex");
-            var view = tbl.DefaultView();
+            var view = tbl.defaultView();
             var sorts = new ArrayList<List<DataRow>>();
             var filters = new ArrayList<List<DataRow>>();
             Runnable sorted = () -> sorts.add(List.copyOf(view.rows()));
@@ -392,18 +471,50 @@ class DataTableTest {
             assertEquals(2, filters.size());
         }
     }
+    /** Vetoes navigation and filters before replacing the current row. */
+    @Test
+    void canVetoCurrentRowChangesBeforeTheViewIsUpdated() {
+        try (var tbl = new DataTable()) {
+            var colName = new DataColumn<>("Name", String.class);
+            tbl.addColumn(colName);
+            var first = tbl.loadRow("Dana");
+            var second = tbl.loadRow("Alex");
+            var view = tbl.defaultView();
+            var requests = new ArrayList<DataRow>();
+            java.util.function.Predicate<tripous.data.DataView.PositionChangedArgs> veto = args -> {
+                assertSame(first, view.current());
+                requests.add(args.row());
+                return false;
+            };
+            view.addPositionChangingListener(veto);
+            view.next();
+            view.filter(row -> row == second);
+            assertSame(first, view.current());
+            assertEquals(List.of(first, second), view.rows());
+            assertEquals(List.of(second, second), requests);
+
+            view.removePositionChangingListener(veto);
+            view.addPositionChangingListener(args -> {
+                view.current().set(colName, "Draft");
+                return true;
+            });
+            view.next();
+            assertEquals("Draft", first.get(colName));
+            assertSame(second, view.current());
+        }
+    }
     /** Closing the table invalidates both kinds of view. */
     @Test
     void closesEveryView() {
         var tbl = new DataTable();
         tbl.addColumn(new DataColumn<>("Name", String.class));
         tbl.loadRow("Alex");
-        var defaultView = tbl.DefaultView();
-        try (var independent = tbl.CreateDataView()) {
+        var defaultView = tbl.defaultView();
+        try (var independent = tbl.createDataView()) {
             tbl.close();
             tbl.close();
-            assertThrows(IllegalStateException.class, tbl::DefaultView);
-            assertThrows(IllegalStateException.class, tbl::CreateDataView);
+            assertThrows(IllegalStateException.class, tbl::defaultView);
+            assertThrows(IllegalStateException.class, tbl::createDataView);
             assertThrows(IllegalStateException.class, defaultView::current);
             assertThrows(IllegalStateException.class, independent::rows);
             assertThrows(IllegalStateException.class, independent::first);
@@ -421,8 +532,8 @@ class DataTableTest {
             tblCustomers.loadRow(1L);
             var contact = tblContacts.loadRow(1L);
 
-            var dsCustomers = tblCustomers.DefaultView();
-            var dsContacts = tblContacts.DefaultView();
+            var dsCustomers = tblCustomers.defaultView();
+            var dsContacts = tblContacts.defaultView();
             dsContacts.setMasterSource(dsCustomers, colId, colCustomerId);
             var positions = new ArrayList<Integer>();
             dsContacts.addChangeListener(() -> assertTrue(dsContacts.rows().isEmpty()));
@@ -435,6 +546,49 @@ class DataTableTest {
             assertEquals(List.of(-1), positions);
             assertEquals(List.of(contact), tblContacts.rows());
             assertThrows(IllegalStateException.class, () -> dsContacts.addRow(Map.of()));
+        }
+    }
+
+    //  ● Sort changes
+    /** Preserves the view on veto and sorts using values posted before an accepted request. */
+    @Test
+    void sortsUsingValuesPostedBySortChangingListeners() {
+        try (var tbl = new DataTable()) {
+            var colName = new DataColumn<>("Name", String.class);
+            tbl.addColumn(colName);
+            var dana = tbl.loadRow("Dana");
+            var alex = tbl.loadRow("Alex");
+            var maria = tbl.loadRow("Maria");
+            var view = tbl.defaultView();
+            Comparator<DataRow> ascending = Comparator.comparing(row -> row.get(colName));
+            assertTrue(view.sort(ascending.reversed()));
+            view.select(alex);
+
+            var sortNotifications = new ArrayList<List<DataRow>>();
+            view.addSortListener(() -> sortNotifications.add(List.copyOf(view.rows())));
+            Predicate<Comparator<DataRow>> veto = order -> false;
+            view.addSortChangingListener(veto);
+
+            assertFalse(view.sort(ascending));
+            assertEquals(List.of(maria, dana, alex), view.rows());
+            assertSame(alex, view.current());
+            assertEquals(2, view.position());
+            assertTrue(sortNotifications.isEmpty());
+
+            view.removeSortChangingListener(veto);
+            view.addSortChangingListener(order -> {
+                assertSame(ascending, order);
+                assertSame(alex, view.current());
+                alex.set(colName, "Zoe");
+                return true;
+            });
+
+            assertTrue(view.sort(ascending));
+            assertEquals("Zoe", alex.get(colName));
+            assertEquals(List.of(dana, maria, alex), view.rows());
+            assertSame(alex, view.current());
+            assertEquals(2, view.position());
+            assertEquals(List.of(List.of(dana, maria, alex)), sortNotifications);
         }
     }
 }

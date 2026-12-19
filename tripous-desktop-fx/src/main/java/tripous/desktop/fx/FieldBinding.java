@@ -10,6 +10,7 @@ package tripous.desktop.fx;
 
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 import javafx.scene.control.Control;
 import tripous.data.DataColumn;
@@ -23,6 +24,7 @@ abstract class FieldBinding<T> extends Binding {
     private final DataView DS;
     private final DataColumn<T> col;
     private final boolean initiallyDisabled;
+    private final Predicate<DataView.PositionChangedArgs> positionChangingListener = args -> postBeforeNavigation();
     private final Consumer<DataView.PositionChangedArgs> positionListener = this::positionChanged;
     private final Consumer<DataTableEvent> dataListener = this::dataChanged;
     private DataRow displayedRow;
@@ -90,6 +92,7 @@ abstract class FieldBinding<T> extends Binding {
     /** Initializes the control and subscribes to the data source. */
     final void initialize() {
         refresh(true);
+        DS.addPositionChangingListener(positionChangingListener);
         DS.addPositionListener(positionListener);
         DS.addDataListener(dataListener);
     }
@@ -103,6 +106,11 @@ abstract class FieldBinding<T> extends Binding {
                 row.set(col, value);
             }
         }
+    }
+
+    /** Posts any pending edit and reports whether navigation may continue. */
+    boolean postBeforeNavigation() {
+        return true;
     }
 
     //  ● Display
@@ -122,6 +130,7 @@ abstract class FieldBinding<T> extends Binding {
     public final void close() {
         if (!closed) {
             closed = true;
+            DS.removePositionChangingListener(positionChangingListener);
             DS.removePositionListener(positionListener);
             DS.removeDataListener(dataListener);
             detachControl();

@@ -100,6 +100,18 @@ final class GridLookupCell<T> extends TableCell<DataRow, T> {
         return choice == null ? Objects.toString(key, "") : Objects.toString(choice.get(colDisplay), "");
     }
 
+    //  ● Pending edits
+    /** Posts the current lookup choice before the view changes rows. */
+    boolean postBeforeNavigation() {
+        if (isEditing()) {
+            DataRow choice = cbo.getValue();
+            T key = choice == null ? getItem() : choice.get(colValue);
+            commitEdit(key);
+            cbo.hide();
+        }
+        return true;
+    }
+
     //  ● Editing
     /** Opens the dropdown with the current value selected when it is available. */
     @Override

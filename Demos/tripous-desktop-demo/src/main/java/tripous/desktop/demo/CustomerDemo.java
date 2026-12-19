@@ -50,6 +50,7 @@ import tripous.data.DataRow;
 import tripous.data.DataView;
 import tripous.data.DataTable;
 import tripous.data.DataTableEvent;
+import tripous.data.MemTable;
 import tripous.desktop.fx.Binder;
 import tripous.desktop.fx.Binding;
 
@@ -90,7 +91,7 @@ public class CustomerDemo extends Application {
     /** Creates and shows the customer form with sample data. */
     @Override
     public void start(Stage stage) {
-        DataTable tblCustomers = new DataTable();
+        MemTable tblCustomers = new MemTable();
         tblCustomers.addColumn(colId);
         tblCustomers.addColumn(colName);
         tblCustomers.addColumn(colActive);
@@ -114,30 +115,32 @@ public class CustomerDemo extends Application {
             }
         });
         nextCustomerId = tblCustomers.rows().stream().mapToLong(row -> row.get(colId)).max().orElse(0) + 1;
-        dsCustomers = tblCustomers.DefaultView();
+        dsCustomers = tblCustomers.dataView();
 
         configureCountries();
         configureGrid();
-        configureContacts();
+        configureContacts(tblCustomers);
         btnFirst.setOnAction(event -> dsCustomers.first());
         btnPrevious.setOnAction(event -> dsCustomers.previous());
         btnNext.setOnAction(event -> dsCustomers.next());
         btnLast.setOnAction(event -> dsCustomers.last());
         edtId.setEditable(false);
-        bindings.add(Binder.Bind(edtName, dsCustomers, colName));
+        bindings.add(Binder.bind(edtName, dsCustomers, colName));
         btnDelete.setOnAction(event -> tblCustomers.deleteRow(dsCustomers.current()));
         btnEdit.setOnAction(event -> editCustomer(stage));
         Button btnAccept = new Button("Accept changes");
         Button btnRevert = new Button("Revert changes");
-        btnAccept.setOnAction(event -> tblCustomers.acceptChanges());
-        btnRevert.setOnAction(event -> tblCustomers.rejectChanges());
+        btnAccept.setOnAction(event -> tblCustomers.acceptChangesAll());
+        btnRevert.setOnAction(event -> tblCustomers.rejectChangesAll());
         btnAccept.setDisable(true);
         btnRevert.setDisable(true);
-        dsCustomers.addChangeListener(() -> {
-            boolean hasChanges = tblCustomers.hasChanges();
+        Runnable refreshChangeActions = () -> {
+            boolean hasChanges = tblCustomers.hasChangesAll();
             btnAccept.setDisable(!hasChanges);
             btnRevert.setDisable(!hasChanges);
-        });
+        };
+        dsCustomers.addChangeListener(refreshChangeActions);
+        dsContacts.addChangeListener(refreshChangeActions);
         dsCustomers.addChangeListener(this::refresh);
         refresh();
 
@@ -195,9 +198,9 @@ public class CustomerDemo extends Application {
             }
         });
 
-        try (DataView DS = tblDraft.CreateDataView();
-             Binding nameBinding = Binder.Bind(edtDraftName, DS, colName);
-             Binding notesBinding = Binder.Bind(edtDraftNotes, DS, colNotes)) {
+        try (DataView DS = tblDraft.createDataView();
+             Binding nameBinding = Binder.bind(edtDraftName, DS, colName);
+             Binding notesBinding = Binder.bind(edtDraftNotes, DS, colNotes)) {
             pane.lookupButton(ButtonType.OK).addEventFilter(ActionEvent.ACTION, event -> {
                 nameBinding.applyPendingEdit();
                 notesBinding.applyPendingEdit();
@@ -222,7 +225,7 @@ public class CustomerDemo extends Application {
         tblCountries.loadRow(3L, "Greece");
         tblCountries.loadRow(1L, "Italy");
         tblCountries.loadRow(2L, "Spain");
-        dsCountries = tblCountries.CreateDataView();
+        dsCountries = tblCountries.createDataView();
     }
     /** Creates the customer editors and two lookup controls for the same country. */
     private VBox createBoundFields() {
@@ -250,14 +253,14 @@ public class CustomerDemo extends Application {
         Label lblPaymentDays = new Label(colPaymentDays.caption());
         lblPaymentDays.setLabelFor(edtPaymentDays);
 
-        bindings.add(Binder.Bind(chActive, dsCustomers, colActive));
-        bindings.add(Binder.Bind(edtNotes, dsCustomers, colNotes));
-        bindings.add(Binder.Bind(cboCountry, dsCustomers, colCountryId, dsCountries, colCountryKey, colCountryName));
-        bindings.add(Binder.Bind(lboCountries, dsCustomers, colCountryId, dsCountries, colCountryKey, colCountryName));
-        bindings.add(Binder.Bind(edtSince, dsCustomers, colSince));
+        bindings.add(Binder.bind(chActive, dsCustomers, colActive));
+        bindings.add(Binder.bind(edtNotes, dsCustomers, colNotes));
+        bindings.add(Binder.bind(cboCountry, dsCustomers, colCountryId, dsCountries, colCountryKey, colCountryName));
+        bindings.add(Binder.bind(lboCountries, dsCustomers, colCountryId, dsCountries, colCountryKey, colCountryName));
+        bindings.add(Binder.bind(edtSince, dsCustomers, colSince));
         Locale applicationLocale = Locale.getDefault(Locale.Category.FORMAT);
-        bindings.add(Binder.BindNumber(edtCreditLimit, dsCustomers, colCreditLimit, applicationLocale));
-        bindings.add(Binder.BindNumber(edtPaymentDays, dsCustomers, colPaymentDays, applicationLocale));
+        bindings.add(Binder.bindNumber(edtCreditLimit, dsCustomers, colCreditLimit, applicationLocale));
+        bindings.add(Binder.bindNumber(edtPaymentDays, dsCustomers, colPaymentDays, applicationLocale));
 
         HBox numbers = new HBox(8, new VBox(4, lblCreditLimit, edtCreditLimit),
                 new VBox(4, lblPaymentDays, edtPaymentDays));
@@ -269,8 +272,8 @@ public class CustomerDemo extends Application {
 
     //  ● Master-detail demo
     /** Shows only the contacts of the current customer. */
-    private void configureContacts() {
-        DataTable tblContacts = new DataTable();
+    private void configureContacts(MemTable tblCustomers) {
+        MemTable tblContacts = new MemTable();
         DataColumn<Long> colCustomerId = new DataColumn<>("CustomerId", Long.class);
         DataColumn<String> colContact = new DataColumn<>("Contact", String.class);
         tblContacts.addColumn(colCustomerId);
@@ -278,8 +281,8 @@ public class CustomerDemo extends Application {
         tblContacts.loadRow(1L, "Dana — Sales");
         tblContacts.loadRow(1L, "Dana — Support");
         tblContacts.loadRow(2L, "Alex — Sales");
-        dsContacts = tblContacts.CreateDataView();
-        dsContacts.setMasterSource(dsCustomers, colId, colCustomerId);
+        tblCustomers.details().add(tblContacts, colId, colCustomerId);
+        dsContacts = tblContacts.dataView();
         dsCustomers.addPositionListener(change -> {
             if (change.previousRow() != change.row()) {
                 edtContact.clear();
@@ -296,7 +299,7 @@ public class CustomerDemo extends Application {
         edtContact.setOnAction(event -> btnAddContact.fire());
 
         gridContacts.setPrefHeight(160);
-        bindings.add(Binder.Bind(gridContacts, dsContacts, true));
+        bindings.add(Binder.bind(gridContacts, dsContacts, true));
     }
 
     //  ● Filtering
@@ -346,28 +349,28 @@ public class CustomerDemo extends Application {
 
         TableColumn<DataRow, String> colGridName = new TableColumn<>(colName.caption());
         colGridName.setCellValueFactory(cell -> new SimpleStringProperty(cell.getValue().get(colName)));
-        colGridName.setCellFactory(Binder.TextCell());
+        colGridName.setCellFactory(Binder.textCell());
         colGridName.setOnEditCommit(event -> event.getRowValue().set(colName, event.getNewValue()));
         colGridName.setPrefWidth(125);
 
         TableColumn<DataRow, Long> colGridCountry = new TableColumn<>("Country");
         colGridCountry.setCellValueFactory(cell -> new SimpleObjectProperty<>(cell.getValue().get(colCountryId)));
-        colGridCountry.setCellFactory(Binder.LookupCell(dsCountries, colCountryKey, colCountryName));
-        colGridCountry.setComparator(Binder.LookupComparator(dsCountries, colCountryKey, colCountryName, applicationLocale));
+        colGridCountry.setCellFactory(Binder.lookupCell(dsCountries, colCountryKey, colCountryName));
+        colGridCountry.setComparator(Binder.lookupComparator(dsCountries, colCountryKey, colCountryName, applicationLocale));
         colGridCountry.setOnEditCommit(event -> event.getRowValue().set(colCountryId, event.getNewValue()));
         colGridCountry.setPrefWidth(110);
 
         gridCustomers.getColumns().add(colGridId);
         gridCustomers.getColumns().add(colGridName);
         gridCustomers.getColumns().add(colGridCountry);
-        addGridEditorColumn(colSince, Binder.DateCell(applicationLocale));
-        addGridEditorColumn(colCreditLimit, Binder.NumberCell(colCreditLimit.type(), applicationLocale));
-        addGridEditorColumn(colPaymentDays, Binder.NumberCell(colPaymentDays.type(), applicationLocale));
-        TableColumn<DataRow, Boolean> colGridActive = Binder.BooleanColumn(colActive);
+        addGridEditorColumn(colSince, Binder.dateCell(applicationLocale));
+        addGridEditorColumn(colCreditLimit, Binder.numberCell(colCreditLimit.type(), applicationLocale));
+        addGridEditorColumn(colPaymentDays, Binder.numberCell(colPaymentDays.type(), applicationLocale));
+        TableColumn<DataRow, Boolean> colGridActive = Binder.booleanColumn(colActive);
         colGridActive.setPrefWidth(64);
         gridCustomers.getColumns().add(colGridActive);
         gridCustomers.setEditable(true);
-        bindings.add(Binder.Bind(gridCustomers, dsCustomers, false));
+        bindings.add(Binder.bind(gridCustomers, dsCustomers, false));
         btnNew.disableProperty().bind(gridCustomers.editingCellProperty().isNotNull());
         btnNew.setOnAction(event -> addCustomer(colGridName));
         gridCustomers.addEventFilter(KeyEvent.KEY_PRESSED, this::handleNewCustomerShortcut);
@@ -404,7 +407,7 @@ public class CustomerDemo extends Application {
             dsCountries.close();
         }
         if (dsContacts != null) {
-            dsContacts.close();
+            dsContacts.table().close();
         }
         if (dsCustomers != null) {
             dsCustomers.table().close();

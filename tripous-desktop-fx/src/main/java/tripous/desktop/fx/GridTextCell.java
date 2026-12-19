@@ -55,6 +55,21 @@ final class GridTextCell<T> extends TableCell<DataRow, T> {
         GridEditController.finishEdit(this, direction, () -> commitEdit(value));
     }
 
+    /** Applies a valid draft when focus leaves the editor and restores invalid input. */
+    private void editorFocusLost() {
+        if (!isEditing()) {
+            return;
+        }
+        T value;
+        try {
+            value = parse.apply(edt.getText());
+        } catch (IllegalArgumentException | ArithmeticException | DateTimeException exception) {
+            cancelEdit();
+            return;
+        }
+        commitEdit(value);
+    }
+
     //  ● Validation feedback
     /** Shows a nearby validation message while keeping keyboard focus in the editor. */
     private void showValidation() {
@@ -90,6 +105,30 @@ final class GridTextCell<T> extends TableCell<DataRow, T> {
         this.invalidInputMessage = invalidInputMessage;
     }
 
+    //  ● Pending edits
+    /** Posts the value before the view changes rows, preserving invalid text on failure. */
+    boolean postBeforeNavigation() {
+        if (!isEditing()) {
+            return true;
+        }
+        String draft = edt.getText();
+        try {
+            commitEdit(parse.apply(draft));
+            return true;
+        } catch (IllegalArgumentException | ArithmeticException | DateTimeException exception) {
+            if (!isEditing()) {
+                // JavaFX ends the cell edit before calling the column's commit handler.
+                super.startEdit();
+                setText(null);
+                setGraphic(edt);
+                edt.setText(draft);
+                edt.requestFocus();
+            }
+            showValidation();
+            return false;
+        }
+    }
+
     //  ● Editing
     /** Opens the text editor with its entire value selected. */
     @Override
@@ -101,6 +140,11 @@ final class GridTextCell<T> extends TableCell<DataRow, T> {
         if (edt == null) {
             edt = new TextField();
             edt.addEventFilter(KeyEvent.KEY_PRESSED, this::editorKeyPressed);
+            edt.focusedProperty().addListener((observable, previous, focused) -> {
+                if (!focused) {
+                    editorFocusLost();
+                }
+            });
             edt.textProperty().addListener((observable, previous, text) -> clearValidation());
         }
         clearValidation();
