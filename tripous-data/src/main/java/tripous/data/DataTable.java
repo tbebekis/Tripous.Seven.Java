@@ -9,7 +9,6 @@
 package tripous.data;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -34,30 +33,10 @@ public class DataTable implements AutoCloseable {
     private final List<Consumer<DataTableEvent>> tableListeners = new ArrayList<>();
     private long nextInsertionOrder;
     private String name = "";
-    private final List<String> keyFields = new ArrayList<>(List.of("Id"));
-    private final List<String> keyFieldsView = Collections.unmodifiableList(keyFields);
-    private final List<String> masterFields = new ArrayList<>(List.of("Id"));
-    private final List<String> masterFieldsView = Collections.unmodifiableList(masterFields);
-    private final List<String> detailFields = new ArrayList<>(List.of("Id"));
-    private final List<String> detailFieldsView = Collections.unmodifiableList(detailFields);
-    private String masterTableName = "";
     private int batchDepth;
     private boolean batchChanged;
 
     //  ● Private methods
-    /** Replaces a field list in place so existing read-only views stay live. */
-    private static boolean replaceFields(List<String> target, List<String> source) {
-        var names = List.copyOf(source);
-        if (names.isEmpty() || names.stream().anyMatch(String::isBlank)) {
-            throw new IllegalArgumentException("Expected nonblank field names");
-        }
-        if (target.equals(names)) {
-            return false;
-        }
-        target.clear();
-        target.addAll(names);
-        return true;
-    }
     /** Rejects requests for new views after the table releases its default view. */
     private void requireOpenForViews() {
         if (closed) {
@@ -75,7 +54,7 @@ public class DataTable implements AutoCloseable {
         if (containsColumn(col.name())) {
             throw new IllegalArgumentException("Duplicate column: " + col.name());
         }
-        if (col.unique() && (rows.size() > 1 || baselineRows().size() > 1)) {
+        if (!defersDataConstraints() && col.unique() && (rows.size() > 1 || baselineRows().size() > 1)) {
             throw duplicateValue(col, null);
         }
         Objects.checkIndex(index, columns.size() + 1);
@@ -109,7 +88,7 @@ public class DataTable implements AutoCloseable {
             initialize.accept(row);
         }
         applyNewRowContext(row);
-        notifyOperation(DataTableEvent.Kind.RowCreated, row, null, null, null);
+        onNewRowAdding(row);
         return row;
     }
     /** Applies the change-tracking rules for a row removed from the active collection. */
@@ -150,7 +129,7 @@ public class DataTable implements AutoCloseable {
         }
         DataRow row = new DataRow(this, values, DataRowState.Unchanged, nextInsertionOrder++);
         rows.add(row);
-        changed(DataTableEvent.Kind.RowAdded, row, null, null, null);
+        onRowAdded(row);
         return row;
     }
     /** Validates the number and types of the supplied column values. */
@@ -174,6 +153,9 @@ public class DataTable implements AutoCloseable {
     }
     /** Checks a proposed baseline value against the other original values. */
     private void validateBaselineValue(DataRow row, DataColumn<?> col, Object value) {
+        if (defersDataConstraints()) {
+            return;
+        }
         for (DataRow existing : baselineRows()) {
             if (existing != row && Objects.equals(existing.getOriginal(col), value)) {
                 throw duplicateValue(col, value);
@@ -182,6 +164,12 @@ public class DataTable implements AutoCloseable {
     }
     /** Checks a batch against the existing active or baseline values. */
     private void validateUniqueRows(List<DataRow> existing, List<DataRow> incoming, boolean baseline) {
+        if (!defersDataConstraints()) {
+            checkUniqueRows(existing, incoming, baseline);
+        }
+    }
+    /** Checks uniqueness against either the current or original values. */
+    private void checkUniqueRows(List<DataRow> existing, List<DataRow> incoming, boolean baseline) {
         for (int index = 0; index < columns.size(); index++) {
             DataColumn<?> col = columns.get(index);
             if (!col.unique()) {
@@ -192,7 +180,7 @@ public class DataTable implements AutoCloseable {
                 values.add(baseline ? row.getOriginal(col) : row.get(index));
             }
             for (DataRow row : incoming) {
-                Object value = row.get(index);
+                Object value = baseline ? row.getOriginal(col) : row.get(index);
                 if (!values.add(value)) {
                     throw duplicateValue(col, value);
                 }
@@ -236,92 +224,6 @@ public class DataTable implements AutoCloseable {
             }
             this.name = newName;
             changed(DataTableEvent.Kind.NameChanged, null, null, previousName, newName);
-        }
-    }
-    /** Returns the name of the key column. */
-    public String keyField() {
-        return keyFields.getFirst();
-    }
-    /** Sets the key column name. A blank name restores the default. */
-    public void setKeyField(String name) {
-        String newKey = name == null || name.isBlank() ? "Id" : name;
-        if (!keyField().equals(newKey)) {
-            keyFields.set(0, newKey);
-            changed();
-        }
-    }
-    /** Returns a live read-only view of the key fields in key order. */
-    public List<String> keyFields() {
-        return keyFieldsView;
-    }
-    /** Replaces the key fields, including the first field used by the single-field API. */
-    public void setKeyFields(List<String> fields) {
-        if (replaceFields(keyFields, fields)) {
-            changed();
-        }
-    }
-    /** Returns the key column index, or -1 if the column is absent. */
-    public int keyFieldIndex() {
-        return indexOfColumn(keyField());
-    }
-    /** Returns the key column, or null if the column is absent. */
-    public DataColumn<?> keyFieldColumn() {
-        return findColumn(keyField());
-    }
-    /** Returns the field name used on the master side of a relation. */
-    public String masterField() {
-        return masterFields.getFirst();
-    }
-    /** Sets the master field name. A blank name restores the default. */
-    public void setMasterField(String name) {
-        String field = name == null || name.isBlank() ? "Id" : name;
-        if (!masterField().equals(field)) {
-            masterFields.set(0, field);
-            changed();
-        }
-    }
-    /** Returns a live read-only view of the master fields in key order. */
-    public List<String> masterFields() {
-        return masterFieldsView;
-    }
-    /** Replaces the master fields, including the first field used by the single-field API. */
-    public void setMasterFields(List<String> fields) {
-        if (replaceFields(masterFields, fields)) {
-            changed();
-        }
-    }
-    /** Returns the field name used on the detail side of a relation. */
-    public String detailField() {
-        return detailFields.getFirst();
-    }
-    /** Sets the detail field name. A blank name uses the current key field. */
-    public void setDetailField(String name) {
-        String field = name == null || name.isBlank() ? keyField() : name;
-        if (!detailField().equals(field)) {
-            detailFields.set(0, field);
-            changed();
-        }
-    }
-    /** Returns a live read-only view of the detail fields in key order. */
-    public List<String> detailFields() {
-        return detailFieldsView;
-    }
-    /** Replaces the detail fields, including the first field used by the single-field API. */
-    public void setDetailFields(List<String> fields) {
-        if (replaceFields(detailFields, fields)) {
-            changed();
-        }
-    }
-    /** Returns the name of the master table. */
-    public String masterTableName() {
-        return masterTableName;
-    }
-    /** Sets the name of the master table. */
-    public void setMasterTableName(String name) {
-        String tableName = Objects.requireNonNullElse(name, "");
-        if (!masterTableName.equals(tableName)) {
-            masterTableName = tableName;
-            changed();
         }
     }
     /** Returns the table name. */
@@ -521,7 +423,7 @@ public class DataTable implements AutoCloseable {
     public DataRow newRow() {
         return newInitializedRow(null);
     }
-    /** Applies initial values over the column defaults before publishing RowCreated. */
+    /** Applies initial values over the column defaults before publishing NewRowAdding. */
     DataRow newInitializedRow(Consumer<DataRow> initialize) {
         Object[] values = columns.stream().map(DataColumn::defaultValue).toArray();
         return createDetachedRow(values, initialize);
@@ -533,13 +435,20 @@ public class DataTable implements AutoCloseable {
     }
     /** Adds a detached row created for this table. */
     public DataRow addRow(DataRow row) {
+        return addRow(row, null);
+    }
+    /** Adds a row and optionally prepares its selection before notifying views. */
+    DataRow addRow(DataRow row, Runnable prepareSelection) {
         row.validateAttachment(this);
         applyNewRowContext(row);
-        notifyOperation(DataTableEvent.Kind.RowAdding, row, null, null, null);
+        onRowAdding(row);
         row.attach(this, nextInsertionOrder);
         nextInsertionOrder++;
         rows.add(row);
-        changed(DataTableEvent.Kind.RowAdded, row, null, null, null);
+        if (prepareSelection != null) {
+            prepareSelection.run();
+        }
+        onRowAdded(row);
         return row;
     }
     /** Creates and adds a row initialized with the column defaults. */
@@ -571,12 +480,12 @@ public class DataTable implements AutoCloseable {
         if (!rows.contains(row)) {
             return false;
         }
-        notifyOperation(DataTableEvent.Kind.RowRemoving, row, null, null, null);
+        onRowRemoving(row);
         if (!rows.remove(row)) {
             return false;
         }
         markRowRemoved(row);
-        changed(DataTableEvent.Kind.RowRemoved, row, null, null, null);
+        onRowRemoved(row);
         return true;
     }
     /** Deletes every active row as a single change notification. */
@@ -584,23 +493,25 @@ public class DataTable implements AutoCloseable {
         if (rows.isEmpty()) {
             return;
         }
-        notifyOperation(DataTableEvent.Kind.RowsClearing, null, null, null, null);
+        onRowsClearing();
         rows.forEach(this::markRowRemoved);
         rows.clear();
-        changed(DataTableEvent.Kind.RowsCleared, null, null, null, null);
+        onRowsCleared();
     }
     /** Discards all rows and pending deletions while preserving the schema. */
     void discardRows() {
         if (!rows.isEmpty() || !deletedRows.isEmpty()) {
+            onRowsClearing();
             resetRows();
-            changed();
+            onRowsCleared();
         }
     }
     /** Clears the schema and data, including any pending changes. */
     public void clear() {
         if (!columns.isEmpty() || !rows.isEmpty() || !deletedRows.isEmpty()) {
+            onRowsClearing();
             resetContents();
-            changed();
+            onRowsCleared();
         }
     }
 
@@ -632,10 +543,6 @@ public class DataTable implements AutoCloseable {
         }
         resetContents();
         name = tblSource.name;
-        replaceFields(keyFields, tblSource.keyFields);
-        replaceFields(masterFields, tblSource.masterFields);
-        replaceFields(detailFields, tblSource.detailFields);
-        masterTableName = tblSource.masterTableName;
         columns.addAll(sourceColumns);
         rebuildColumnIndexes();
         changed();
@@ -689,6 +596,7 @@ public class DataTable implements AutoCloseable {
         if (!hasChanges()) {
             return;
         }
+        onChangesAccepting();
         for (DataRow row : rows) {
             if (row.state() != DataRowState.Unchanged) {
                 row.acceptValues();
@@ -696,13 +604,14 @@ public class DataTable implements AutoCloseable {
         }
         deletedRows.forEach(DataRow::detach);
         deletedRows.clear();
-        changed();
+        onChangesAccepted();
     }
     /** Restores the baseline rows and values and discards newly added rows. */
     public void rejectChanges() {
         if (!hasChanges()) {
             return;
         }
+        onChangesRejecting();
         if (!deletedRows.isEmpty()) {
             rows.addAll(deletedRows);
             rows.sort(Comparator.comparingLong(DataRow::insertionOrder));
@@ -718,7 +627,7 @@ public class DataTable implements AutoCloseable {
             }
             return false;
         });
-        changed();
+        onChangesRejected();
     }
 
     //  ● Subscriptions
@@ -752,6 +661,10 @@ public class DataTable implements AutoCloseable {
             batchChanged = false;
             changed(DataTableEvent.Kind.BatchModified, null, null, null, null);
         }
+    }
+    /** Reports whether table changes are waiting for the outermost batch. */
+    boolean hasPendingBatchChanges() {
+        return batchChanged;
     }
     /** Reports whether notifications are currently batched. */
     public boolean isBatch() {
@@ -837,10 +750,6 @@ public class DataTable implements AutoCloseable {
         }
         return null;
     }
-    /** Returns the first active row matching the configured key value. */
-    public DataRow findRowByKey(Object keyValue) {
-        return findRow(keyField(), keyValue);
-    }
     /** Returns all active rows matching a named column value. */
     public List<DataRow> selectRows(String columnName, Object value) {
         return selectRows(indexOfColumn(columnName), value);
@@ -896,6 +805,60 @@ public class DataTable implements AutoCloseable {
         return row == null ? null : row.get(resultIndex);
     }
 
+    //  ● Lifecycle hooks
+    /** Runs after initializing a detached row and publishes the event when notifications are enabled. */
+    protected void onNewRowAdding(DataRow row) {
+        notifyOperation(DataTableEvent.Kind.NewRowAdding, row, null, null, null);
+    }
+    /** Runs before attaching a row and publishes the event when notifications are enabled. */
+    protected void onRowAdding(DataRow row) {
+        notifyOperation(DataTableEvent.Kind.RowAdding, row, null, null, null);
+    }
+    /** Runs after attaching a row and publishes the event when notifications are enabled. */
+    protected void onRowAdded(DataRow row) {
+        changed(DataTableEvent.Kind.RowAdded, row, null, null, null);
+    }
+    /** Runs before removing an active row and publishes the event when notifications are enabled. */
+    protected void onRowRemoving(DataRow row) {
+        notifyOperation(DataTableEvent.Kind.RowRemoving, row, null, null, null);
+    }
+    /** Runs after removing an active row and publishes the event when notifications are enabled. */
+    protected void onRowRemoved(DataRow row) {
+        changed(DataTableEvent.Kind.RowRemoved, row, null, null, null);
+    }
+    /** Runs before clearing rows and publishes the event when notifications are enabled. */
+    protected void onRowsClearing() {
+        notifyOperation(DataTableEvent.Kind.RowsClearing, null, null, null, null);
+    }
+    /** Runs after clearing rows and publishes the event when notifications are enabled. */
+    protected void onRowsCleared() {
+        changed(DataTableEvent.Kind.RowsCleared, null, null, null, null);
+    }
+    /** Runs after validation and before one or more column values change. */
+    protected void onColumnChanging(DataTableEvent event) {
+        notifyOperation(event);
+    }
+    /** Runs after applying the column values and updating the row state. */
+    protected void onColumnChanged(DataTableEvent event) {
+        changed(event);
+    }
+    /** Runs before pending table changes become the new baseline. */
+    protected void onChangesAccepting() {
+        notifyOperation(DataTableEvent.Kind.ChangesAccepting, null, null, null, null);
+    }
+    /** Runs after accepting pending table changes and before notifying observers. */
+    protected void onChangesAccepted() {
+        changed(DataTableEvent.Kind.ChangesAccepted, null, null, null, null);
+    }
+    /** Runs before restoring the table's baseline. */
+    protected void onChangesRejecting() {
+        notifyOperation(DataTableEvent.Kind.ChangesRejecting, null, null, null, null);
+    }
+    /** Runs after restoring the baseline and before notifying observers. */
+    protected void onChangesRejected() {
+        changed(DataTableEvent.Kind.ChangesRejected, null, null, null, null);
+    }
+
     //  ● Table updates
     /** Notifies a snapshot of the table listeners. */
     void changed() {
@@ -927,6 +890,24 @@ public class DataTable implements AutoCloseable {
         }
     }
 
+    //  ● Data constraints
+    /** Reports whether row writes may defer length and uniqueness checks. */
+    boolean defersDataConstraints() {
+        return false;
+    }
+    /** Checks both the current rows and the baseline used by rejectChanges. */
+    void checkLoadedDataConstraints() {
+        var baseline = baselineRows();
+        checkUniqueRows(List.of(), rows, false);
+        checkUniqueRows(List.of(), baseline, true);
+        for (DataColumn<?> col : columns) {
+            if (col.maxLength() >= 0) {
+                rows.forEach(row -> col.checkValueLength(row.get(col)));
+                baseline.forEach(row -> col.checkValueLength(row.getOriginal(col)));
+            }
+        }
+    }
+
     //  ● Unique columns
     /** Checks all proposed values against other active rows. */
     void validateUniqueValues(DataRow row, Object[] values) {
@@ -936,6 +917,9 @@ public class DataTable implements AutoCloseable {
     }
     /** Checks a proposed value against the active rows in a unique column. */
     void validateUniqueValue(DataRow row, int index, Object value) {
+        if (defersDataConstraints()) {
+            return;
+        }
         DataColumn<?> col = columns.get(index);
         if (col.unique()) {
             for (DataRow existing : rows) {

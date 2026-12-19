@@ -41,7 +41,7 @@ abstract class FieldBinding<T> extends Binding {
     }
     /** Updates the control for relevant edits or a table-wide change. */
     private void dataChanged(DataTableEvent event) {
-        if (event.kind() == DataTableEvent.Kind.RowModified
+        if (event.kind() == DataTableEvent.Kind.ColumnChanged
                 && (event.row() != DS.current()
                 || (event.column() != null
                 && !event.column().name().equalsIgnoreCase(col.name())))) {

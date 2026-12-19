@@ -167,7 +167,13 @@ public final class DataColumn<T> {
             throw new IllegalStateException("Set the column type before assigning a value");
         }
         T checkedValue = type.cast(value);
-        validateLength(checkedValue, maxLength);
+        if (tbl == null || !tbl.defersDataConstraints()) {
+            checkValueLength(checkedValue);
+        }
         return checkedValue;
+    }
+    /** Enforces the configured length against a stored value. */
+    void checkValueLength(Object value) {
+        validateLength(value, maxLength);
     }
 }

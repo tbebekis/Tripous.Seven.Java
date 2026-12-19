@@ -110,7 +110,7 @@ public class CustomerDemo extends Application {
             Map.of("Id", 3L, "Name", "Maria", "Active", true, "Notes", "", "CountryId", 2L)
         ));
         tblCustomers.addTableListener(event -> {
-            if (event.kind() == DataTableEvent.Kind.RowCreated && event.row().get(colActive) == null) {
+            if (event.kind() == DataTableEvent.Kind.NewRowAdding && event.row().get(colActive) == null) {
                 event.row().set(colActive, true);
             }
         });
@@ -130,6 +130,13 @@ public class CustomerDemo extends Application {
         btnEdit.setOnAction(event -> editCustomer(stage));
         Button btnAccept = new Button("Accept changes");
         Button btnRevert = new Button("Revert changes");
+        gridCustomers.setId("gridCustomers");
+        gridContacts.setId("gridContacts");
+        edtName.setId("edtName");
+        edtContact.setId("edtContact");
+        btnNew.setId("btnNew");
+        btnAddContact.setId("btnAddContact");
+        btnRevert.setId("btnRevert");
         btnAccept.setOnAction(event -> tblCustomers.acceptChangesAll());
         btnRevert.setOnAction(event -> tblCustomers.rejectChangesAll());
         btnAccept.setDisable(true);

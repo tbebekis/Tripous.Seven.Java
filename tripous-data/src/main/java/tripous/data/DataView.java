@@ -33,16 +33,22 @@ public final class DataView implements AutoCloseable {
     private final List<Consumer<DataTableEvent>> dataListeners = new ArrayList<>();
     private final List<Consumer<PositionChangedArgs>> positionListeners = new ArrayList<>();
     private final List<DataView> detailViews = new ArrayList<>();
-    private final Runnable masterListener = this::refresh;
+    private final Runnable masterListener = this::refreshFromMaster;
     private List<DataRow> rows = List.of();
     private DataRow current;
+    private final List<DataRow> newRowsToSelect = new ArrayList<>();
     private boolean closed;
+    private boolean deferNotificationsInBatch;
+    private PositionChangedArgs pendingViewChange;
+    private boolean sortNotificationPending;
+    private boolean filterNotificationPending;
     private boolean preparingViewChange;
     private boolean refreshPending;
     private final List<Predicate<PositionChangedArgs>> positionChangingListeners = new ArrayList<>();
     private Comparator<DataRow> sortOrder;
     private Predicate<DataRow> rowFilter;
     private DataView masterSource;
+    private boolean masterRestrictionActive = true;
     private List<DataColumn<?>> masterKeys = List.of();
     private List<DataColumn<?>> detailKeys = List.of();
 
@@ -63,10 +69,16 @@ public final class DataView implements AutoCloseable {
             detailKeys = List.of();
         }
     }
+    /** Responds to selection and data changes in an active master view. */
+    private void refreshFromMaster() {
+        if (masterRestrictionActive) {
+            refresh();
+        }
+    }
     /** Refreshes an open detail when its master closes. */
     private void masterClosed(DataView master) {
         if (masterSource == master && !closed && !tbl.isClosed()) {
-            refresh();
+            refreshFromMaster();
         }
     }
     /** Removes rows outside the current master relationship. */
@@ -93,7 +105,7 @@ public final class DataView implements AutoCloseable {
         return key.contains(null) ? List.of() : key;
     }
     /** Filters and sorts the view, preserving the current row while it is visible. */
-    private void refresh() {
+    void refresh() {
         if (closed) {
             return;
         }
@@ -101,12 +113,33 @@ public final class DataView implements AutoCloseable {
             refreshPending = true;
             return;
         }
-        publishRows(visibleRows(rowFilter));
+        var visible = visibleRows(rowFilter);
+        var added = lastVisibleNewRow(visible);
+        boolean keepEmptySelection = !newRowsToSelect.isEmpty() && current == null;
+        newRowsToSelect.clear();
+        if (added != null) {
+            boolean allowed = allowPositionChange(added, visible.indexOf(added));
+            if (refreshPending) {
+                visible = visibleRows(rowFilter);
+            }
+            publishRows(visible, allowed ? added : null, false);
+        } else {
+            publishRows(visible, null, keepEmptySelection);
+        }
+    }
+    /** Returns the most recently added row still visible at refresh time. */
+    private DataRow lastVisibleNewRow(List<DataRow> visible) {
+        for (DataRow added : newRowsToSelect.reversed()) {
+            if (visible.contains(added)) {
+                return added;
+            }
+        }
+        return null;
     }
     /** Builds rows for a proposed filter without changing the current view. */
     private List<DataRow> visibleRows(Predicate<DataRow> predicate) {
         List<DataRow> ordered = new ArrayList<>(tbl.rows());
-        if (masterSource != null) {
+        if (masterSource != null && masterRestrictionActive) {
             applyMasterFilter(ordered);
         }
         if (predicate != null) {
@@ -119,11 +152,17 @@ public final class DataView implements AutoCloseable {
     }
     /** Installs the rebuilt rows and updates the current position. */
     private void publishRows(List<DataRow> visible) {
+        publishRows(visible, null, false);
+    }
+    /** Installs visible rows, preferring the newly added row when it is still visible. */
+    private void publishRows(List<DataRow> visible, DataRow preferred, boolean keepEmptySelection) {
         DataRow previousRow = current;
         int previousPosition = position();
         rows = visible;
         refreshPending = false;
-        if (current == null || !rows.contains(current)) {
+        if (preferred != null && rows.contains(preferred)) {
+            current = preferred;
+        } else if (current == null ? !keepEmptySelection : !rows.contains(current)) {
             current = rows.isEmpty() ? null : rows.getFirst();
         }
         notifyViewChanged(previousRow, previousPosition);
@@ -146,14 +185,82 @@ public final class DataView implements AutoCloseable {
             preparingViewChange = false;
         }
     }
+    /** Checks whether a row can be selected in the currently published view. */
+    private int selectableIndex(DataRow row) {
+        if (row.table() != tbl || row.state() == DataRowState.Deleted || row.state() == DataRowState.Detached) {
+            return -1;
+        }
+        return rows.indexOf(row);
+    }
+    /** Applies a selection after checking visibility and any pending editor changes. */
+    private boolean selectRow(DataRow row, boolean forcePositionNotification, boolean strict) {
+        requireOpen();
+        int index = row == null ? -1 : selectableIndex(row);
+        if (row != null && index < 0) {
+            if (strict) {
+                throw new IllegalArgumentException("Row does not belong to this view");
+            }
+            return false;
+        }
+        if (!forcePositionNotification && current == row) {
+            return true;
+        }
+        if (preparingViewChange) {
+            return false;
+        }
+        if (!allowPositionChange(row, index)) {
+            if (refreshPending) {
+                refresh();
+            }
+            return false;
+        }
+        DataRow previousRow = current;
+        int previousPosition = position();
+        if (refreshPending) {
+            rows = visibleRows(rowFilter);
+            refreshPending = false;
+        }
+        current = row == null || rows.contains(row) ? row : rows.contains(previousRow)
+                ? previousRow : rows.isEmpty() ? null : rows.getFirst();
+        boolean selected = current == row;
+        notifyViewChanged(previousRow, previousPosition, forcePositionNotification);
+        return selected;
+    }
     /** Notifies general listeners and reports an actual position or selection change. */
     private void notifyViewChanged(DataRow previousRow, int previousPosition) {
+        notifyViewChanged(previousRow, previousPosition, false);
+    }
+    /** Publishes a position notification even for an unchanged selection when requested. */
+    private void notifyViewChanged(DataRow previousRow, int previousPosition, boolean forcePositionNotification) {
         int newPosition = position();
         PositionChangedArgs change = new PositionChangedArgs(previousRow, previousPosition, current, newPosition);
-        List.copyOf(listeners).forEach(Runnable::run);
-        if (previousRow != change.row() || previousPosition != newPosition) {
-            List.copyOf(positionListeners).forEach(listener -> listener.accept(change));
+        if (notificationsDeferred()) {
+            if (pendingViewChange == null) {
+                pendingViewChange = change;
+            }
+            List.copyOf(detailViews).forEach(DataView::refreshFromMaster);
+            return;
         }
+        publishViewChange(change, forcePositionNotification);
+    }
+    /** Publishes the final selection against the position before the first deferred change. */
+    private void publishViewChange(PositionChangedArgs change, boolean forcePositionNotification) {
+        if (pendingViewChange != null) {
+            change = new PositionChangedArgs(pendingViewChange.previousRow(),
+                    pendingViewChange.previousPosition(), current, position());
+            pendingViewChange = null;
+        }
+        List.copyOf(listeners).forEach(Runnable::run);
+        if (forcePositionNotification || change.previousRow() != change.row()
+                || change.previousPosition() != change.position()) {
+            for (var listener : List.copyOf(positionListeners)) {
+                listener.accept(change);
+            }
+        }
+    }
+    /** Reports whether this work view is currently batching public notifications. */
+    private boolean notificationsDeferred() {
+        return deferNotificationsInBatch && tbl.isBatch();
     }
     /** Forwards a table lifecycle event with its original event details. */
     private void forwardTableEvent(DataTableEvent event) {
@@ -169,7 +276,35 @@ public final class DataView implements AutoCloseable {
         tbl.addTableListener(tableEventListener);
     }
 
+    //  ● Batch notifications
+    /** Makes this work view defer public change notifications during table batches. */
+    void deferNotificationsInBatch() {
+        deferNotificationsInBatch = true;
+    }
+    /** Releases queued work-view notifications after the outer batch ends. */
+    void flushBatchNotifications() {
+        if (closed || notificationsDeferred()) {
+            return;
+        }
+        if (pendingViewChange != null) {
+            publishViewChange(pendingViewChange, false);
+        }
+        if (sortNotificationPending) {
+            sortNotificationPending = false;
+            List.copyOf(sortListeners).forEach(Runnable::run);
+        }
+        if (filterNotificationPending) {
+            filterNotificationPending = false;
+            List.copyOf(filterListeners).forEach(Runnable::run);
+        }
+    }
+
     //  ● Rows and selection
+    /** Requests selection of a just-added row on the next table refresh. */
+    void selectNewRowOnRefresh(DataRow row) {
+        requireOpen();
+        newRowsToSelect.add(row);
+    }
     /** Returns the table behind this view. */
     public DataTable table() {
         requireOpen();
@@ -187,27 +322,15 @@ public final class DataView implements AutoCloseable {
     }
     /** Changes the current row and notifies listeners when the selection changes. */
     public void select(DataRow row) {
-        requireOpen();
-        if (row != null && !rows.contains(row)) {
-            throw new IllegalArgumentException("Row does not belong to this view");
-        }
-        if (!preparingViewChange && current != row) {
-            if (!allowPositionChange(row, row == null ? -1 : rows.indexOf(row))) {
-                if (refreshPending) {
-                    refresh();
-                }
-                return;
-            }
-            DataRow previousRow = current;
-            int previousPosition = position();
-            if (refreshPending) {
-                rows = visibleRows(rowFilter);
-                refreshPending = false;
-            }
-            current = row == null || rows.contains(row) ? row : rows.contains(previousRow)
-                    ? previousRow : rows.isEmpty() ? null : rows.getFirst();
-            notifyViewChanged(previousRow, previousPosition);
-        }
+        select(row, false);
+    }
+    /** Selects a row and optionally reports an unchanged selection. */
+    void select(DataRow row, boolean forcePositionNotification) {
+        selectRow(row, forcePositionNotification, true);
+    }
+    /** Attempts to select a visible row, retaining the current selection on rejection. */
+    boolean trySelect(DataRow row) {
+        return selectRow(row, false, false);
     }
 
     //  ● Navigation
@@ -266,6 +389,13 @@ public final class DataView implements AutoCloseable {
         moveTo(count() - 1);
     }
 
+    /** Clears work-view criteria before the owning table replaces its schema and rows. */
+    void resetForCopy() {
+        requireOpen();
+        rowFilter = null;
+        sortOrder = null;
+    }
+
     //  ● Sorting
     /** Applies or clears the ordering unless a listener vetoes the request. */
     public boolean sort(Comparator<DataRow> order) {
@@ -288,7 +418,11 @@ public final class DataView implements AutoCloseable {
         }
         sortOrder = order;
         refresh();
-        List.copyOf(sortListeners).forEach(Runnable::run);
+        if (notificationsDeferred()) {
+            sortNotificationPending = true;
+        } else {
+            List.copyOf(sortListeners).forEach(Runnable::run);
+        }
         return true;
     }
 
@@ -309,7 +443,11 @@ public final class DataView implements AutoCloseable {
         }
         rowFilter = predicate;
         publishRows(refreshPending ? visibleRows(predicate) : visible);
-        List.copyOf(filterListeners).forEach(Runnable::run);
+        if (notificationsDeferred()) {
+            filterNotificationPending = true;
+        } else {
+            List.copyOf(filterListeners).forEach(Runnable::run);
+        }
     }
 
     //  ● Master-detail view
@@ -320,11 +458,11 @@ public final class DataView implements AutoCloseable {
     /** Limits this view to rows that match every field of the current master key. */
     public void setMasterSource(DataView master, List<DataColumn<?>> masterColumns,
                                 List<DataColumn<?>> detailColumns) {
-        setMasterSource(master, masterColumns, detailColumns, null);
+        setMasterSource(master, masterColumns, detailColumns, true, null);
     }
     /** Updates the table relation after validating it and before refreshing the view. */
     void setMasterSource(DataView master, List<DataColumn<?>> masterColumns,
-                         List<DataColumn<?>> detailColumns, Runnable beforeConnect) {
+                         List<DataColumn<?>> detailColumns, boolean restrictRows, Runnable beforeConnect) {
         requireOpen();
         Objects.requireNonNull(master, "master").requireOpen();
         var parentKeys = List.copyOf(masterColumns);
@@ -351,11 +489,20 @@ public final class DataView implements AutoCloseable {
         }
         detachMaster();
         masterSource = master;
+        masterRestrictionActive = restrictRows;
         masterKeys = parentKeys;
         detailKeys = childKeys;
         master.addChangeListener(masterListener);
         master.detailViews.add(this);
         refresh();
+    }
+    /** Turns the master filter on or off while keeping the key mapping and user criteria. */
+    void setMasterRestrictionActive(boolean active) {
+        requireOpen();
+        if (masterSource != null && masterRestrictionActive != active) {
+            masterRestrictionActive = active;
+            refresh();
+        }
     }
     /** Removes the master filter and keeps the view's own filter and sort order. */
     public void clearMasterSource() {
@@ -462,6 +609,8 @@ public final class DataView implements AutoCloseable {
         tbl.releaseView(this);
         rows = List.of();
         current = null;
+        newRowsToSelect.clear();
+        pendingViewChange = null;
         tbl.removeChangeListener(tableListener);
         tbl.removeTableListener(tableEventListener);
         listeners.clear();

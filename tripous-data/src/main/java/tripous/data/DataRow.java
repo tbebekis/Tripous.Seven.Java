@@ -43,14 +43,14 @@ public final class DataRow {
     /** Notifies listeners before changing an attached row. */
     private void valuesChanging(DataColumn<?> col, Object oldValue, Object newValue) {
         if (state != DataRowState.Detached) {
-            tbl.notifyOperation(DataTableEvent.Kind.RowModifying, this, col, oldValue, newValue);
+            tbl.onColumnChanging(new DataTableEvent(tbl, DataTableEvent.Kind.ColumnChanging, this, col, oldValue, newValue));
         }
     }
     /** Updates the row state and notifies the table after an edit. */
     private void valuesChanged(DataColumn<?> col, Object oldValue, Object newValue) {
         markModified();
         if (state != DataRowState.Detached) {
-            tbl.changed(DataTableEvent.Kind.RowModified, this, col, oldValue, newValue);
+            tbl.onColumnChanged(new DataTableEvent(tbl, DataTableEvent.Kind.ColumnChanged, this, col, oldValue, newValue));
         }
     }
     /** Marks a baseline row as modified. */
@@ -216,12 +216,12 @@ public final class DataRow {
         if (!changes.isEmpty()) {
             if (state != DataRowState.Detached) {
                 tbl.validateUniqueValues(this, updated);
-                tbl.notifyOperation(new DataTableEvent(tbl, DataTableEvent.Kind.RowModifying, this,
+                tbl.onColumnChanging(new DataTableEvent(tbl, DataTableEvent.Kind.ColumnChanging, this,
                         null, null, null, changes));
             }
             requireEditable();
             if (!schema.equals(schema()) || !Arrays.equals(previous, values)) {
-                throw new ConcurrentModificationException("Row or schema changed during RowModifying");
+                throw new ConcurrentModificationException("Row or schema changed during ColumnChanging");
             }
             if (state != DataRowState.Detached) {
                 tbl.validateUniqueValues(this, updated);
@@ -229,7 +229,7 @@ public final class DataRow {
             values = updated;
             markModified();
             if (state != DataRowState.Detached) {
-                tbl.changed(new DataTableEvent(tbl, DataTableEvent.Kind.RowModified, this,
+                tbl.onColumnChanged(new DataTableEvent(tbl, DataTableEvent.Kind.ColumnChanged, this,
                         null, null, null, changes));
             }
         }
@@ -305,7 +305,7 @@ public final class DataRow {
             valuesChanging(col, previous, checkedValue);
             requireEditable();
             if (columnIndex(col) != index || !Objects.equals(previous, values[index])) {
-                throw new ConcurrentModificationException("Cell or schema changed during RowModifying");
+                throw new ConcurrentModificationException("Cell or schema changed during ColumnChanging");
             }
             if (state != DataRowState.Detached) {
                 tbl.validateUniqueValue(this, index, checkedValue);

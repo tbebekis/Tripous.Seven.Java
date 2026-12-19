@@ -8,17 +8,24 @@
 
 package tripous.tests;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
 import tripous.data.DataColumn;
+import tripous.data.DataRow;
+import tripous.data.DataRowState;
+import tripous.data.DataTableEvent;
 import tripous.data.MemTable;
+import tripous.data.IRowProviderHost;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -123,6 +130,59 @@ class MemTableTest {
         }
     }
 
+    //  ● Work-view selection
+    /** Rejects hidden and invalid requests and tracks selection through filtered row changes. */
+    @Test
+    void selectsOnlyActiveVisibleRows() {
+        try (var tbl = new MemTable(); var tblOther = new MemTable()) {
+            var colId = new DataColumn<>("Id", Long.class);
+            tbl.addColumn(colId);
+            var first = tbl.loadRow(1L);
+            var second = tbl.loadRow(2L);
+            var hidden = tbl.loadRow(9L);
+            var deleted = tbl.loadRow(8L);
+            tbl.deleteRow(deleted);
+            tbl.acceptChanges();
+            deleted = tbl.loadRow(7L);
+            tbl.deleteRow(deleted);
+            var detached = tbl.newRow(6L);
+            var foreign = tblOther.loadRow();
+            tbl.dataView().filter(row -> row.get(colId) < 7L);
+            var events = new ArrayList<DataRow>();
+            tbl.addCurrentRowChangedListener(args -> events.add(args.row()));
+
+            assertTrue(tbl.trySetCurrentRow(second));
+            assertTrue(tbl.trySetCurrentRow(second));
+            for (var rejected : List.of(hidden, deleted, detached, foreign)) {
+                assertFalse(tbl.trySetCurrentRow(rejected));
+                assertSame(second, tbl.currentRow());
+            }
+            tbl.setCurrentRow(hidden);
+            tbl.dataView().sort((left, right) -> Long.compare(right.get(colId), left.get(colId)));
+            assertSame(second, tbl.currentRow());
+            assertEquals(List.of(second), events);
+
+            second.set(colId, 10L);
+            assertSame(first, tbl.currentRow());
+            var added = tbl.addRow(3L);
+            assertSame(added, tbl.currentRow());
+            tbl.rejectChanges();
+            assertSame(second, tbl.currentRow());
+            tbl.deleteRow(second);
+            assertSame(first, tbl.currentRow());
+            assertEquals(java.util.Arrays.asList(second, first, null, added, second, first), events);
+
+            assertTrue(tbl.trySetCurrentRow(null));
+            assertTrue(tbl.trySetCurrentRow(null));
+            assertEquals(7, events.size());
+            assertNull(events.getLast());
+            tbl.dataView().filter(row -> false);
+            assertNull(tbl.currentRow());
+            assertFalse(tbl.trySetCurrentRow(first));
+            assertEquals(7, events.size());
+        }
+    }
+
     //  ● Nested detail selection
     /** Shows lots for the current order line and empties the view without a line. */
     @Test
@@ -152,6 +212,18 @@ class MemTableTest {
             tblOrders.setCurrentRow(firstOrder);
             tblLines.setCurrentRow(firstLine);
             assertEquals(List.of(firstLot), tblLots.dataView().rows());
+            var lineEvents = new ArrayList<DataRow>();
+            tblLines.addCurrentRowChangedListener(args -> lineEvents.add(args.row()));
+            tblLines.dataView().filter(row -> row != otherLine);
+            assertFalse(tblLines.trySetCurrentRow(otherLine));
+            assertFalse(tblLines.trySetCurrentRow(secondOrderLine));
+            assertSame(firstLine, tblLines.currentRow());
+            assertSame(firstLot, tblLots.currentRow());
+            var addedLot = tblLots.addEmptyRow();
+            assertEquals(11L, addedLot.get(colLotLineId));
+            assertTrue(lineEvents.isEmpty());
+            tblLots.deleteRow(addedLot);
+            tblLines.dataView().filter(null);
 
             tblLines.setCurrentRow(otherLine);
             assertEquals(List.of(otherLot), tblLots.dataView().rows());
@@ -405,6 +477,17 @@ class MemTableTest {
             assertEquals(List.of(tblRoot, tblFirst, tblGrandchild, tblSecond), tblRoot.getTreeAsFlatList());
             assertEquals(List.of(tblFirst, tblGrandchild), tblFirst.getTreeAsFlatList());
             assertEquals(List.of(tblSecond), tblSecond.getTreeAsFlatList());
+
+            assertEquals(0, tblRoot.level());
+            assertFalse(tblRoot.isDetail());
+            assertEquals(1, tblFirst.level());
+            assertTrue(tblFirst.isDetail());
+            assertEquals(2, tblGrandchild.level());
+            assertTrue(tblRoot.details().remove(tblFirst));
+            assertEquals(0, tblFirst.level());
+            assertFalse(tblFirst.isDetail());
+            assertEquals(1, tblGrandchild.level());
+            assertTrue(tblGrandchild.isDetail());
         }
     }
     /** Resolves direct detail names case-insensitively and reports absent descendants. */
@@ -432,6 +515,17 @@ class MemTableTest {
             assertFalse(tblRoot.details().contains("LOTS"));
             assertNull(tblRoot.details().find("missing"));
             assertThrows(NoSuchElementException.class, () -> tblRoot.details().get("missing"));
+
+            IRowProviderHost host = tblRoot;
+            assertSame(tblRoot, host.findRowProvider("orders"));
+            assertSame(tblDetail, host.getRowProvider("ORDERLINES"));
+            assertTrue(host.rowProviderExists("OrderLines"));
+            assertFalse(host.rowProviderExists("Lots"));
+            assertNull(host.findRowProvider("LOTS"));
+            assertThrows(NoSuchElementException.class, () -> host.getRowProvider("Lots"));
+            assertEquals(List.of(tblDetail), host.rowProviders());
+            assertThrows(UnsupportedOperationException.class, () -> host.rowProviders().clear());
+            assertSame(tblGrandchild, tblDetail.getRowProvider("lots"));
         }
     }
 
@@ -555,6 +649,887 @@ class MemTableTest {
                 assertTrue(table.rows().isEmpty());
                 assertTrue(table.deletedRows().isEmpty());
             }
+        }
+    }
+
+    //  ● Copying
+    /** Copies an independent detail tree with the actual registered column mappings. */
+    @Test
+    void copiesRowsAndNestedDetailsByDefault() {
+        try (var tblSource = new MemTable(); var tblLines = new MemTable();
+             var tblLots = new MemTable(); var tblTarget = new MemTable()) {
+            tblSource.setName("Orders");
+            tblLines.setName("Lines");
+            tblLots.setName("Lots");
+            var colId = new DataColumn<>("Id", Long.class);
+            var colLineId = new DataColumn<>("Id", Long.class);
+            var colOrder = new DataColumn<>("OrderRef", Long.class);
+            var colLot = new DataColumn<>("LineRef", Long.class);
+            tblSource.addColumn(colId);
+            tblLines.addColumn(colLineId);
+            tblLines.addColumn(colOrder);
+            tblLots.addColumn(colLot);
+            tblSource.loadRow(1L);
+            tblSource.loadRow(2L);
+            var originalLine = tblLines.loadRow(10L, 1L);
+            tblLines.loadRow(20L, 2L);
+            tblLots.loadRow(10L);
+            var deletedLot = tblLots.loadRow(20L);
+            tblLots.deleteRow(deletedLot);
+            tblSource.details().add(tblLines, colId, colOrder);
+            tblLines.details().add(tblLots, colLineId, colLot);
+
+            tblSource.sqls().setSelectSql("SELECT Id FROM Orders");
+            tblSource.sqls().displayLabels().put("Id", "Order ID");
+            tblLots.sqls().setSelectByMasterIdSql("SELECT LineRef FROM Lots WHERE LineRef = :Id");
+
+            tblTarget.copyFrom(tblSource);
+            try (var copiedLines = tblTarget.details().get("Lines");
+                 var copiedLots = copiedLines.details().get("Lots")) {
+                assertEquals(List.of("Orders", "Lines", "Lots"),
+                        tblTarget.getTreeAsFlatList().stream().map(MemTable::name).toList());
+                assertEquals(tblSource.sqls().selectSql(), tblTarget.sqls().selectSql());
+                assertEquals(tblLots.sqls().selectByMasterIdSql(), copiedLots.sqls().selectByMasterIdSql());
+                assertEquals(Map.of("Id", "Order ID"), tblTarget.sqls().displayLabels());
+                tblTarget.sqls().displayLabels().put("Id", "Copied order ID");
+                assertEquals("Order ID", tblSource.sqls().displayLabels().get("Id"));
+                assertNotSame(tblLines, copiedLines);
+                assertNotSame(originalLine, copiedLines.rows().getFirst());
+                assertNotSame(colOrder, copiedLines.findColumn("OrderRef"));
+                assertEquals(List.of(Map.of("LineRef", 10L)), copiedLots.dataView().rows().stream()
+                        .map(tripous.data.DataRow::toObject).toList());
+                assertEquals(20L, copiedLots.deletedRows().getFirst().get("LineRef"));
+                tblTarget.setCurrentRow(tblTarget.rows().getLast());
+                assertEquals(20L, copiedLines.currentRow().get("Id"));
+                assertEquals(10L, tblLines.currentRow().get("Id"));
+            }
+        }
+    }
+    /** Replaces only the target table and detaches its former details. */
+    @Test
+    void copiesOnlyTheTableWhenDetailsAreExcluded() {
+        try (var tblSource = new MemTable(); var tblSourceDetail = new MemTable();
+             var tblTarget = new MemTable(); var tblOldDetail = new MemTable()) {
+            var colSource = new DataColumn<>("Id", Long.class);
+            var colSourceDetail = new DataColumn<>("SourceId", Long.class);
+            var colTarget = new DataColumn<>("OldId", Long.class);
+            var colOldDetail = new DataColumn<>("OldParentId", Long.class);
+            tblSource.addColumn(colSource);
+            tblSourceDetail.addColumn(colSourceDetail);
+            tblTarget.addColumn(colTarget);
+            tblOldDetail.addColumn(colOldDetail);
+            var sourceRow = tblSource.loadRow(1L);
+            tblSourceDetail.loadRow(1L);
+            tblTarget.loadRow(5L);
+            var oldDetail = tblOldDetail.loadRow(5L);
+            tblSource.details().add(tblSourceDetail, colSource, colSourceDetail);
+            tblTarget.details().add(tblOldDetail, colTarget, colOldDetail);
+            tblTarget.dataView().filter(row -> false);
+
+            tblSource.setKeyFields(List.of("Id", "TenantId"));
+            tblSource.setMasterFields(List.of("ParentId", "ParentTenantId"));
+            tblSource.setDetailFields(List.of("SourceId", "TenantId"));
+            tblSource.setMasterTableName("Parents");
+            tblSource.sqls().setDeleteRowSql("DELETE FROM Source WHERE Id = :Id");
+
+            tblTarget.copyFrom(tblSource, false);
+            assertEquals(tblSource.keyFields(), tblTarget.keyFields());
+            assertEquals(tblSource.masterFields(), tblTarget.masterFields());
+            assertEquals(tblSource.detailFields(), tblTarget.detailFields());
+            assertEquals("Parents", tblTarget.masterTableName());
+            tblTarget.setKeyField("CopiedId");
+            assertEquals(List.of("Id", "TenantId"), tblSource.keyFields());
+            assertEquals(tblSource.sqls().deleteRowSql(), tblTarget.sqls().deleteRowSql());
+            try (var tblCopy = tblSource.copy()) {
+                assertEquals(tblSource.sqls().deleteRowSql(), tblCopy.sqls().deleteRowSql());
+                assertTrue(tblCopy.details().tables().isEmpty());
+            }
+
+            assertEquals(tblSource.name(), tblTarget.name());
+            assertEquals(tblSource.toObjectList(), tblTarget.toObjectList());
+            assertNotSame(sourceRow, tblTarget.currentRow());
+            assertEquals(1L, tblTarget.currentRow().get("Id"));
+            assertTrue(tblTarget.details().tables().isEmpty());
+            assertNull(tblOldDetail.master());
+            assertEquals(List.of(oldDetail), tblOldDetail.rows());
+            assertSame(tblSource, tblSourceDetail.master());
+        }
+    }
+
+    //  ● New row selection
+    /** Publishes row creation, insertion, and work-view selection in order. */
+    @Test
+    void selectsANewVisibleRowBeforeRowAdded() {
+        List<Function<MemTable, DataRow>> insertions = List.of(
+                MemTable::addNewRow,
+                MemTable::addEmptyRow,
+                tbl -> tbl.addRow(),
+                tbl -> tbl.addRow("New"),
+                tbl -> tbl.addRow(tbl.newRow()),
+                tbl -> tbl.dataView().addRow(Map.of("Name", "New")));
+        for (var insert : insertions) {
+            try (var tbl = new MemTable()) {
+                var colName = new DataColumn<>("Name", String.class);
+                colName.setDefaultValue("New");
+                tbl.addColumn(colName);
+                var first = tbl.loadRow("Existing");
+                var events = new ArrayList<String>();
+                tbl.addTableListener(event -> {
+                    events.add(event.kind().name());
+                    switch (event.kind()) {
+                        case NewRowAdding, RowAdding -> {
+                            assertEquals(DataRowState.Detached, event.row().state());
+                            assertNull(tbl.currentRow());
+                        }
+                        case RowAdded, NewRowAdded -> {
+                            assertSame(event.row(), tbl.currentRow());
+                            assertEquals(DataRowState.Added, event.row().state());
+                        }
+                        default -> throw new AssertionError(event.kind());
+                    }
+                });
+                tbl.dataView().addPositionChangingListener(event -> {
+                    assertSame(first, tbl.currentRow());
+                    assertNull(event.row());
+                    events.add("PositionChanging");
+                    return true;
+                });
+                tbl.dataView().addPositionListener(event -> events.add("PositionChanged"));
+
+                var added = insert.apply(tbl);
+
+                assertEquals("New", added.get(colName));
+                assertSame(added, tbl.currentRow());
+                assertEquals(List.of("PositionChanging", "PositionChanged", "NewRowAdding", "RowAdding", "PositionChanged", "RowAdded", "NewRowAdded"), events);
+            }
+        }
+    }
+    /** Adds a hidden row without selecting it after creation clears the work view. */
+    @Test
+    void leavesSelectionEmptyWhenTheNewRowIsFilteredOut() {
+        try (var tbl = new MemTable()) {
+            var colName = new DataColumn<>("Name", String.class);
+            colName.setDefaultValue("Hidden");
+            tbl.addColumn(colName);
+            var first = tbl.loadRow("Visible");
+            tbl.dataView().filter(row -> row == first);
+            var events = new ArrayList<String>();
+            tbl.addTableListener(event -> events.add(event.kind().name()));
+            tbl.dataView().addPositionListener(event -> events.add("PositionChanged"));
+
+            var added = tbl.addNewRow();
+
+            assertEquals(List.of(first, added), tbl.rows());
+            assertEquals(DataRowState.Added, added.state());
+            assertEquals(List.of(first), tbl.dataView().rows());
+            assertNull(tbl.currentRow());
+            assertEquals(List.of("PositionChanged", "NewRowAdding", "RowAdding", "RowAdded", "NewRowAdded"), events);
+        }
+    }
+
+    /** Clears invalid assignments and new drafts only when the pending editor allows it. */
+    @Test
+    void validatesPendingEditsBeforeClearingTheWorkSelection() {
+        try (var tbl = new MemTable(); var tblOther = new MemTable()) {
+            var colName = new DataColumn<>("Name", String.class);
+            tbl.addColumn(colName);
+            var first = tbl.loadRow("Existing");
+            var foreign = tblOther.loadRow();
+            var deleted = tbl.loadRow("Deleted");
+            tbl.deleteRow(deleted);
+            var detached = tbl.newRow();
+            tbl.setCurrentRow(first);
+            for (var invalid : List.of(foreign, deleted, detached)) {
+                tbl.setCurrentRow(invalid);
+                assertNull(tbl.currentRow());
+                tbl.setCurrentRow(first);
+            }
+
+            var events = new ArrayList<String>();
+            var allowPost = new java.util.concurrent.atomic.AtomicBoolean();
+            tbl.dataView().addPositionChangingListener(args -> {
+                assertSame(first, args.previousRow());
+                assertNull(args.row());
+                events.add("PositionChanging");
+                if (allowPost.get()) {
+                    first.set(colName, "Posted");
+                }
+                return allowPost.get();
+            });
+            tbl.addCurrentRowChangedListener(args -> events.add("PositionChanged"));
+            tbl.addTableListener(event -> {
+                if (event.kind() == DataTableEvent.Kind.NewRowAdding) {
+                    events.add("NewRowAdding");
+                }
+            });
+
+            tbl.setCurrentRow(foreign);
+            assertSame(first, tbl.currentRow());
+            assertEquals(DataRowState.Detached, tbl.newRow().state());
+            assertSame(first, tbl.currentRow());
+            assertEquals(List.of("PositionChanging", "PositionChanging", "NewRowAdding"), events);
+
+            events.clear();
+            allowPost.set(true);
+            assertEquals(DataRowState.Detached, tbl.newRow().state());
+            assertNull(tbl.currentRow());
+            assertEquals("Posted", first.get(colName));
+            assertEquals(List.of("PositionChanging", "PositionChanged", "NewRowAdding"), events);
+        }
+    }
+
+    //  ● Tree data loading
+    /** Loads persisted rows separately from new rows and publishes only the final tree selection. */
+    @Test
+    void loadsNestedTreesWithoutInitializingOrSelectingEachRow() {
+        try (var tblMaster = new MemTable(); var tblDetail = new MemTable(); var tblLeaf = new MemTable()) {
+            var colMaster = new DataColumn<>("Id", Long.class);
+            var colDetail = new DataColumn<>("ParentId", Long.class);
+            var colLeaf = new DataColumn<>("DetailId", Long.class);
+            tblMaster.addColumn(colMaster);
+            tblDetail.addColumn(colDetail);
+            tblLeaf.addColumn(colLeaf);
+            tblMaster.details().add(tblDetail, colMaster, colDetail);
+            tblDetail.details().add(tblLeaf, colDetail, colLeaf);
+            var events = new ArrayList<String>();
+            tblMaster.addTableListener(event -> events.add(event.kind().name()));
+            var initial = tblMaster.loadRow(1L);
+            assertEquals(List.of("RowAdded"), events);
+            tblMaster.deleteRow(initial);
+            tblMaster.acceptChanges();
+            events.clear();
+            tblDetail.addTableListener(event -> events.add("detail " + event.kind().name()));
+            tblLeaf.addTableListener(event -> events.add("leaf " + event.kind().name()));
+
+            tblMaster.beginDataLoad();
+            tblMaster.beginDataLoad();
+            var active = tblMaster.loadRow(1L);
+            tblMaster.loadRow(2L);
+            var offBranch = tblDetail.addRow(2L);
+            var detail = tblDetail.loadRow(1L);
+            var leaf = tblLeaf.loadRow(1L);
+            assertEquals(2L, offBranch.get(colDetail));
+            assertNull(tblMaster.currentRow());
+            assertTrue(tblLeaf.isLoadingData());
+            assertThrows(IllegalStateException.class, tblDetail::endDataLoad);
+            assertTrue(events.isEmpty());
+
+            tblMaster.endDataLoad();
+            assertTrue(tblLeaf.isLoadingData());
+            assertTrue(events.isEmpty());
+            tblMaster.endDataLoad();
+
+            assertFalse(tblLeaf.isLoadingData());
+            assertFalse(tblMaster.eventsDisabled());
+            assertSame(active, tblMaster.currentRow());
+            assertSame(detail, tblDetail.currentRow());
+            assertSame(leaf, tblLeaf.currentRow());
+            assertEquals(DataRowState.Unchanged, leaf.state());
+            assertEquals(List.of("BatchModified", "detail BatchModified", "leaf BatchModified"), events);
+            assertThrows(IllegalStateException.class, tblMaster::endDataLoad);
+        }
+    }
+
+    /** Ends a detail's own load while keeping the ancestor's load and notifications suspended. */
+    @Test
+    void endsAnIndependentDetailLoadInsideTheMasterLoad() {
+        try (var tblMaster = new MemTable("Orders"); var tblDetail = new MemTable("Lines")) {
+            var colId = new DataColumn<>("Id", Long.class);
+            var colParent = new DataColumn<>("OrderId", Long.class);
+            tblMaster.addColumn(colId);
+            tblDetail.addColumn(colParent);
+            tblMaster.details().add(tblDetail, colId, colParent);
+            var events = new ArrayList<DataTableEvent.Kind>();
+            tblDetail.addTableListener(event -> events.add(event.kind()));
+
+            tblMaster.beginDataLoad();
+            var order = tblMaster.loadRow(10L);
+            tblDetail.beginDataLoad();
+            var first = tblDetail.loadRow(10L);
+            tblDetail.endDataLoad();
+
+            assertTrue(tblDetail.isLoadingData());
+            assertTrue(tblDetail.eventsDisabled());
+            assertNull(tblMaster.currentRow());
+            assertNull(tblDetail.currentRow());
+            assertTrue(events.isEmpty());
+            assertThrows(IllegalStateException.class, tblDetail::endDataLoad);
+            var second = tblDetail.loadRow(10L);
+
+            tblMaster.endDataLoad();
+            assertFalse(tblDetail.isLoadingData());
+            assertFalse(tblDetail.eventsDisabled());
+            assertSame(order, tblMaster.currentRow());
+            assertSame(first, tblDetail.currentRow());
+            assertEquals(List.of(first, second), tblDetail.dataView().rows());
+            assertEquals(10L, first.get(colParent));
+            assertEquals(10L, second.get(colParent));
+            assertEquals(List.of(DataTableEvent.Kind.BatchModified), events);
+        }
+    }
+    /** Preserves supplied keys and reconciles sorted and filtered branches after loading children first. */
+    @Test
+    void loadsDetailRowsBeforeTheirMastersWithFilterAndSort() {
+        try (var tblOrders = new MemTable("Orders"); var tblLines = new MemTable("Lines");
+             var tblLots = new MemTable("Lots")) {
+            var colOrder = new DataColumn<>("Id", Long.class);
+            var colLine = new DataColumn<>("Id", Long.class);
+            var colOrderId = new DataColumn<>("OrderId", Long.class);
+            var colLineId = new DataColumn<>("LineId", Long.class);
+            tblOrders.addColumn(colOrder);
+            tblLines.addColumn(colLine);
+            tblLines.addColumn(colOrderId);
+            tblLots.addColumn(colLineId);
+            tblOrders.details().add(tblLines, colOrder, colOrderId);
+            tblLines.details().add(tblLots, colLine, colLineId);
+            tblOrders.dataView().sort((left, right) -> Long.compare(right.get(colOrder), left.get(colOrder)));
+            tblLines.dataView().sort((left, right) -> Long.compare(right.get(colLine), left.get(colLine)));
+            tblLines.dataView().filter(row -> row.get(colLine) != 23L);
+
+            tblOrders.beginDataLoad();
+            var lot21 = tblLots.loadRow(21L);
+            var lot22 = tblLots.loadRow(22L);
+            var lot11 = tblLots.loadRow(11L);
+            var line11 = tblLines.loadRow(11L, 1L);
+            var line21 = tblLines.loadRow(21L, 2L);
+            var line22 = tblLines.loadRow(22L, 2L);
+            var filtered = tblLines.loadRow(23L, 2L);
+            assertNull(tblOrders.currentRow());
+            assertNull(tblLines.currentRow());
+            var order1 = tblOrders.loadRow(1L);
+            var order2 = tblOrders.loadRow(2L);
+            tblOrders.endDataLoad();
+
+            assertEquals(List.of(1L, 2L, 2L, 2L), tblLines.rows().stream().map(row -> row.get(colOrderId)).toList());
+            assertEquals(List.of(21L, 22L, 11L), tblLots.rows().stream().map(row -> row.get(colLineId)).toList());
+            assertTrue(tblLines.rows().contains(filtered));
+            assertSame(order2, tblOrders.currentRow());
+            assertEquals(List.of(line22, line21), tblLines.dataView().rows());
+            assertSame(line22, tblLines.currentRow());
+            assertEquals(List.of(lot22), tblLots.dataView().rows());
+            assertSame(lot22, tblLots.currentRow());
+
+            tblLines.setCurrentRow(line21);
+            assertSame(lot21, tblLots.currentRow());
+            tblOrders.setCurrentRow(order1);
+            assertEquals(List.of(line11), tblLines.dataView().rows());
+            assertSame(line11, tblLines.currentRow());
+            assertSame(lot11, tblLots.currentRow());
+        }
+    }
+    /** Allows temporary constraint violations until the outermost data load completes. */
+    @Test
+    void checksCorrectedDataOnlyAtTheOutermostLoadBoundary() {
+        try (var tbl = new MemTable("Customers")) {
+            var colId = new DataColumn<>("Id", Long.class);
+            colId.setUnique(true);
+            var colName = new DataColumn<>("Name", String.class, "Name", null, 4);
+            tbl.addColumn(colId);
+            tbl.addColumn(colName);
+            tbl.loadRow(1L, "Dana");
+
+            tbl.beginDataLoad();
+            tbl.beginDataLoad();
+            var incoming = tbl.addRow(1L, "Too long");
+            assertThrows(ClassCastException.class, () -> tbl.loadRow("bad type", "Alex"));
+            tbl.endDataLoad();
+            assertTrue(tbl.isLoadingData());
+            incoming.set(colId, 2L);
+            incoming.set(colName, "Alex");
+            tbl.endDataLoad();
+
+            assertFalse(tbl.isLoadingData());
+            assertEquals(2, tbl.rows().size());
+            assertThrows(IllegalArgumentException.class, () -> incoming.set(colId, 1L));
+            assertThrows(IllegalArgumentException.class, () -> incoming.set(colName, "Too long"));
+        }
+    }
+    /** Releases load counters on failure while preserving independent notification suspension. */
+    @Test
+    void releasesTreeLoadAfterConstraintFailure() {
+        try (var tblMaster = new MemTable("Customers"); var tblDetail = new MemTable("Contacts")) {
+            var colId = new DataColumn<>("Id", Long.class);
+            colId.setUnique(true);
+            var colParent = new DataColumn<>("CustomerId", Long.class);
+            var colName = new DataColumn<>("Name", String.class, "Name", null, 4);
+            tblMaster.addColumn(colId);
+            tblDetail.addColumn(colParent);
+            tblDetail.addColumn(colName);
+            tblMaster.details().add(tblDetail, colId, colParent);
+            tblMaster.loadRow(1L);
+            var events = new ArrayList<String>();
+            tblMaster.addTableListener(event -> events.add(event.kind().name()));
+
+            tblMaster.setEventsDisabled(true);
+            tblMaster.beginDataLoad();
+            var duplicate = tblMaster.loadRow(1L);
+            var detail = tblDetail.loadRow(1L, "Too long");
+            var failure = assertThrows(IllegalArgumentException.class, tblMaster::endDataLoad);
+            assertTrue(failure.getMessage().contains("Customers"));
+            assertEquals(1, failure.getSuppressed().length);
+            assertTrue(failure.getSuppressed()[0].getMessage().contains("Name"));
+            assertFalse(tblMaster.isLoadingData());
+            assertFalse(tblDetail.isLoadingData());
+            assertTrue(tblMaster.eventsDisabled());
+            assertTrue(tblDetail.eventsDisabled());
+            assertTrue(events.isEmpty());
+
+            tblMaster.beginDataLoad();
+            tblMaster.deleteRow(duplicate);
+            tblMaster.acceptChangesAll();
+            detail.set(colName, "Dana");
+            tblDetail.acceptChanges();
+            tblMaster.endDataLoad();
+            assertTrue(tblMaster.eventsDisabled());
+            tblMaster.setEventsDisabled(false);
+            assertFalse(tblMaster.eventsDisabled());
+            assertFalse(tblDetail.eventsDisabled());
+            assertEquals(List.of("BatchModified"), events);
+        }
+    }
+
+    //  ● Batched row selection
+    /** Prefers the last visible addition when a later row is hidden by the filter. */
+    @Test
+    void selectsLastVisibleAdditionWhenBatchEnds() {
+        try (var tbl = new MemTable()) {
+            var colName = new DataColumn<>("Name", String.class);
+            tbl.addColumn(colName);
+            var first = tbl.loadRow("Existing");
+            var view = tbl.dataView();
+            view.filter(row -> !"Hidden".equals(row.get(colName)));
+            var events = new ArrayList<String>();
+            view.addPositionListener(event -> events.add("PositionChanged"));
+            tbl.addTableListener(event -> events.add(event.kind().name()));
+
+            tbl.beginBatch();
+            var visible = tbl.addRow("Visible");
+            var hidden = view.addRow(Map.of("Name", "Hidden"));
+            assertNull(tbl.currentRow());
+            assertTrue(events.isEmpty());
+            tbl.endBatch();
+
+            assertEquals(List.of(first, visible, hidden), tbl.rows());
+            assertEquals(List.of(first, visible), view.rows());
+            assertSame(visible, tbl.currentRow());
+            assertEquals(List.of("PositionChanged", "BatchModified"), events);
+
+            tbl.loadRow("Loaded");
+            assertSame(visible, tbl.currentRow());
+        }
+    }
+
+    //  ● Explicit current-row updates
+    /** Selects the first visible sorted row and republishes an unchanged selection. */
+    @Test
+    void updatesCurrentRowFromTheWorkView() {
+        try (var tbl = new MemTable()) {
+            var colId = new DataColumn<>("Id", Long.class);
+            tbl.addColumn(colId);
+            var hidden = tbl.loadRow(1L);
+            var second = tbl.loadRow(2L);
+            var first = tbl.loadRow(3L);
+            var view = tbl.dataView();
+            view.filter(row -> row != hidden);
+            view.sort(java.util.Comparator.comparing((tripous.data.DataRow row) -> row.get(colId)).reversed());
+            tbl.setCurrentRow(second);
+            var positions = new ArrayList<Integer>();
+            view.addPositionListener(change -> positions.add(change.position()));
+
+            tbl.updateCurrentRow();
+            tbl.updateCurrentRow();
+
+            assertSame(first, tbl.currentRow());
+            assertSame(hidden, tbl.defaultView().current());
+            assertEquals(List.of(0, 0), positions);
+
+            view.filter(row -> false);
+            positions.clear();
+            tbl.updateCurrentRow();
+            assertNull(tbl.currentRow());
+            assertEquals(List.of(-1), positions);
+        }
+    }
+    /** Republishes an empty selection and clears detail views without deleting data. */
+    @Test
+    void clearsCurrentRowWithoutRemovingData() {
+        try (var tblMaster = new MemTable(); var tblDetail = new MemTable()) {
+            var colId = new DataColumn<>("Id", Long.class);
+            var colParent = new DataColumn<>("ParentId", Long.class);
+            tblMaster.addColumn(colId);
+            tblDetail.addColumn(colParent);
+            var masterRow = tblMaster.loadRow(1L);
+            var detailRow = tblDetail.loadRow(1L);
+            tblMaster.details().add(tblDetail, colId, colParent);
+            var positions = new ArrayList<Integer>();
+            tblMaster.dataView().addPositionListener(change -> positions.add(change.position()));
+
+            tblMaster.setCurrentRowToNull();
+            tblMaster.setCurrentRowToNull();
+
+            assertNull(tblMaster.currentRow());
+            assertEquals(List.of(-1, -1), positions);
+            assertEquals(List.of(masterRow), tblMaster.dataView().rows());
+            assertEquals(List.of(detailRow), tblDetail.rows());
+            assertTrue(tblDetail.dataView().rows().isEmpty());
+            assertSame(masterRow, tblMaster.defaultView().current());
+        }
+    }
+
+    //  ● Key generation
+    /** Generates GUIDs for blank eligible keys and preserves caller-supplied values. */
+    @Test
+    void generatesUppercaseGuidsOnlyForEligibleStringKeys() {
+        try (var tbl = new MemTable(); var tblShort = new MemTable()) {
+            var colId = new DataColumn<>("Id", String.class);
+            colId.setMaxLength(40);
+            tbl.addColumn(colId);
+            assertNull(tbl.newRow().get(colId));
+            tbl.setAutoGenerateGuidKeys(true);
+            var first = tbl.addNewRow().get(colId);
+            var second = tbl.addRow("  ").get(colId);
+            assertTrue(first.matches("[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}"));
+            assertFalse(first.equals(second));
+            assertEquals("manual", tbl.addRow("manual").get(colId));
+
+            var colShortId = new DataColumn<>("Id", String.class);
+            colShortId.setMaxLength(39);
+            tblShort.addColumn(colShortId);
+            tblShort.setAutoGenerateGuidKeys(true);
+            assertNull(tblShort.newRow().get(colShortId));
+            tbl.addColumn(new DataColumn<>("TenantId", Long.class));
+            tbl.setKeyFields(List.of("Id", "TenantId"));
+            assertNull(tbl.newRow().get(colId));
+        }
+    }
+    /** Generates typed descending keys and copies a temporary master key to its new detail. */
+    @Test
+    void generatesTemporaryIntegerAndLongKeys() {
+        try (var tblMaster = new MemTable(); var tblDetail = new MemTable(); var tblLong = new MemTable()) {
+            var colId = new DataColumn<>("Id", Integer.class);
+            var colParent = new DataColumn<>("ParentId", Integer.class);
+            var colLong = new DataColumn<>("Id", Long.class);
+            tblMaster.addColumn(colId);
+            tblDetail.addColumn(colParent);
+            tblLong.addColumn(colLong);
+            tblMaster.details().add(tblDetail, colId, colParent);
+            tblMaster.initializeAutoInc();
+            tblLong.initializeAutoInc();
+
+            assertEquals(-1, tblMaster.addNewRow().get(colId));
+            assertEquals(-1, tblDetail.addNewRow().get(colParent));
+            assertEquals(-2, tblMaster.addNewRow().get(colId));
+            assertEquals(42, tblMaster.addRow(42).get(colId));
+            assertEquals(-3, tblMaster.addNewRow().get(colId));
+
+            assertEquals(-1L, tblLong.addNewRow().get(colLong));
+            assertEquals(-2L, tblLong.addNewRow().get(colLong));
+        }
+    }
+    /** Skips occupied keys and rejects a missing configured key column. */
+    @Test
+    void skipsOriginalAndDeletedTemporaryKeys() {
+        try (var tbl = new MemTable()) {
+            assertThrows(IllegalStateException.class, tbl::initializeAutoInc);
+            var colId = new DataColumn<>("Id", Long.class);
+            colId.setUnique(true);
+            tbl.addColumn(colId);
+            var first = tbl.loadRow(-1L);
+            var second = tbl.loadRow(-2L);
+            first.set(colId, 10L);
+            tbl.deleteRow(second);
+            tbl.initializeAutoInc();
+
+            assertEquals(-3L, tbl.addNewRow().get(colId));
+            tbl.initializeAutoInc();
+            assertEquals(-4L, tbl.addNewRow().get(colId));
+        }
+    }
+
+    //  ● Relation activation
+    /** Preserves user criteria through nested activation changes and refreshes from the first master. */
+    @Test
+    void togglesMasterRestrictionWithoutClearingUserCriteria() {
+        try (var tblMaster = new MemTable(); var tblDetail = new MemTable()) {
+            var colId = new DataColumn<>("Id", Long.class);
+            var colParent = new DataColumn<>("ParentId", Long.class);
+            var colName = new DataColumn<>("Name", String.class);
+            tblMaster.addColumn(colId);
+            tblDetail.addColumn(colParent);
+            tblDetail.addColumn(colName);
+            var first = tblMaster.loadRow(1L);
+            var second = tblMaster.loadRow(2L);
+            var firstDetail = tblDetail.loadRow(1L, "Zebra");
+            var secondDetail = tblDetail.loadRow(2L, "Ant");
+            tblDetail.loadRow(2L, "#Hidden");
+            var view = tblDetail.dataView();
+            view.filter(row -> !row.get(colName).startsWith("#"));
+            view.sort(java.util.Comparator.comparing(row -> row.get(colName)));
+            tblMaster.details().add(tblDetail, colId, colParent);
+            assertTrue(tblMaster.detailsActive());
+            assertEquals(List.of(firstDetail), view.rows());
+
+            tblMaster.setDetailsActive(true);
+            tblMaster.setDetailsActive(false);
+            assertTrue(tblMaster.detailsActive());
+            assertEquals(List.of(firstDetail), view.rows());
+            tblMaster.setDetailsActive(false);
+            assertFalse(tblMaster.detailsActive());
+            assertSame(tblMaster, tblDetail.master());
+            assertEquals(List.of(secondDetail, firstDetail), view.rows());
+            tblMaster.setCurrentRow(second);
+            assertEquals(List.of(secondDetail, firstDetail), view.rows());
+
+            tblMaster.setDetailsActive(true);
+            assertTrue(tblMaster.detailsActive());
+            assertSame(second, tblMaster.currentRow());
+            assertEquals(List.of(secondDetail), view.rows());
+            tblMaster.refreshDetails();
+            assertSame(first, tblMaster.currentRow());
+            assertEquals(List.of(firstDetail), view.rows());
+        }
+    }
+
+    //  ● Relation field types
+    /** Accepts the Java string and signed integer types supported for relations. */
+    @Test
+    void acceptsSupportedRelationFieldTypes() {
+        for (Class<?> type : List.of(String.class, Byte.class, Short.class, Integer.class, Long.class)) {
+            try (var tblMaster = new MemTable(); var tblDetail = new MemTable()) {
+                var colMaster = new DataColumn<>("Id", type);
+                var colDetail = new DataColumn<>("Id", type);
+                tblMaster.addColumn(colMaster);
+                tblDetail.addColumn(colDetail);
+                tblMaster.details().add(tblDetail, colMaster, colDetail);
+                tblMaster.checkTopTableErrors();
+                assertSame(tblMaster, tblDetail.master());
+            }
+        }
+    }
+    /** Requires every compound component to use a supported type even when both sides agree. */
+    @Test
+    void checksEveryTypeInACompoundRelation() {
+        try (var tblMaster = new MemTable(); var tblDetail = new MemTable()) {
+            tblMaster.addColumn(new DataColumn<>("Id", Long.class));
+            tblMaster.addColumn(new DataColumn<>("Region", String.class));
+            tblMaster.addColumn(new DataColumn<>("Enabled", Boolean.class));
+            tblDetail.addColumn(new DataColumn<>("Id", Long.class));
+            tblDetail.addColumn(new DataColumn<>("Region", String.class));
+            tblDetail.addColumn(new DataColumn<>("Enabled", Boolean.class));
+            tblDetail.setMasterFields(List.of("Id", "Enabled"));
+            tblDetail.setDetailFields(List.of("Id", "Enabled"));
+            var failure = assertThrows(IllegalArgumentException.class, () -> tblMaster.details().add(tblDetail));
+            assertTrue(failure.getMessage().contains("Enabled"));
+            assertNull(tblDetail.master());
+            assertTrue(tblMaster.details().tables().isEmpty());
+
+            tblDetail.setMasterFields(List.of("Id", "Region"));
+            tblDetail.setDetailFields(List.of("Id", "Region"));
+            tblMaster.details().add(tblDetail);
+            tblMaster.checkTopTableErrors();
+            assertSame(tblMaster, tblDetail.master());
+        }
+    }
+
+    //  ● Tree event suspension
+    /** Releases nested suspensions from the master without closing the child's own batch. */
+    @Test
+    void suspendsTheWholeTreeAcrossNestedLevels() {
+        try (var tblMaster = new MemTable(); var tblDetail = new MemTable(); var tblLeaf = new MemTable()) {
+            var colMaster = new DataColumn<>("Id", Long.class);
+            var colDetail = new DataColumn<>("ParentId", Long.class);
+            var colLeaf = new DataColumn<>("DetailId", Long.class);
+            tblMaster.addColumn(colMaster);
+            tblDetail.addColumn(colDetail);
+            tblLeaf.addColumn(colLeaf);
+            tblMaster.loadRow(1L);
+            var second = tblMaster.loadRow(2L);
+            var firstDetail = tblDetail.loadRow(1L);
+            tblDetail.loadRow(2L);
+            tblLeaf.loadRow(1L);
+            var secondLeaf = tblLeaf.loadRow(2L);
+            tblMaster.details().add(tblDetail, colMaster, colDetail);
+            tblDetail.details().add(tblLeaf, colDetail, colLeaf);
+            var events = new ArrayList<String>();
+            tblMaster.addTableListener(event -> {
+                events.add("master:" + event.kind());
+                assertEquals(List.of(secondLeaf), tblLeaf.dataView().rows());
+            });
+            tblDetail.addTableListener(event -> events.add("detail:" + event.kind()));
+            tblLeaf.addTableListener(event -> events.add("leaf:" + event.kind()));
+            var positions = new ArrayList<Integer>();
+            tblDetail.dataView().addPositionListener(event -> positions.add(event.position()));
+            tblDetail.beginBatch();
+            tblMaster.setEventsDisabled(true);
+            tblMaster.setEventsDisabled(true);
+            tblMaster.setCurrentRow(second);
+            assertFalse(tblDetail.trySetCurrentRow(firstDetail));
+            assertSame(secondLeaf, tblLeaf.currentRow());
+            tblMaster.loadRow(3L);
+            tblDetail.loadRow(3L);
+            tblLeaf.loadRow(3L);
+            assertTrue(events.isEmpty());
+            assertTrue(positions.isEmpty());
+
+            tblMaster.setEventsDisabled(false);
+            assertTrue(tblMaster.eventsDisabled());
+            assertTrue(tblLeaf.eventsDisabled());
+            assertTrue(events.isEmpty());
+            tblMaster.setEventsDisabled(false);
+            assertFalse(tblMaster.eventsDisabled());
+            assertFalse(tblDetail.eventsDisabled());
+            assertFalse(tblLeaf.eventsDisabled());
+            assertTrue(tblDetail.isBatch());
+            assertEquals(List.of("master:BatchModified", "leaf:BatchModified"), events);
+            assertTrue(positions.isEmpty());
+
+            tblDetail.endBatch();
+            assertEquals(List.of("master:BatchModified", "leaf:BatchModified", "detail:BatchModified"), events);
+            assertEquals(List.of(0), positions);
+            assertEquals(List.of(secondLeaf), tblLeaf.dataView().rows());
+        }
+    }
+    /** Transfers inherited levels on attach and detach while preserving the detail's own level. */
+    @Test
+    void transfersSuspensionWhenAttachingAndDetaching() {
+        try (var tblMaster = new MemTable(); var tblDetail = new MemTable()) {
+            var colMaster = new DataColumn<>("Id", Long.class);
+            var colDetail = new DataColumn<>("ParentId", Long.class);
+            tblMaster.addColumn(colMaster);
+            tblDetail.addColumn(colDetail);
+            tblMaster.loadRow(1L);
+            tblDetail.loadRow(1L);
+            var changes = new ArrayList<MemTable.MasterChangedArgs>();
+            var events = new ArrayList<String>();
+            tblDetail.addMasterChangedListener(changes::add);
+            tblDetail.addTableListener(event -> events.add(event.kind().name()));
+
+            tblMaster.setEventsDisabled(true);
+            tblMaster.setEventsDisabled(true);
+            tblMaster.details().add(tblDetail, colMaster, colDetail);
+            tblDetail.loadRow(1L);
+            assertTrue(tblDetail.eventsDisabled());
+            assertTrue(changes.isEmpty());
+            assertTrue(events.isEmpty());
+            tblMaster.setEventsDisabled(false);
+            assertTrue(tblDetail.eventsDisabled());
+            tblMaster.setEventsDisabled(false);
+            assertEquals(List.of(new MemTable.MasterChangedArgs(tblDetail, null, tblMaster)), changes);
+            assertEquals(List.of("BatchModified"), events);
+
+            changes.clear();
+            events.clear();
+            tblDetail.setEventsDisabled(true);
+            tblMaster.setEventsDisabled(true);
+            tblMaster.setEventsDisabled(true);
+            assertTrue(tblMaster.details().remove(tblDetail));
+            assertTrue(tblDetail.eventsDisabled());
+            tblDetail.loadRow(2L);
+            assertTrue(changes.isEmpty());
+            tblDetail.setEventsDisabled(false);
+            assertFalse(tblDetail.eventsDisabled());
+            assertEquals(List.of(new MemTable.MasterChangedArgs(tblDetail, tblMaster, null)), changes);
+            assertEquals(List.of("BatchModified"), events);
+            tblMaster.setEventsDisabled(false);
+            tblMaster.setEventsDisabled(false);
+            assertFalse(tblDetail.isBatch());
+        }
+    }
+
+    //  ● Current-row provider notifications
+    /** Reports changes of row and explicit updates through the provider interface. */
+    @Test
+    void reportsCurrentRowThroughTheProvider() {
+        try (var tbl = new MemTable()) {
+            var colId = new DataColumn<>("Id", Long.class);
+            tbl.addColumn(colId);
+            var first = tbl.loadRow(1L);
+            var second = tbl.loadRow(2L);
+            tripous.data.IRowProvider provider = tbl;
+            var rows = new ArrayList<DataRow>();
+            java.util.function.Consumer<tripous.data.DataView.PositionChangedArgs> listener =
+                    change -> rows.add(change.row());
+            provider.addCurrentRowChangedListener(listener);
+
+            tbl.dataView().sort(java.util.Comparator.comparing((DataRow row) -> row.get(colId)).reversed());
+            assertSame(first, provider.currentRow());
+            assertTrue(rows.isEmpty());
+            provider.updateCurrentRow();
+            provider.updateCurrentRow();
+            assertEquals(List.of(second, second), rows);
+
+            provider.removeCurrentRowChangedListener(listener);
+            tbl.setCurrentRow(first);
+            assertEquals(List.of(second, second), rows);
+        }
+    }
+
+    //  ● Column and relation helpers
+    /** Returns columns in requested order and throws for an unknown name. */
+    @Test
+    void getsNamedColumnsInRequestedOrderIgnoringCase() {
+        try (var tbl = new MemTable()) {
+            var colId = new DataColumn<>("Id", Long.class);
+            var colName = new DataColumn<>("Name", String.class);
+            tbl.addColumn(colId);
+            tbl.addColumn(colName);
+
+            assertEquals(List.of(colName, colId, colName), tbl.getColumns("NAME", "id", "nAmE"));
+            assertThrows(NoSuchElementException.class, () -> tbl.getColumns("Name", "Missing"));
+            assertThrows(IllegalArgumentException.class, tbl::getColumns);
+        }
+    }
+    /** Rejects a missing master or an invalid column in an attached relation. */
+    @Test
+    void checksTheRegisteredRelationSchema() {
+        try (var tblMaster = new MemTable(); var tblDetail = new MemTable()) {
+            var colMaster = new DataColumn<>("Id", Long.class);
+            var colDetail = new DataColumn<>("ParentId", Long.class);
+            tblMaster.addColumn(colMaster);
+            tblDetail.addColumn(colDetail);
+            assertThrows(IllegalStateException.class, tblDetail::checkRelationSchema);
+
+            tblMaster.details().add(tblDetail, colMaster, colDetail);
+            tblDetail.checkRelationSchema();
+            tblDetail.removeColumn(colDetail);
+            tblDetail.addColumn(new DataColumn<>("ParentId", String.class));
+
+            assertThrows(IllegalStateException.class, tblDetail::checkRelationSchema);
+        }
+    }
+
+    //  ● Table names and contents
+    /** Uses explicit names and allocates distinct names from a shared automatic sequence. */
+    @Test
+    void namesTablesExplicitlyOrAutomatically() {
+        try (var named = new MemTable("Orders"); var first = new MemTable(); var second = new MemTable()) {
+            assertEquals("Orders", named.name());
+            assertTrue(first.name().matches("Table_[0-9]+"));
+            assertTrue(second.name().matches("Table_[0-9]+"));
+            assertFalse(first.name().equals(second.name()));
+            String next = MemTable.nextTableName();
+            assertTrue(next.matches("Table_[0-9]+"));
+            assertFalse(next.equals(second.name()));
+        }
+    }
+    /** Includes pending deletions in the table's emptiness check regardless of the work filter. */
+    @Test
+    void countsPendingDeletionsWhenCheckingWhetherTheTableIsEmpty() {
+        try (var tbl = new MemTable("Orders")) {
+            tbl.addColumn(new DataColumn<>("Id", Long.class));
+            assertTrue(tbl.isEmpty());
+            var row = tbl.loadRow(1L);
+            tbl.dataView().filter(candidate -> false);
+            assertFalse(tbl.isEmpty());
+
+            tbl.deleteRow(row);
+            assertEquals(0, tbl.rowCount());
+            assertFalse(tbl.isEmpty());
+            tbl.rejectChanges();
+            assertFalse(tbl.isEmpty());
+            tbl.deleteRow(row);
+            tbl.acceptChanges();
+            assertTrue(tbl.isEmpty());
         }
     }
 }

@@ -15,6 +15,15 @@
         <module>Tests/tripous-tests</module>
     </modules>
 
+    <profiles>
+        <profile>
+            <id>javafx-integration</id>
+            <modules>
+                <module>Tests/tripous-desktop-tests</module>
+            </modules>
+        </profile>
+    </profiles>
+
     <properties>
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>

@@ -9,28 +9,62 @@
 package tripous.data;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+import java.util.NoSuchElementException;
 import java.util.function.Consumer;
 import java.util.Objects;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
 /** An in-memory table with a dedicated view for data entry and detail relations. */
-public final class MemTable extends DataTable {
+public final class MemTable extends DataTable implements IRowProvider, IRowProviderHost {
     /** Describes a change to the detail table's parent. */
     public record MasterChangedArgs(MemTable detail, MemTable previousMaster, MemTable newMaster) {
     }
 
+    private final List<Consumer<DataView.PositionChangedArgs>> currentRowListeners = new ArrayList<>();
     private final List<Consumer<MasterChangedArgs>> masterChangingListeners = new ArrayList<>();
     private final List<Consumer<MasterChangedArgs>> masterChangedListeners = new ArrayList<>();
     private static final AtomicLong tableNumbers = new AtomicLong();
     private final DataView dataView;
+    private final TableSqls sqls = new TableSqls();
     private final DetailList details;
     private MemTable master;
+    private int eventsDisableCount;
+    private int localDataLoadCount;
+    private int dataLoadCount;
+    private MasterChangedArgs pendingMasterChange;
+    private boolean autoGenerateGuidKeys;
+    private DataColumn<?> colAutoInc;
+    private long nextTemporaryKey = -1;
     private List<DataColumn<?>> masterKeys = List.of();
     private List<DataColumn<?>> detailKeys = List.of();
 
+    private final List<String> keyFields = new ArrayList<>(List.of("Id"));
+    private final List<String> keyFieldsView = Collections.unmodifiableList(keyFields);
+    private final List<String> masterFields = new ArrayList<>(List.of("Id"));
+    private final List<String> masterFieldsView = Collections.unmodifiableList(masterFields);
+    private final List<String> detailFields = new ArrayList<>(List.of("Id"));
+    private final List<String> detailFieldsView = Collections.unmodifiableList(detailFields);
+    private String masterTableName = "";
+
     //  ● Private methods
+    /** Replaces a field list in place so existing read-only views stay live. */
+    private static boolean replaceFields(List<String> target, List<String> source) {
+        var names = List.copyOf(source);
+        if (names.isEmpty() || names.stream().anyMatch(String::isBlank)) {
+            throw new IllegalArgumentException("Expected nonblank field names");
+        }
+        if (target.equals(names)) {
+            return false;
+        }
+        target.clear();
+        target.addAll(names);
+        return true;
+    }
     /** Reports whether a detail row matches every part of the master's key. */
     private boolean matchesMasterKey(DataRow row, DataRow parent) {
         for (int i = 0; i < detailKeys.size(); i++) {
@@ -49,12 +83,125 @@ public final class MemTable extends DataTable {
         }
     }
 
+    /** Sets an eligible key when the caller supplied no key value. */
+    private void initializeRowKey(DataRow row) {
+        if (keyFields().size() != 1) {
+            return;
+        }
+        var col = keyFieldColumn();
+        if (col == null) {
+            return;
+        }
+        Object value = row.get(col);
+        if (autoGenerateGuidKeys && col.type() == String.class
+                && (col.maxLength() == -1 || col.maxLength() >= 40)
+                && (value == null || ((String) value).isBlank())) {
+            row.set(col.name(), UUID.randomUUID().toString().toUpperCase(Locale.ROOT));
+        } else if (col == colAutoInc && value == null) {
+            row.set(col.name(), takeTemporaryKey(col));
+        }
+    }
+    /** Allocates a descending negative key that is free in the current and original row versions. */
+    private Number takeTemporaryKey(DataColumn<?> col) {
+        long minimum = col.type() == Integer.class ? Integer.MIN_VALUE : Long.MIN_VALUE;
+        var active = rows();
+        var deleted = deletedRows();
+        while (nextTemporaryKey < 0 && nextTemporaryKey >= minimum) {
+            long next = nextTemporaryKey;
+            nextTemporaryKey = next == Long.MIN_VALUE ? 0 : next - 1;
+            Number candidate;
+            if (col.type() == Integer.class) {
+                candidate = Integer.valueOf((int) next);
+            } else {
+                candidate = Long.valueOf(next);
+            }
+            boolean used = active.stream().anyMatch(row -> Objects.equals(row.get(col), candidate)
+                    || row.state() != DataRowState.Added && Objects.equals(row.getOriginal(col), candidate))
+                    || deleted.stream().anyMatch(row -> Objects.equals(row.getOriginal(col), candidate));
+            if (!used) {
+                return candidate;
+            }
+        }
+        throw new IllegalStateException("Temporary key range exhausted for column '" + col.name() + "'.");
+    }
+    /** Copies key generation settings onto the destination's column instances. */
+    private void copyKeyGeneration(MemTable source) {
+        autoGenerateGuidKeys = source.autoGenerateGuidKeys;
+        colAutoInc = source.colAutoInc != null && source.containsColumn(source.colAutoInc)
+                ? findColumn(source.colAutoInc.name()) : null;
+        nextTemporaryKey = source.nextTemporaryKey;
+    }
+
+    /** Resolves a registered relation against a copied table's columns. */
+    private static List<DataColumn<?>> copiedColumns(MemTable table, List<DataColumn<?>> original) {
+        var result = new ArrayList<DataColumn<?>>(original.size());
+        for (DataColumn<?> col : original) {
+            var copy = table.findColumn(col.name());
+            if (copy == null || copy.type() != col.type()) {
+                throw new IllegalStateException("Missing or incompatible relation column: " + col.name());
+            }
+            result.add(copy);
+        }
+        return result;
+    }
+    /** Copies the table contents and metadata without modifying its detail relations. */
+    private void copySingleTableFrom(MemTable source) {
+        assign(source);
+        copyKeyGeneration(source);
+        sqls.assignFrom(source.sqls);
+    }
+    /** Prepares an independent subtree before changing the destination. */
+    private static MemTable prepareCopy(MemTable source, boolean includeDetails) {
+        var copy = new MemTable();
+        copy.copySingleTableFrom(source);
+        copy.details.copyActivationFrom(source.details);
+        if (includeDetails) {
+            for (MemTable detail : source.details.tables()) {
+                MemTable detailCopy = prepareCopy(detail, true);
+                copy.details.add(detailCopy, copiedColumns(copy, detail.masterKeys),
+                        copiedColumns(detailCopy, detail.detailKeys));
+            }
+        }
+        return copy;
+    }
+
+    /** Forwards row changes and explicit updates, keeping position-only changes on the view. */
+    private void notifyCurrentRowChanged(DataView.PositionChangedArgs args) {
+        if (args.previousRow() != args.row() || args.previousPosition() == args.position()) {
+            List.copyOf(currentRowListeners).forEach(listener -> listener.accept(args));
+        }
+    }
+
     //  ● Construction
     /** Creates a table with a dedicated work view. */
     public MemTable() {
-        setName("MemTable" + tableNumbers.incrementAndGet());
+        this(nextTableName());
+    }
+    /** Creates a table with the supplied name and a dedicated work view. */
+    public MemTable(String name) {
+        setName(name);
         dataView = createDataView();
+        dataView.deferNotificationsInBatch();
+        dataView.addPositionListener(this::notifyCurrentRowChanged);
         details = new DetailList(this);
+    }
+
+    //  ● Table names
+    /** Returns the next automatically generated table name. */
+    public static String nextTableName() {
+        return "Table_" + tableNumbers.incrementAndGet();
+    }
+
+    //  ● Table contents
+    /** Reports whether the table has neither active rows nor pending deletions. */
+    public boolean isEmpty() {
+        return rowCount() == 0 && deletedRows().isEmpty();
+    }
+
+    //  ● SQL metadata
+    /** Returns the SQL statements and display labels associated with this table. */
+    public TableSqls sqls() {
+        return sqls;
     }
 
     //  ● Work view
@@ -66,12 +213,32 @@ public final class MemTable extends DataTable {
         return dataView;
     }
     /** Returns the current row in the work view. */
+    @Override
     public DataRow currentRow() {
         return dataView().current();
     }
-    /** Selects a row in the work view. */
+    /** Selects a visible row or clears the work selection when given null. */
     public void setCurrentRow(DataRow row) {
-        dataView().select(row);
+        if (row != null && (row.table() != this || row.state() == DataRowState.Deleted
+                || row.state() == DataRowState.Detached)) {
+            row = null;
+        }
+        trySetCurrentRow(row);
+    }
+    /** Returns whether the work view accepted the row, leaving hidden or invalid rows unselected. */
+    public boolean trySetCurrentRow(DataRow row) {
+        return dataView().trySelect(row);
+    }
+    /** Selects the first visible work row and notifies even if it is already current. */
+    @Override
+    public void updateCurrentRow() {
+        DataView view = dataView();
+        List<DataRow> visible = view.rows();
+        view.select(visible.isEmpty() ? null : visible.getFirst(), true);
+    }
+    /** Clears the work selection and notifies even if it was already empty. */
+    public void setCurrentRowToNull() {
+        dataView().select(null, true);
     }
 
     //  ● Master-detail relations
@@ -92,11 +259,53 @@ public final class MemTable extends DataTable {
 
     /** Publishes the proposed parent change while the old relation is still in effect. */
     void notifyMasterChanging(MasterChangedArgs args) {
-        List.copyOf(masterChangingListeners).forEach(listener -> listener.accept(args));
+        if (!isBatch()) {
+            List.copyOf(masterChangingListeners).forEach(listener -> listener.accept(args));
+        }
     }
     /** Publishes the parent change after the work view has synchronized. */
     void notifyMasterChanged(MasterChangedArgs args) {
-        List.copyOf(masterChangedListeners).forEach(listener -> listener.accept(args));
+        if (isBatch()) {
+            if (pendingMasterChange == null) {
+                pendingMasterChange = args;
+            }
+        } else {
+            List.copyOf(masterChangedListeners).forEach(listener -> listener.accept(args));
+        }
+    }
+    /** Reports whether this table's details follow its current work row. */
+    public boolean detailsActive() {
+        return details.active();
+    }
+    /** Acquires or releases one activation level for the detail relationships. */
+    public void setDetailsActive(boolean active) {
+        details.setActive(active);
+    }
+    /** Selects the first visible work row and refreshes the active detail views. */
+    public void refreshDetails() {
+        updateCurrentRow();
+    }
+    /** Returns whether the type can participate in a MemTable relation. */
+    static boolean isSupportedRelationFieldType(Class<?> type) {
+        return type == String.class || type == Byte.class || type == Short.class
+                || type == Integer.class || type == Long.class;
+    }
+    /** Checks this detail's registered column mapping and throws if it is invalid. */
+    public void checkRelationSchema() {
+        if (master == null) {
+            throw new IllegalStateException("Table '" + name() + "' has no master.");
+        }
+        for (int i = 0; i < masterKeys.size(); i++) {
+            var parent = masterKeys.get(i);
+            var child = detailKeys.get(i);
+            if (!master.containsColumn(parent) || !containsColumn(child) || parent.type() != child.type()) {
+                throw new IllegalStateException("Incompatible relation columns '" + parent.name()
+                        + "' and '" + child.name() + "' in table '" + name() + "'.");
+            }
+            if (!isSupportedRelationFieldType(parent.type())) {
+                throw new IllegalStateException("Unsupported relation field type: " + parent.type().getTypeName());
+            }
+        }
     }
 
     //  ● Relation removal
@@ -110,11 +319,158 @@ public final class MemTable extends DataTable {
         }
     }
 
+    //  ● Key and relation fields
+    /** Returns the name of the key column. */
+    public String keyField() {
+        return keyFields.getFirst();
+    }
+    /** Sets the key column name. A blank name restores the default. */
+    public void setKeyField(String name) {
+        String newKey = name == null || name.isBlank() ? "Id" : name;
+        if (!keyField().equals(newKey)) {
+            keyFields.set(0, newKey);
+            changed();
+        }
+    }
+    /** Returns a live read-only view of the key fields in key order. */
+    public List<String> keyFields() {
+        return keyFieldsView;
+    }
+    /** Replaces the key fields, including the first field used by the single-field API. */
+    public void setKeyFields(List<String> fields) {
+        if (replaceFields(keyFields, fields)) {
+            changed();
+        }
+    }
+    /** Returns the key column index, or -1 if the column is absent. */
+    public int keyFieldIndex() {
+        return indexOfColumn(keyField());
+    }
+    /** Returns the key column, or null if the column is absent. */
+    public DataColumn<?> keyFieldColumn() {
+        return findColumn(keyField());
+    }
+    /** Returns the field name used on the master side of a relation. */
+    public String masterField() {
+        return masterFields.getFirst();
+    }
+    /** Sets the master field name. A blank name restores the default. */
+    public void setMasterField(String name) {
+        String field = name == null || name.isBlank() ? "Id" : name;
+        if (!masterField().equals(field)) {
+            masterFields.set(0, field);
+            changed();
+        }
+    }
+    /** Returns a live read-only view of the master fields in key order. */
+    public List<String> masterFields() {
+        return masterFieldsView;
+    }
+    /** Replaces the master fields, including the first field used by the single-field API. */
+    public void setMasterFields(List<String> fields) {
+        if (replaceFields(masterFields, fields)) {
+            changed();
+        }
+    }
+    /** Returns the field name used on the detail side of a relation. */
+    public String detailField() {
+        return detailFields.getFirst();
+    }
+    /** Sets the detail field name. A blank name uses the current key field. */
+    public void setDetailField(String name) {
+        String field = name == null || name.isBlank() ? keyField() : name;
+        if (!detailField().equals(field)) {
+            detailFields.set(0, field);
+            changed();
+        }
+    }
+    /** Returns a live read-only view of the detail fields in key order. */
+    public List<String> detailFields() {
+        return detailFieldsView;
+    }
+    /** Replaces the detail fields, including the first field used by the single-field API. */
+    public void setDetailFields(List<String> fields) {
+        if (replaceFields(detailFields, fields)) {
+            changed();
+        }
+    }
+    /** Returns the name of the master table. */
+    public String masterTableName() {
+        return masterTableName;
+    }
+    /** Sets the name of the master table. */
+    public void setMasterTableName(String name) {
+        String tableName = Objects.requireNonNullElse(name, "");
+        if (!masterTableName.equals(tableName)) {
+            masterTableName = tableName;
+            changed();
+        }
+    }
+    /** Returns the first active row matching the configured key value. */
+    public DataRow findRowByKey(Object keyValue) {
+        return findRow(keyField(), keyValue);
+    }
+
+    //  ● Key generation
+    /** Reports whether missing eligible string keys receive uppercase GUID values. */
+    public boolean autoGenerateGuidKeys() {
+        return autoGenerateGuidKeys;
+    }
+    /** Enables or disables GUID generation for a single eligible string key. */
+    public void setAutoGenerateGuidKeys(boolean enabled) {
+        autoGenerateGuidKeys = enabled;
+    }
+    /** Starts descending temporary keys for a single Integer or Long key column. */
+    public void initializeAutoInc() {
+        if (keyFields().size() != 1) {
+            return;
+        }
+        var col = keyFieldColumn();
+        if (col == null) {
+            throw new IllegalStateException("Table '" + name() + "' has no key column '" + keyField() + "'.");
+        }
+        if (col != colAutoInc && (col.type() == Integer.class || col.type() == Long.class)) {
+            colAutoInc = col;
+            nextTemporaryKey = -1;
+        }
+    }
+
     //  ● Row creation
+    /** Adds a row with default values and selects it when its work view shows it. */
+    public DataRow addNewRow() {
+        return addEmptyRow();
+    }
+    /** Attaches a new row and selects it when its work view shows it. */
+    @Override
+    public DataRow addRow(DataRow row) {
+        DataView view = dataView();
+        return addRow(row, isLoadingData() ? null : () -> view.selectNewRowOnRefresh(row));
+    }
+    /** Clears the work selection before publishing detached-row creation, subject to editor validation. */
+    @Override
+    protected void onNewRowAdding(DataRow row) {
+        if (!isLoadingData()) {
+            trySetCurrentRow(null);
+            super.onNewRowAdding(row);
+        }
+    }
+    /** Publishes new-row completion after the table and work view have processed the insertion. */
+    @Override
+    protected void onRowAdded(DataRow row) {
+        boolean newRow = row.state() == DataRowState.Added && !isLoadingData() && !isBatch();
+        super.onRowAdded(row);
+        if (newRow) {
+            notifyOperation(DataTableEvent.Kind.NewRowAdded, row, null, null, null);
+        }
+    }
     /** Assigns the master's current key before publishing a new detail row. */
     @Override
     void applyNewRowContext(DataRow row) {
+        if (isLoadingData()) {
+            return;
+        }
         if (master == null) {
+            initializeRowKey(row);
             return;
         }
         DataRow parent = master.currentRow();
@@ -128,6 +484,7 @@ public final class MemTable extends DataTable {
         for (int i = 0; i < detailKeys.size(); i++) {
             row.set(detailKeys.get(i).name(), key.get(i));
         }
+        initializeRowKey(row);
     }
 
     //  ● Detail deletion
@@ -159,12 +516,129 @@ public final class MemTable extends DataTable {
         }
     }
 
+    //  ● Row providers
+    /** Reports whether this table or a direct detail has the given name. */
+    @Override
+    public boolean rowProviderExists(String name) {
+        return findRowProvider(name) != null;
+    }
+    /** Finds this table or a direct detail by name, ignoring case. */
+    @Override
+    public IRowProvider findRowProvider(String name) {
+        return name().equalsIgnoreCase(name) ? this : details.find(name);
+    }
+    /** Returns this table or a named direct detail, or throws if absent. */
+    @Override
+    public IRowProvider getRowProvider(String name) {
+        IRowProvider provider = findRowProvider(name);
+        if (provider == null) {
+            throw new NoSuchElementException("Row provider not found: " + name);
+        }
+        return provider;
+    }
+    /** Returns a read-only snapshot of the direct detail providers. */
+    @Override
+    public List<IRowProvider> rowProviders() {
+        return List.copyOf(details.tables());
+    }
+
     //  ● Tree traversal
+    /** Reports whether this table has a master. */
+    public boolean isDetail() {
+        return master != null;
+    }
+    /** Returns the number of master links between this table and the root. */
+    public int level() {
+        return master == null ? 0 : master.level() + 1;
+    }
     /** Returns this table followed by its descendants in depth-first registration order. */
     public List<MemTable> getTreeAsFlatList() {
         var tables = new ArrayList<MemTable>();
         appendTree(tables);
         return tables;
+    }
+
+    //  ● Copying
+    /** Creates a standalone MemTable with the same schema and key fields. */
+    @Override
+    public MemTable clone() {
+        var tbl = new MemTable();
+        tbl.assignSchema(this);
+        return tbl;
+    }
+    /** Copies the schema and key metadata supplied by another MemTable. */
+    @Override
+    public void assignSchema(DataTable tblSource) {
+        if (!(tblSource instanceof MemTable source)) {
+            super.assignSchema(tblSource);
+            return;
+        }
+        beginBatch();
+        try {
+            super.assignSchema(source);
+            replaceFields(keyFields, source.keyFields);
+            replaceFields(masterFields, source.masterFields);
+            replaceFields(detailFields, source.detailFields);
+            masterTableName = source.masterTableName;
+        } finally {
+            endBatch();
+        }
+    }
+    /** Copies this table's rows, schema, and metadata into a standalone MemTable. */
+    @Override
+    public MemTable copy() {
+        return prepareCopy(this, false);
+    }
+    /** Replaces this table with a copy of the source and its detail tree. */
+    public void copyFrom(MemTable source) {
+        copyFrom(source, true);
+    }
+    /** Replaces this table and optionally copies the source's detail tree. */
+    public void copyFrom(MemTable source, boolean includeDetails) {
+        Objects.requireNonNull(source, "source");
+        dataView();
+        source.dataView();
+        if (master != null) {
+            throw new IllegalStateException("Copy requires a target without a master table");
+        }
+        if (getTreeAsFlatList().contains(source)) {
+            throw new IllegalArgumentException("The source cannot be the target or one of its details");
+        }
+        if (dataSet() != null) {
+            dataSet().validateTableName(this, source.name());
+        }
+
+        try (MemTable prepared = prepareCopy(source, includeDetails)) {
+            for (MemTable detail : details.tables()) {
+                details.remove(detail);
+            }
+            dataView.resetForCopy();
+            copySingleTableFrom(prepared);
+            details.copyActivationFrom(prepared.details);
+            for (MemTable detail : prepared.details.tables()) {
+                var parentColumns = copiedColumns(this, detail.masterKeys);
+                var childColumns = detail.detailKeys;
+                prepared.details.remove(detail);
+                details.add(detail, parentColumns, childColumns);
+            }
+        }
+    }
+
+    //  ● Column lookup
+    /** Returns the requested columns in order, ignoring case and throwing for missing names. */
+    public List<DataColumn<?>> getColumns(String... names) {
+        if (names == null || names.length == 0) {
+            throw new IllegalArgumentException("At least one column name is required.");
+        }
+        var result = new ArrayList<DataColumn<?>>(names.length);
+        for (String name : names) {
+            var col = findColumn(name);
+            if (col == null) {
+                throw new NoSuchElementException("Table '" + name() + "': column '" + name + "' was not found.");
+            }
+            result.add(col);
+        }
+        return List.copyOf(result);
     }
 
     //  ● Tree schema
@@ -192,6 +666,9 @@ public final class MemTable extends DataTable {
                             || parent.type() != child.type()) {
                         errors.add("Table '" + name + "' has incompatible relation columns '"
                                 + parent.name() + "' and '" + child.name() + "'.");
+                    } else if (!isSupportedRelationFieldType(parent.type())) {
+                        errors.add("Table '" + name + "' has unsupported relation field type '"
+                                + parent.type().getTypeName() + "'.");
                     }
                 }
             }
@@ -203,6 +680,124 @@ public final class MemTable extends DataTable {
         String errors = getTopTableErrors();
         if (!errors.isEmpty()) {
             throw new IllegalStateException(errors);
+        }
+    }
+
+    //  ● Tree data loading
+    /** Reports whether this table is loading data locally or through an ancestor. */
+    public boolean isLoadingData() {
+        return dataLoadCount > 0;
+    }
+    /** Defers data constraints only while this table participates in a load. */
+    @Override
+    boolean defersDataConstraints() {
+        return isLoadingData();
+    }
+    /** Starts a nested load throughout this subtree. Pair with endDataLoad in finally. */
+    public void beginDataLoad() {
+        var tables = getTreeAsFlatList();
+        setEventsDisabled(true);
+        localDataLoadCount++;
+        tables.forEach(tbl -> tbl.dataLoadCount++);
+    }
+    /** Reconciles work views in tree order before releasing the load's notification suspension. */
+    public void endDataLoad() {
+        if (localDataLoadCount == 0) {
+            throw new IllegalStateException("endDataLoad requires a matching beginDataLoad");
+        }
+        var tables = getTreeAsFlatList();
+        localDataLoadCount--;
+        RuntimeException failure = null;
+        try {
+            for (MemTable tbl : tables) {
+                if (tbl.dataLoadCount == 1) {
+                    try {
+                        tbl.checkLoadedDataConstraints();
+                    } catch (IllegalArgumentException ex) {
+                        var constraintFailure = new IllegalArgumentException(
+                                "Table '" + tbl.name() + "': " + ex.getMessage(), ex);
+                        if (failure == null) {
+                            failure = constraintFailure;
+                        } else {
+                            failure.addSuppressed(constraintFailure);
+                        }
+                    }
+                }
+            }
+            for (MemTable tbl : tables) {
+                if (tbl.dataLoadCount == 1) {
+                    tbl.dataView.refresh();
+                }
+            }
+        } finally {
+            tables.forEach(tbl -> tbl.dataLoadCount--);
+            setEventsDisabled(false);
+        }
+        if (failure != null) {
+            throw failure;
+        }
+    }
+
+    //  ● Tree event suspension
+    /** Reports whether this table is under a local or inherited tree suspension. */
+    public boolean eventsDisabled() {
+        return eventsDisableCount > 0;
+    }
+    /** Acquires or releases one local level of event suspension throughout the subtree. */
+    public void setEventsDisabled(boolean disabled) {
+        if (disabled) {
+            adjustEventSuspension(1);
+        } else if (eventsDisableCount > (master == null ? 0 : master.eventsDisableCount())) {
+            adjustEventSuspension(-1);
+        }
+    }
+    /** Returns the number of suspension levels inherited by newly attached details. */
+    int eventsDisableCount() {
+        return eventsDisableCount;
+    }
+    /** Adjusts the suspension levels contributed by this table or an ancestor. */
+    void adjustEventSuspension(int levels) {
+        var children = details.tables();
+        if (levels > 0) {
+            eventsDisableCount += levels;
+            for (int i = 0; i < levels; i++) {
+                beginBatch();
+            }
+            children.forEach(detail -> detail.adjustEventSuspension(levels));
+        } else if (levels < 0) {
+            if (eventsDisableCount == -levels) {
+                synchronizeBatchedViews();
+            }
+            eventsDisableCount += levels;
+            try {
+                for (int i = 0; i < -levels; i++) {
+                    endBatch();
+                }
+            } finally {
+                children.forEach(detail -> detail.adjustEventSuspension(levels));
+            }
+        }
+    }
+    /** Rebuilds the work views of dirty tables while public notifications are still deferred. */
+    private void synchronizeBatchedViews() {
+        if (hasPendingBatchChanges()) {
+            dataView.refresh();
+        }
+        details.tables().forEach(MemTable::synchronizeBatchedViews);
+    }
+    /** Releases deferred work-view and relation notifications at the outermost batch boundary. */
+    @Override
+    public void endBatch() {
+        super.endBatch();
+        if (!isBatch()) {
+            dataView.flushBatchNotifications();
+            if (pendingMasterChange != null) {
+                var previous = pendingMasterChange.previousMaster();
+                pendingMasterChange = null;
+                if (previous != master) {
+                    notifyMasterChanged(new MasterChangedArgs(this, previous, master));
+                }
+            }
         }
     }
 
@@ -240,6 +835,17 @@ public final class MemTable extends DataTable {
     }
 
     //  ● Subscriptions
+    /** Registers a listener for the work view's current row. */
+    @Override
+    public void addCurrentRowChangedListener(Consumer<DataView.PositionChangedArgs> listener) {
+        dataView();
+        currentRowListeners.add(Objects.requireNonNull(listener, "listener"));
+    }
+    /** Removes a listener for the work view's current row. */
+    @Override
+    public void removeCurrentRowChangedListener(Consumer<DataView.PositionChangedArgs> listener) {
+        currentRowListeners.remove(listener);
+    }
     /** Registers a listener for changes about to be made to the master relation. */
     public void addMasterChangingListener(Consumer<MasterChangedArgs> listener) {
         masterChangingListeners.add(Objects.requireNonNull(listener, "listener"));
@@ -261,6 +867,7 @@ public final class MemTable extends DataTable {
     /** Closes the table views and releases the relation listeners. */
     @Override
     public void close() {
+        currentRowListeners.clear();
         masterChangingListeners.clear();
         masterChangedListeners.clear();
         super.close();

@@ -227,7 +227,7 @@ class DataTableTest {
         tbl.addTableListener(event -> {
             events.add(event.kind());
             switch (event.kind()) {
-                case RowCreated -> {
+                case NewRowAdding -> {
                     assertEquals(DataRowState.Detached, event.row().state());
                     assertFalse(tbl.rows().contains(event.row()));
                     if ("Default".equals(event.row().get(colName))) {
@@ -247,26 +247,26 @@ class DataTableTest {
         });
 
         assertEquals("Initialized", tbl.addRow().get(colName));
-        assertEquals(List.of(Kind.RowCreated, Kind.RowAdding, Kind.RowAdded), events);
+        assertEquals(List.of(Kind.NewRowAdding, Kind.RowAdding, Kind.RowAdded), events);
         events.clear();
         try (var DS = tbl.createDataView()) {
             var values = new ArrayList<String>();
             DS.addDataListener(event -> {
-                if (event.kind() == Kind.RowCreated) {
+                if (event.kind() == Kind.NewRowAdding) {
                     values.add(event.row().get(colName));
                 }
             });
             assertEquals("From source", DS.addRow(Map.of("Name", "From source")).get(colName));
             assertEquals(List.of("From source"), values);
         }
-        assertEquals(List.of(Kind.RowCreated, Kind.RowAdding, Kind.RowAdded), events);
+        assertEquals(List.of(Kind.NewRowAdding, Kind.RowAdding, Kind.RowAdded), events);
         var detached = tbl.newRow("Explicit");
         events.clear();
         assertSame(detached, tbl.addRow(detached));
         assertEquals(List.of(Kind.RowAdding, Kind.RowAdded), events);
         events.clear();
         assertEquals("Positional", tbl.addRow("Positional").get(colName));
-        assertEquals(List.of(Kind.RowCreated, Kind.RowAdding, Kind.RowAdded), events);
+        assertEquals(List.of(Kind.NewRowAdding, Kind.RowAdding, Kind.RowAdded), events);
     }
     /** Observes table state before and after updates, removal, and a bulk row clear. */
     @Test
@@ -282,14 +282,14 @@ class DataTableTest {
             switch (event.kind()) {
                 case NameChanging -> assertEquals("", tbl.name());
                 case NameChanged -> assertEquals("Customers", tbl.name());
-                case RowModifying -> {
+                case ColumnChanging -> {
                     assertSame(colName, event.column());
                     assertEquals("Before", event.oldValue());
                     assertEquals("After", event.newValue());
                     assertEquals("Before", first.get(colName));
                     assertEquals(DataRowState.Unchanged, first.state());
                 }
-                case RowModified -> {
+                case ColumnChanged -> {
                     assertEquals("After", first.get(colName));
                     assertEquals(DataRowState.Modified, first.state());
                 }
@@ -305,7 +305,7 @@ class DataTableTest {
         first.set(colName, "After");
         tbl.deleteRow(first);
         tbl.clearRows();
-        assertEquals(List.of(Kind.NameChanging, Kind.NameChanged, Kind.RowModifying, Kind.RowModified,
+        assertEquals(List.of(Kind.NameChanging, Kind.NameChanged, Kind.ColumnChanging, Kind.ColumnChanged,
                 Kind.RowRemoving, Kind.RowRemoved, Kind.RowsClearing, Kind.RowsCleared), events);
         assertEquals(List.of(first, second), tbl.deletedRows());
     }
@@ -326,7 +326,7 @@ class DataTableTest {
         tbl.addTableListener(event -> {
             events.add(event);
             assertSame(row, event.row());
-            if (event.kind() == Kind.RowModifying) {
+            if (event.kind() == Kind.ColumnChanging) {
                 assertEquals(1L, row.get(colId));
                 assertEquals("Dana", row.get(colName));
                 assertEquals(DataRowState.Unchanged, row.state());
@@ -345,7 +345,7 @@ class DataTableTest {
         row.fromObject(Map.of("ID", 3L, "Name", "Kate"));
         row.fromObject(Map.of("ID", 3L, "Name", "Kate"));
         assertEquals(List.of("Kate"), refreshes);
-        assertEquals(List.of(Kind.RowModifying, Kind.RowModified), events.stream().map(DataTableEvent::kind).toList());
+        assertEquals(List.of(Kind.ColumnChanging, Kind.ColumnChanged), events.stream().map(DataTableEvent::kind).toList());
         var expected = List.of(new ColumnChange(colId, 1L, 3L), new ColumnChange(colName, "Dana", "Kate"));
         assertEquals(expected, events.getFirst().columnChanges());
         assertEquals(expected, events.getLast().columnChanges());
@@ -589,6 +589,181 @@ class DataTableTest {
             assertSame(alex, view.current());
             assertEquals(2, view.position());
             assertEquals(List.of(List.of(dana, maria, alex)), sortNotifications);
+        }
+    }
+
+    //  ● Lifecycle hooks
+    /** Runs subclass hooks inside nested batches and publishes one final table event. */
+    @Test
+    void invokesLifecycleHooksDuringNestedBatches() {
+        var hooks = new ArrayList<Kind>();
+        class HookTable extends DataTable {
+            /** Records creation inside the batch. */
+            @Override
+            protected void onNewRowAdding(DataRow row) {
+                assertTrue(isBatch());
+                assertEquals(DataRowState.Detached, row.state());
+                hooks.add(Kind.NewRowAdding);
+                super.onNewRowAdding(row);
+            }
+            /** Checks the full proposal while the old values are still present. */
+            @Override
+            protected void onColumnChanging(DataTableEvent event) {
+                assertTrue(isBatch());
+                assertEquals("Before", event.row().get("Name"));
+                assertEquals(2, event.columnChanges().size());
+                hooks.add(event.kind());
+                super.onColumnChanging(event);
+            }
+            /** Checks that both changes are already visible to the hook. */
+            @Override
+            protected void onColumnChanged(DataTableEvent event) {
+                assertTrue(isBatch());
+                assertEquals(Map.of("Name", "After", "Count", 2), event.row().toObject());
+                assertEquals(2, event.columnChanges().size());
+                hooks.add(event.kind());
+                super.onColumnChanged(event);
+            }
+            /** Records the clearing hook before the rows disappear. */
+            @Override
+            protected void onRowsClearing() {
+                assertTrue(isBatch());
+                assertEquals(1, rowCount());
+                hooks.add(Kind.RowsClearing);
+                super.onRowsClearing();
+            }
+            /** Records the clearing hook after the rows disappear. */
+            @Override
+            protected void onRowsCleared() {
+                assertTrue(isBatch());
+                assertEquals(0, rowCount());
+                hooks.add(Kind.RowsCleared);
+                super.onRowsCleared();
+            }
+        }
+
+        try (var tbl = new HookTable()) {
+            tbl.addColumn(new DataColumn<>("Name", String.class));
+            tbl.addColumn(new DataColumn<>("Count", Integer.class));
+            var events = new ArrayList<Kind>();
+            var refreshes = new ArrayList<Integer>();
+            tbl.addTableListener(event -> events.add(event.kind()));
+            tbl.addChangeListener(() -> refreshes.add(tbl.rowCount()));
+
+            tbl.beginBatch();
+            tbl.beginBatch();
+            var row = tbl.addRow("Before", 1);
+            row.fromObject(Map.of("Name", "After", "Count", 2));
+            tbl.clear();
+            tbl.endBatch();
+            assertTrue(events.isEmpty());
+            assertTrue(refreshes.isEmpty());
+            assertEquals(List.of(Kind.NewRowAdding, Kind.ColumnChanging, Kind.ColumnChanged,
+                    Kind.RowsClearing, Kind.RowsCleared), hooks);
+
+            tbl.endBatch();
+            assertEquals(List.of(Kind.BatchModified), events);
+            assertEquals(List.of(0), refreshes);
+        }
+    }
+
+    //  ● Accept and reject notifications
+    /** Reports accept and reject before mutation and after refreshing the view. */
+    @Test
+    void publishesAcceptAndRejectInOrder() {
+        try (var tbl = new DataTable()) {
+            var colName = new DataColumn<>("Name", String.class);
+            tbl.addColumn(colName);
+            var row = tbl.loadRow("Original");
+            var view = tbl.defaultView();
+            var notifications = new ArrayList<String>();
+            view.addChangeListener(() -> notifications.add("view:" + view.current().get(colName)));
+            tbl.addTableListener(event -> {
+                switch (event.kind()) {
+                    case ChangesAccepting, ChangesAccepted, ChangesRejecting, ChangesRejected ->
+                            notifications.add(event.kind() + ":" + row.get(colName) + ":" + row.getOriginal(colName));
+                    default -> { }
+                }
+            });
+
+            row.set(colName, "Accepted");
+            notifications.clear();
+            tbl.acceptChanges();
+            assertEquals(List.of("ChangesAccepting:Accepted:Original", "view:Accepted",
+                    "ChangesAccepted:Accepted:Accepted"), notifications);
+
+            row.set(colName, "Draft");
+            notifications.clear();
+            tbl.rejectChanges();
+            assertEquals(List.of("ChangesRejecting:Draft:Accepted", "view:Accepted",
+                    "ChangesRejected:Accepted:Accepted"), notifications);
+
+            notifications.clear();
+            tbl.acceptChanges();
+            tbl.rejectChanges();
+            assertTrue(notifications.isEmpty());
+        }
+    }
+    /** Runs accept and reject hooks inside a nested batch and defers public events. */
+    @Test
+    void batchesAcceptAndRejectNotifications() {
+        var hooks = new ArrayList<Kind>();
+        class HookTable extends DataTable {
+            /** Records the before-accept hook. */
+            @Override
+            protected void onChangesAccepting() {
+                assertTrue(isBatch());
+                assertTrue(hasChanges());
+                hooks.add(Kind.ChangesAccepting);
+                super.onChangesAccepting();
+            }
+            /** Records the after-accept hook. */
+            @Override
+            protected void onChangesAccepted() {
+                assertTrue(isBatch());
+                assertFalse(hasChanges());
+                hooks.add(Kind.ChangesAccepted);
+                super.onChangesAccepted();
+            }
+            /** Records the before-reject hook. */
+            @Override
+            protected void onChangesRejecting() {
+                assertTrue(isBatch());
+                assertTrue(hasChanges());
+                hooks.add(Kind.ChangesRejecting);
+                super.onChangesRejecting();
+            }
+            /** Records the after-reject hook. */
+            @Override
+            protected void onChangesRejected() {
+                assertTrue(isBatch());
+                assertFalse(hasChanges());
+                hooks.add(Kind.ChangesRejected);
+                super.onChangesRejected();
+            }
+        }
+
+        try (var tbl = new HookTable()) {
+            var colName = new DataColumn<>("Name", String.class);
+            tbl.addColumn(colName);
+            var row = tbl.loadRow("Original");
+            var events = new ArrayList<Kind>();
+            tbl.addTableListener(event -> events.add(event.kind()));
+
+            tbl.beginBatch();
+            tbl.beginBatch();
+            row.set(colName, "Accepted");
+            tbl.acceptChanges();
+            row.set(colName, "Draft");
+            tbl.rejectChanges();
+            tbl.endBatch();
+            assertTrue(events.isEmpty());
+            assertEquals(List.of(Kind.ChangesAccepting, Kind.ChangesAccepted,
+                    Kind.ChangesRejecting, Kind.ChangesRejected), hooks);
+            assertEquals("Accepted", row.get(colName));
+
+            tbl.endBatch();
+            assertEquals(List.of(Kind.BatchModified), events);
         }
     }
 }

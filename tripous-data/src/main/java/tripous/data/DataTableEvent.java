@@ -10,7 +10,10 @@ package tripous.data;
 
 import java.util.List;
 
-/** Describes a notification during a table operation. Row and column details are optional. */
+/**
+ * Describes a notification during a table operation. Row and column details are optional.
+ * ColumnChanging and ColumnChanged can each describe multiple values in columnChanges().
+ */
 public record DataTableEvent(DataTable tbl, Kind kind, DataRow row, DataColumn<?> column,
                              Object oldValue, Object newValue, List<ColumnChange> columnChanges) {
     /** Captures the old and new values of one changed column. */
@@ -26,7 +29,7 @@ public record DataTableEvent(DataTable tbl, Kind kind, DataRow row, DataColumn<?
     public DataTableEvent(DataTable tbl, Kind kind, DataRow row, DataColumn<?> column,
                           Object oldValue, Object newValue) {
         this(tbl, kind, row, column, oldValue, newValue,
-                column != null && (kind == Kind.RowModifying || kind == Kind.RowModified)
+                column != null && (kind == Kind.ColumnChanging || kind == Kind.ColumnChanged)
                         ? List.of(new ColumnChange(column, oldValue, newValue)) : List.of());
     }
 
@@ -38,15 +41,20 @@ public record DataTableEvent(DataTable tbl, Kind kind, DataRow row, DataColumn<?
         NameChanged,
         ColumnAdded,
         ColumnRemoved,
-        RowCreated,
+        NewRowAdding,
         RowAdding,
         RowAdded,
-        RowModifying,
-        RowModified,
+        NewRowAdded,
+        ColumnChanging,
+        ColumnChanged,
         RowRemoving,
         RowRemoved,
         RowsClearing,
         RowsCleared,
+        ChangesAccepting,
+        ChangesAccepted,
+        ChangesRejecting,
+        ChangesRejected,
         BatchModified
     }
 }

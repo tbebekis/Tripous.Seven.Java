@@ -64,3 +64,10 @@ Bind a `TableView<DataRow>` with `Binder.bind(grid, ds, autoCreateColumns)`. Use
 Click **Delete selected customer** to remove the current customer from the in-memory table. The first remaining visible row becomes selected.
 
 Click **Revert changes** to undo edits and deletions since the last baseline. Click **Accept changes** to make the current contents the new baseline for this session. Both actions operate in memory.
+
+## JavaFX integration test
+
+From a graphical desktop session, run `mvn -Pjavafx-integration verify` to run
+the standard tests and the Customer Demo workflow. The test opens and closes
+the demo window and checks customer and contact insertion, posting on focus
+loss, and reverting changes. The standard `mvn verify` does not require a display.
