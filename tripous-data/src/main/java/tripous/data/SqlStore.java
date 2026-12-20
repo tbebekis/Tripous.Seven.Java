@@ -498,6 +498,30 @@ public final class SqlStore {
             throw ex;
         }
     }
+    /**
+     * Reads the first value of the last result set, skipping update counts.
+     * Drain the batch so earlier trigger results cannot mask the final scalar or a later SQL error.
+     */
+    Object executeBatchScalar(SqlTransactionContext context, String sqlText, SqlParams params) throws SQLException {
+        try (var command = provider.createCommand(context, sqlText, params, connectionInfo.commandTimeoutSeconds())) {
+            logSql(command);
+            var statement = command.statement();
+            Object value = null;
+            boolean hasRows = statement.execute();
+            while (hasRows || statement.getUpdateCount() != -1) {
+                if (hasRows) {
+                    try (var rows = statement.getResultSet()) {
+                        value = rows.next() ? rows.getObject(1) : null;
+                    }
+                }
+                hasRows = statement.getMoreResults();
+            }
+            return value;
+        } catch (SQLException | RuntimeException ex) {
+            log(ex, sqlText);
+            throw ex;
+        }
+    }
     /** Returns the first value, or null for an empty result or SQL NULL. */
     public Object selectResult(String sqlText) throws SQLException {
         return selectResult(sqlText, null);

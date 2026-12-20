@@ -8,7 +8,7 @@ Tripous.Seven for Java is a framework for **data-entry and business applications
 
 Developers describe tables, columns, constraints and master-detail relationships in Java. In the **JavaFX Customer Demo**, selecting a customer updates the bound editors and filters the contacts grid. The in-memory data model tracks changes so the user can accept or revert edits across related records.
 
-The Java data layer includes connection adapters and JDBC runtime drivers for SQLite, PostgreSQL, MySQL, Firebird, SQL Server and Oracle. SQL providers are available for SQLite, PostgreSQL and Firebird. The demo currently works in memory.
+The Java data layer includes connection adapters and JDBC runtime drivers for SQLite, PostgreSQL, MySQL, Firebird, SQL Server and Oracle. SQL providers are available for SQLite, PostgreSQL, Firebird, MySQL and SQL Server. The demo currently works in memory.
 
 On JDK 25, allow the SQLite driver to load its native library with `--enable-native-access=org.xerial.sqlitejdbc` on the module path or `--enable-native-access=ALL-UNNAMED` on the class path.
 
@@ -110,3 +110,34 @@ enables it after a file-open error. Creation uses a 32 KiB page size, forced
 writes and no overwrite. If another client creates the database between the
 initial probe and Jaybird's own connection attempt, Jaybird can attach to that
 database and Tripous can report success to both clients.
+
+## MySQL integration tests
+
+Set `TRIPOUS_TEST_MYSQL_CONNECTION_STRING` to an existing test database
+for a read-only scalar check. For creation and data tests, set
+`TRIPOUS_TEST_MYSQL_NEW_DATABASE_CONNECTION_STRING` separately to a fresh
+database name on a disposable MySQL server with a user allowed to create
+databases. The test leaves the database on the server. Each test is skipped
+when its variable is absent.
+
+Tripous disables Connector/J automatic creation and creates databases explicitly
+with `utf8mb4`. Tripous maps `Charset=utf8mb4` to `UTF-8` for Connector/J without changing the saved connection string.
+By default, `TINYINT(1)` loads as an integer. Specify
+`tinyInt1isBit=true` to request Boolean values. Unsigned `INT` and `BIGINT`
+load as `Long` and `BigInteger` respectively. Generated key methods use signed
+Java `long` values. MySQL resets the AUTO_INCREMENT counter on a separate
+connection because ALTER TABLE commits implicitly.
+
+## SQL Server integration tests
+
+Set `TRIPOUS_TEST_MSSQL_CONNECTION_STRING` to an existing test database
+for a read-only scalar check. Set `TRIPOUS_TEST_MSSQL_NEW_DATABASE_CONNECTION_STRING`
+separately to a new catalog name on a disposable server. The second test requires
+access to `master` and permission to create a database. It leaves the new
+database on the server. Each test is skipped when its variable is absent.
+
+`insertAndGetId()` reads `SCOPE_IDENTITY()` in the INSERT batch so that a trigger
+can generate its own identity without changing the returned key.
+`setTableGeneratorTo()` passes its value directly to `DBCC CHECKIDENT`.
+A new or truncated table uses that value for its first row. A populated table
+or one emptied by DELETE uses the value plus the identity increment.

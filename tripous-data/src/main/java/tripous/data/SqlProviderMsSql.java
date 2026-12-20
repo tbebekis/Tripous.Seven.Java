@@ -8,13 +8,39 @@
 
 package tripous.data;
 
-/** SQL Server key declarations. Internal until the provider is ready for registration. */
-final class SqlProviderMsSql extends SqlProvider {
+import java.sql.SQLException;
+
+/** Microsoft SQL Server database access through the standard JDBC API. */
+public final class SqlProviderMsSql extends SqlProvider {
+    private static final int cannotOpenDatabase = 4060;
+    private static final int databaseAlreadyExists = 1801;
+
+    //  ● Private methods
+    /** Quotes an identifier embedded in a Unicode string literal for DBCC. */
+    private String tableLiteral(String tableName) {
+        return "N'" + quoteName(tableName).replace("'", "''") + "'";
+    }
+
+    //  ● Construction
+    /** Creates a stateless SQL Server provider. */
+    public SqlProviderMsSql() {
+    }
+
     //  ● Properties
     /** Selects SQL Server syntax during SQL scanning. */
     @Override
     public DbServerType serverType() {
         return DbServerType.MsSql;
+    }
+    /** Returns the product name for display. */
+    @Override
+    public String description() {
+        return "Microsoft SQL Server";
+    }
+    /** Database creation requires suitable privileges on the server. */
+    @Override
+    public boolean canCreateDatabases() {
+        return true;
     }
     /** Returns the Tripous strategy for integer keys. */
     @Override
@@ -23,6 +49,26 @@ final class SqlProviderMsSql extends SqlProvider {
     }
 
     //  ● SQL expressions
+    /** Joins SQL expressions with the SQL Server concatenation operator. */
+    @Override
+    public String concat(String... parts) {
+        return String.join(" + ", parts);
+    }
+    /** Returns the SQL Server clock in UTC. */
+    @Override
+    public String serverDateTimeSql() {
+        return "SELECT SYSUTCDATETIME()";
+    }
+    /** Resolves a user table as a single identifier in the current database. */
+    @Override
+    public String tableExistsSql() {
+        return "SELECT 1 WHERE OBJECT_ID(QUOTENAME(:TableName), N'U') IS NOT NULL";
+    }
+    /** Resolves a view as a single identifier in the current database. */
+    @Override
+    public String viewExistsSql() {
+        return "SELECT 1 WHERE OBJECT_ID(QUOTENAME(:ViewName), N'V') IS NOT NULL";
+    }
     /** Returns the opening delimiter for object names. */
     @Override
     public String objectStartDelimiter() {
@@ -51,5 +97,114 @@ final class SqlProviderMsSql extends SqlProvider {
     @Override
     public String autoIncSql() {
         return "identity(1,1)";
+    }
+    /** Preserves the datetime declaration used by Tripous for C#. */
+    @Override
+    public String dateTimeSql() {
+        return "datetime";
+    }
+    /** Stores portable Boolean fields as integers. */
+    @Override
+    public String boolSql() {
+        return "int";
+    }
+    /** Returns the large binary type. */
+    @Override
+    public String blobSql() {
+        return "varbinary(max)";
+    }
+    /** Returns the large text type. */
+    @Override
+    public String blobTextSql() {
+        return "varchar(max)";
+    }
+    /** Returns the large Unicode text type. */
+    @Override
+    public String nBlobTextSql() {
+        return "nvarchar(max)";
+    }
+
+    //  ● Key generation
+    /** Reads the identity in the INSERT scope, independently of any trigger identities. */
+    @Override
+    public long insertAndGetId(SqlStore store, SqlTransactionContext context, String sqlText,
+                               SqlParams params, String tableName, String keyField) throws SQLException {
+        if (tableName == null || tableName.isBlank() || sqlText == null || sqlText.isBlank()) {
+            throw new IllegalArgumentException("A table name and INSERT statement are required.");
+        }
+        String batch = SqlTextScanner.prepareForAppend(sqlText, serverType())
+                + ";SELECT CONVERT(bigint, SCOPE_IDENTITY())";
+        Object id = store.executeBatchScalar(context, batch, params);
+        if (!(id instanceof Long result)) {
+            throw new IllegalStateException("Insert did not return a generated key for table '" + tableName + "'.");
+        }
+        return result;
+    }
+    /**
+     * Passes the reseed value unchanged. New and truncated tables use it for the first row.
+     * For populated tables and tables emptied by DELETE, SQL Server adds the identity increment.
+     */
+    @Override
+    public void setTableGeneratorTo(JdbcConnectionSettings settings, String tableName, long value) throws SQLException {
+        String sql = "DBCC CHECKIDENT (" + tableLiteral(tableName) + ", RESEED, " + value + ") WITH NO_INFOMSGS";
+        try (var context = beginTransactionContext(settings)) {
+            try (var command = createCommand(context.activeConnection(), sql, new SqlParams())) {
+                command.statement().execute();
+            }
+            context.commit();
+        }
+    }
+
+    //  ● Database administration
+    /** Validates the network URL produced by the adapter. Options belong in JDBC properties. */
+    @Override
+    public JdbcConnectionSettings normalizeConnectionString(JdbcConnectionSettings settings) {
+        if (!settings.url().startsWith("jdbc:sqlserver://") || settings.url().contains(";")) {
+            throw new IllegalArgumentException("Expected a SQL Server URL with separate JDBC properties.");
+        }
+        return settings;
+    }
+    /** Reads the catalog from the JDBC properties without parsing the server address. */
+    @Override
+    public String getDatabaseName(JdbcConnectionSettings settings) {
+        return normalizeConnectionString(settings).properties().getProperty("databaseName", "");
+    }
+    /** Creates a catalog through master on a separate auto-commit connection. */
+    @Override
+    public boolean createDatabase(JdbcConnectionSettings settings) throws SQLException {
+        String name = getDatabaseName(settings);
+        if (name.isBlank()) {
+            throw new IllegalArgumentException("A database name is required.");
+        }
+        var props = settings.properties();
+        for (String key : props.stringPropertyNames()) {
+            if ("AttachDBFilename".equalsIgnoreCase(key) && !props.getProperty(key).isBlank()) {
+                throw new IllegalArgumentException("Database creation does not support AttachDBFilename.");
+            }
+        }
+        try (var existing = openConnection(settings)) {
+            return false;
+        } catch (SQLException ex) {
+            if (ex.getErrorCode() != cannotOpenDatabase) {
+                throw ex;
+            }
+        }
+        props.setProperty("databaseName", "master");
+        String sql = "CREATE DATABASE " + quoteName(name);
+        try (var connection = openConnection(new JdbcConnectionSettings(settings.url(), props));
+             var command = createCommand(connection, sql, new SqlParams())) {
+            try {
+                command.statement().executeUpdate();
+            } catch (SQLException ex) {
+                if (ex.getErrorCode() == databaseAlreadyExists) {
+                    return false;
+                }
+                throw ex;
+            }
+        }
+        if (!waitUntilDatabaseReady(settings, 10, 1000)) {
+            throw new SQLException("The new SQL Server database did not accept a connection.");
+        }
+        return true;
     }
 }
