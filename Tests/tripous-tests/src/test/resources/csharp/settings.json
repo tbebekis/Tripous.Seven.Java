@@ -1,0 +1,8 @@
+﻿{
+  "DefaultRowLimit": 201,
+  "DefaultCommandTimeoutSeconds": 30,
+  "IdFieldsVisible": false,
+  "LocatorMinimumSearchTextLength": 3,
+  "LocatorMaximumDropDownRows": 75,
+  "LogSqlStatements": true
+}

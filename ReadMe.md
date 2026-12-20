@@ -1,8 +1,18 @@
 # Tripous.Seven for Java
 
-Tripous.Seven is a library in development for data entry and business applications. The Java implementation draws on C# Tripous.Seven and TripousJS and is intended to accompany a book on the architecture of these applications.
+> This repository contains the companion source code for the forthcoming book **Data Entry and Business Applications - Beyond CRUD**.
 
-The first milestone is an in-memory table model and a JavaFX demo in which a grid and editing fields share the current record through a `DataView`.
+<img src="Tripous.jpg" alt="The Tripous tripod logo" width="112" height="112">
+
+Tripous.Seven for Java is a framework for **data-entry and business applications**. The Java implementation is under development. It follows the declarative approach of [Tripous.Seven for C#](https://github.com/tbebekis/Tripous.Seven) and draws on TripousJS.
+
+Developers describe tables, columns, constraints and master-detail relationships in Java. In the **JavaFX Customer Demo**, selecting a customer updates the bound editors and filters the contacts grid. The in-memory data model tracks changes so the user can accept or revert edits across related records.
+
+The Java data layer includes connection adapters and JDBC runtime drivers for SQLite, PostgreSQL, MySQL, Firebird, SQL Server and Oracle. The first SQL provider opens SQLite connections. The demo currently works in memory.
+
+On JDK 25, allow the SQLite driver to load its native library with `--enable-native-access=org.xerial.sqlitejdbc` on the module path or `--enable-native-access=ALL-UNNAMED` on the class path.
+
+## Working with data views
 
 Call `tbl.defaultView()` to share a view between controls. Call
 `tbl.createDataView()` when a view needs its own current row, filter,

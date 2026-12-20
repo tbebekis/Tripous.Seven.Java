@@ -8,5 +8,6 @@
 
 /** General-purpose classes for Tripous. */
 module tripous {
+    requires tools.jackson.databind;
     exports tripous;
 }

@@ -28,6 +28,12 @@
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <javafx.version>25</javafx.version>
+        <sqlite-jdbc.version>3.55.0.0</sqlite-jdbc.version>
+        <postgresql.version>42.7.15</postgresql.version>
+        <mysql-connector-j.version>26.10.0</mysql-connector-j.version>
+        <jaybird.version>6.0.7</jaybird.version>
+        <mssql-jdbc.version>13.6.3.jre11</mssql-jdbc.version>
+        <ojdbc17.version>23.26.4.0.0</ojdbc17.version>
     </properties>
 
     <build>

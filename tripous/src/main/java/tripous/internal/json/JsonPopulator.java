@@ -1,0 +1,132 @@
+/*
+ * Tripous.Seven
+ * Copyright (c) 2026 Theodoros Bebekis
+ *
+ * SPDX-License-Identifier: MIT
+ * See LICENSE for details.
+ */
+
+package tripous.internal.json;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.lang.reflect.Array;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.Type;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Map;
+import java.util.TreeMap;
+
+/** Prepares conversions before applying changes to an existing root. */
+final class JsonPopulator {
+    private final JsonMapper mapper;
+    private final TripousNames names;
+    private final Map<String, JsonNode> values;
+    private final ArrayList<IUpdate> updates = new ArrayList<>();
+
+    //  ● Conversion
+    /** Resets absent properties to their Java type default before setter validation. */
+    private Object convert(String name, Type type) {
+        var node = values.get(name);
+        if (node == null) {
+            return type instanceof Class<?> c && c.isPrimitive() ? Array.get(Array.newInstance(c, 1), 0) : null;
+        }
+        return mapper.treeToValue(node, mapper.constructType(type));
+    }
+    /** Stages replacement of collection contents while retaining the original reference. */
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private void stageContents(Object target, String name, Type type) {
+        if (target instanceof Collection collection) {
+            Collection source = (Collection) convert(name, type);
+            updates.add(() -> {
+                collection.clear();
+                if (source != null) {
+                    collection.addAll(source);
+                }
+            });
+        } else if (target instanceof Map map) {
+            Map source = (Map) convert(name, type);
+            updates.add(() -> {
+                map.clear();
+                if (source != null) {
+                    map.putAll(source);
+                }
+            });
+        } else if (target != null && target.getClass().isArray()) {
+            Object source = convert(name, type);
+            int length = Array.getLength(target);
+            int count = source == null ? 0 : Array.getLength(source);
+            if (count > length) {
+                throw new IllegalArgumentException("Array exceeds capacity for " + name);
+            }
+            Object replacement = Array.newInstance(target.getClass().componentType(), length);
+            if (source != null) {
+                System.arraycopy(source, 0, replacement, 0, count);
+            }
+            updates.add(() -> System.arraycopy(replacement, 0, target, 0, length));
+        }
+    }
+    /** Prepares setters, annotated fields and getter-only collections. */
+    private void prepare(Object target) throws ReflectiveOperationException {
+        Class<?> type = target.getClass();
+        for (var method : type.getMethods()) {
+            String name = names.nameOf(method);
+            if (name == null) {
+                continue;
+            }
+            if (method.getParameterCount() == 1 && method.getReturnType() == void.class) {
+                Object value = convert(name, method.getGenericParameterTypes()[0]);
+                updates.add(() -> method.invoke(target, value));
+            } else if (method.getParameterCount() == 0 && TripousNames.counterpart(method) == null) {
+                Class<?> result = method.getReturnType();
+                if (result.isArray() || Collection.class.isAssignableFrom(result) || Map.class.isAssignableFrom(result)) {
+                    stageContents(method.invoke(target), name, method.getGenericReturnType());
+                }
+            }
+        }
+        for (var field : type.getFields()) {
+            String name = names.nameOf(field);
+            if (name != null) {
+                if (Modifier.isFinal(field.getModifiers())) {
+                    stageContents(field.get(target), name, field.getGenericType());
+                } else {
+                    Object value = convert(name, field.getGenericType());
+                    updates.add(() -> field.set(target, value));
+                }
+            }
+        }
+    }
+
+    //  ● Construction
+    /** Creates one staging area per load. */
+    JsonPopulator(JsonMapper mapper, TripousNames names, boolean ignoreCase) {
+        this.mapper = mapper;
+        this.names = names;
+        values = ignoreCase ? new TreeMap<>(String.CASE_INSENSITIVE_ORDER) : new TreeMap<>();
+    }
+
+    //  ● Population
+    /** Applies prepared changes. Setters and collection operations can still fail during application. */
+    void apply(Object target, JsonNode root) {
+        if (!root.isObject()) {
+            throw new IllegalArgumentException("Expected a JSON object.");
+        }
+        root.properties().forEach(entry -> values.put(entry.getKey(), entry.getValue()));
+        try {
+            prepare(target);
+            for (var update : updates) {
+                update.apply();
+            }
+        } catch (ReflectiveOperationException ex) {
+            throw new IllegalArgumentException("Cannot populate " + target.getClass().getName(), ex);
+        }
+    }
+
+    /** One prepared property or collection change. */
+    private interface IUpdate {
+        /** Applies the converted value. */
+        void apply() throws ReflectiveOperationException;
+    }
+}

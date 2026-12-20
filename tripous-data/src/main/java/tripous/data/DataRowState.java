@@ -8,7 +8,10 @@
 
 package tripous.data;
 
+import tripous.JsonEnumAsNumber;
+
 /** Row states with the numeric values of .NET System.Data.DataRowState. */
+@JsonEnumAsNumber
 public enum DataRowState {
     Detached(1),
     Unchanged(2),

@@ -6,7 +6,9 @@
  * See LICENSE for details.
  */
 
-/** In-memory data tables and views. */
+/** Data tables, views, connection settings and JDBC access. */
 module tripous.data {
+    requires transitive tripous;
+    requires transitive java.sql;
     exports tripous.data;
 }

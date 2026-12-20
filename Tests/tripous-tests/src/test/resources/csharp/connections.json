@@ -1,0 +1,11 @@
+﻿{
+  "List": [
+    {
+      "Name": "Κύρια",
+      "DbServerType": "PostgreSql",
+      "ConnectionString": "Server=db;Database=demo;UserId=teo;",
+      "CommandTimeoutSeconds": 45,
+      "TransactionIsolationLevel": "ReadCommitted"
+    }
+  ]
+}

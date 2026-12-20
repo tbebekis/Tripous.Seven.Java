@@ -1,0 +1,49 @@
+/*
+ * Tripous.Seven
+ * Copyright (c) 2026 Theodoros Bebekis
+ *
+ * SPDX-License-Identifier: MIT
+ * See LICENSE for details.
+ */
+
+package tripous.data;
+
+import java.util.Objects;
+
+/** Application-wide conventions for database access. */
+public final class DbConfig {
+    private static volatile String defaultConnectionName = "DEFAULT";
+    private static volatile String connectionsFileName = "DbConnections.json";
+    private static volatile IsolationLevel defaultTransactionIsolationLevel = IsolationLevel.Unspecified;
+
+    //  ● Construction
+    /** Prevents instantiation. */
+    private DbConfig() {
+    }
+
+    //  ● Properties
+    /** Returns the name used for default connection lookup. */
+    public static String defaultConnectionName() {
+        return defaultConnectionName;
+    }
+    /** Sets the name used for default connection lookup. */
+    public static void setDefaultConnectionName(String value) {
+        defaultConnectionName = Objects.requireNonNull(value, "value");
+    }
+    /** Returns the file name for connection settings. */
+    public static String connectionsFileName() {
+        return connectionsFileName;
+    }
+    /** Sets the file name for connection settings. */
+    public static void setConnectionsFileName(String value) {
+        connectionsFileName = Objects.requireNonNull(value, "value");
+    }
+    /** Returns the fallback isolation level for new transactions. */
+    public static IsolationLevel defaultTransactionIsolationLevel() {
+        return defaultTransactionIsolationLevel;
+    }
+    /** Sets the fallback isolation level for new transactions. */
+    public static void setDefaultTransactionIsolationLevel(IsolationLevel value) {
+        defaultTransactionIsolationLevel = Objects.requireNonNull(value, "value");
+    }
+}
