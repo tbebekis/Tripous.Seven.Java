@@ -23,6 +23,7 @@ public final class DbGlobalSettings extends PropertyChangedSupport {
     private volatile int locatorMinimumSearchTextLength = 3;
     private volatile int locatorMaximumDropDownRows = 75;
     private volatile boolean logSqlStatements = false;
+    private volatile boolean logSqlParameterValues = false;
 
     //  ● Construction
     /** Creates the settings owned by Db. */
@@ -135,5 +136,19 @@ public final class DbGlobalSettings extends PropertyChangedSupport {
             logSqlStatements = value;
         }
         notifyPropertyChanged("logSqlStatements");
+    }
+    /** Returns whether enabled SQL logging includes potentially sensitive parameter values. */
+    public boolean logSqlParameterValues() {
+        return logSqlParameterValues;
+    }
+    /** Enables values for SQL diagnostics. UIs must restrict this setting to God and Admin. */
+    public void setLogSqlParameterValues(boolean value) {
+        synchronized (this) {
+            if (logSqlParameterValues == value) {
+                return;
+            }
+            logSqlParameterValues = value;
+        }
+        notifyPropertyChanged("logSqlParameterValues");
     }
 }

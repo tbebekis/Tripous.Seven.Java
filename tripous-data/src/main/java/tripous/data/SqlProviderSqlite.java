@@ -8,11 +8,73 @@
 
 package tripous.data;
 
-import java.sql.Connection;
+import tripous.SysConfig;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.Locale;
 
 /** SQLite database access through the standard JDBC API. */
 public final class SqlProviderSqlite extends SqlProvider {
+    private static final String prefix = "jdbc:sqlite:";
+    // SQLite open_mode flags used by the JDBC driver.
+    private static final int readOnly = 1;
+    private static final int readWrite = 2;
+    private static final int create = 4;
+    private static final int memory = 128;
+
+    //  ● Private methods
+    /** Extracts the SQLite data source, including any JDBC query options. */
+    private static String source(JdbcConnectionSettings settings) {
+        if (!settings.url().regionMatches(true, 0, prefix, 0, prefix.length())) {
+            throw new IllegalArgumentException("Expected a SQLite JDBC URL.");
+        }
+        return settings.url().substring(prefix.length());
+    }
+    /** Returns the driver flags, giving explicit JDBC properties precedence over URL options. */
+    private static int flags(JdbcConnectionSettings settings) {
+        String value = settings.properties().getProperty("open_mode");
+        String text = source(settings);
+        int query = text.indexOf('?');
+        if (value == null && query >= 0) {
+            for (String option : text.substring(query + 1).split("&")) {
+                if (option.regionMatches(true, 0, "open_mode=", 0, 10)) {
+                    value = option.substring(10);
+                }
+            }
+        }
+        if (value == null) {
+            return readWrite | create;
+        }
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("Invalid SQLite open_mode.");
+        }
+    }
+    /** Resolves ordinary file names only. SQLite URIs and special databases belong to the driver. */
+    private static Path filePath(JdbcConnectionSettings settings) {
+        String text = source(settings);
+        int query = text.indexOf('?');
+        String name = query < 0 ? text : text.substring(0, query);
+        if (name.isBlank() || name.equals(":memory:") || name.startsWith("file:")
+                || name.startsWith(":resource:") || (flags(settings) & memory) != 0) {
+            return null;
+        }
+        Path folder = SysConfig.appFolderPath();
+        return Path.of(name.replace("[BackUp]", folder.resolve("BackUp").toString())
+                .replace("[AppPath]", folder.toString()).replace("[Data]", folder.toString()))
+                .toAbsolutePath().normalize();
+    }
+
     //  ● Construction
     /** Creates a SQLite provider without opening a connection. */
     public SqlProviderSqlite() {
@@ -29,14 +91,112 @@ public final class SqlProviderSqlite extends SqlProvider {
     public String description() {
         return "SQLite3";
     }
+    /** SQLite supports explicit creation of local database files. */
+    @Override
+    public boolean canCreateDatabases() {
+        return true;
+    }
 
     //  ● Connections
-    /** Rejects settings for another driver before dispatching to JDBC. */
+    /** Resolves application paths at each open and preserves JDBC options. */
     @Override
-    public Connection openConnection(JdbcConnectionSettings settings) throws SQLException {
-        if (!settings.url().regionMatches(true, 0, "jdbc:sqlite:", 0, "jdbc:sqlite:".length())) {
-            throw new IllegalArgumentException("Expected a SQLite JDBC URL.");
+    public JdbcConnectionSettings normalizeConnectionString(JdbcConnectionSettings settings) {
+        Path path = filePath(settings);
+        if (path == null) {
+            return settings;
         }
-        return super.openConnection(settings);
+        String text = source(settings);
+        int query = text.indexOf('?');
+        // A URI bypasses the driver's temporary create/delete probe for ordinary file names.
+        String name = (flags(settings) & create) == 0 ? path.toUri().toASCIIString() : path.toString();
+        return new JdbcConnectionSettings(prefix + name + (query < 0 ? "" : text.substring(query)),
+                settings.properties());
+    }
+    /** Disables SQLITE_OPEN_CREATE while retaining read-only access and other driver flags. */
+    @Override
+    protected JdbcConnectionSettings settingsForCheck(JdbcConnectionSettings settings) {
+        var properties = settings.properties();
+        properties.setProperty("open_mode", Integer.toString(flags(settings) & ~create));
+        return new JdbcConnectionSettings(settings.url(), properties);
+    }
+
+    //  ● Result columns
+    /** SQLite expressions can report NUMERIC even when an empty query will later return text. */
+    @Override
+    Class<?> resultColumnType(ResultSetMetaData metadata, int index) throws SQLException {
+        String table = metadata.getTableName(index);
+        if (table == null || table.isBlank()) {
+            return Object.class;
+        }
+        return switch (metadata.getColumnTypeName(index).toUpperCase(Locale.ROOT)) {
+            case "INTEGER", "INT", "SMALLINT", "TINYINT", "BIGINT", "INT64" -> Long.class;
+            case "REAL", "FLOAT", "DOUBLE" -> Double.class;
+            case "DECIMAL" -> BigDecimal.class;
+            case "NUMERIC" -> Object.class.getName().equals(metadata.getColumnClassName(index))
+                    ? Object.class : BigDecimal.class;
+            case "TEXT", "VARCHAR", "CHAR", "NVARCHAR", "NCHAR", "CLOB" -> String.class;
+            case "BLOB" -> byte[].class;
+            case "BOOLEAN", "BOOL" -> Boolean.class;
+            case "DATE" -> LocalDate.class;
+            case "DATETIME", "TIMESTAMP" -> LocalDateTime.class;
+            default -> Object.class;
+        };
+    }
+    /** Normalizes SQLite integers independently of the size of the first row's value. */
+    @Override
+    Object readColumnValue(ResultSet rows, int index) throws SQLException {
+        Object value = rows.getObject(index);
+        if (value instanceof Integer number) {
+            return number.longValue();
+        }
+        return value;
+    }
+    /** Reads ISO calendar values stored as text, including SQLite's space separator. */
+    @Override
+    Object convertColumnValue(Object value, Class<?> type) {
+        if (value instanceof String text) {
+            if (type == LocalDate.class) {
+                return LocalDate.parse(text);
+            }
+            if (type == LocalDateTime.class) {
+                return LocalDateTime.parse(text.replace(' ', 'T'));
+            }
+        }
+        return super.convertColumnValue(value, type);
+    }
+
+    //  ● Database management
+    /** Checks for an ordinary database file without opening it. */
+    @Override
+    public boolean databaseExists(JdbcConnectionSettings settings) {
+        Path path = filePath(settings);
+        return path != null && Files.isRegularFile(path);
+    }
+    /** Atomically creates an empty database file, preserving any existing database. */
+    @Override
+    public boolean createDatabase(JdbcConnectionSettings settings) throws SQLException {
+        Path path = filePath(settings);
+        if (path == null) {
+            throw new IllegalArgumentException("A SQLite database file path is required.");
+        }
+        if ((flags(settings) & (readOnly | readWrite | create)) != (readWrite | create)) {
+            throw new IllegalArgumentException("SQLite open_mode does not allow database creation.");
+        }
+        try {
+            if (path.getParent() != null) {
+                Files.createDirectories(path.getParent());
+            }
+            try {
+                Files.createFile(path);
+                return true;
+            } catch (FileAlreadyExistsException ex) {
+                if (Files.isRegularFile(path)) {
+                    return false;
+                }
+                throw ex;
+            }
+        } catch (IOException ex) {
+            throw new SQLException("Cannot create the SQLite database file.", ex);
+        }
     }
 }

@@ -21,6 +21,7 @@ import java.util.function.Consumer;
 
 /** Holds typed columns and rows independently of a UI toolkit. */
 public class DataTable implements AutoCloseable {
+    private final Map<String, Object> extendedProperties = new LinkedHashMap<>();
     private DataSet dataSet;
     private DataView defaultView;
     private final Set<DataView> openViews = new HashSet<>();
@@ -198,6 +199,10 @@ public class DataTable implements AutoCloseable {
     }
 
     //  ● Table metadata
+    /** Returns live metadata. Schema copies have a separate map with the same values. */
+    public Map<String, Object> extendedProperties() {
+        return extendedProperties;
+    }
     /** Returns the containing data set, or null when the table stands alone. */
     public DataSet dataSet() {
         return dataSet;
@@ -543,6 +548,10 @@ public class DataTable implements AutoCloseable {
         }
         resetContents();
         name = tblSource.name;
+        if (tblSource != this) {
+            extendedProperties.clear();
+            extendedProperties.putAll(tblSource.extendedProperties);
+        }
         columns.addAll(sourceColumns);
         rebuildColumnIndexes();
         changed();

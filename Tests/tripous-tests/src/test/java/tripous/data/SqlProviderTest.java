@@ -1,0 +1,178 @@
+/*
+ * Tripous.Seven
+ * Copyright (c) 2026 Theodoros Bebekis
+ *
+ * SPDX-License-Identifier: MIT
+ * See LICENSE for details.
+ */
+
+package tripous.data;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import tripous.SysConfig;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardWatchEventKinds;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Exercises JDBC discovery and the SQLite provider without external servers. */
+class SqlProviderTest {
+    //  ● Discovery
+    /** Verifies that every adapter produces a URL recognized by an installed driver. */
+    @Test
+    void discoversAllDrivers() throws SQLException {
+        for (var type : DbServerType.values()) {
+            String input = type == DbServerType.Sqlite ? "Database=:memory:" : "Server=localhost;Database=test";
+            String url = DbConAdapters.get(type).toJdbcConnectionSettings(input).url();
+            assertTrue(DriverManager.getDriver(url).acceptsURL(url), type.name());
+        }
+    }
+    /** Resolves the shared provider and adapter without opening a connection. */
+    @Test
+    void resolvesSharedProvider() {
+        var info = new DbConnectionInfo();
+        info.setDbServerType(DbServerType.Sqlite);
+        var provider = info.getSqlProvider();
+        assertSame(SqlProviders.sqlite(), provider);
+        assertSame(info.getConnectionStringAdapter(), provider.connectionStringAdapter());
+        assertEquals("Sqlite", provider.name());
+        assertEquals("SQLite3", provider.description());
+    }
+
+    //  ● Connections
+    /** Round-trips Unicode text and confirms that cached settings open independent connections. */
+    @Test
+    void opensIndependentMemoryDatabases() throws SQLException {
+        var info = new DbConnectionInfo();
+        info.setDbServerType(DbServerType.Sqlite);
+        info.setConnectionString("Database=:memory:");
+        var provider = info.getSqlProvider();
+        var settings = info.jdbcConnectionSettings();
+        var connection = provider.openConnection(info);
+        try (connection; var command = connection.createStatement()) {
+            command.executeUpdate("create table names (name text)");
+            try (var insert = connection.prepareStatement("insert into names values (?)")) {
+                insert.setString(1, "Θόδωρος");
+                assertEquals(1, insert.executeUpdate());
+            }
+            try (var rows = command.executeQuery("select name from names")) {
+                assertTrue(rows.next());
+                assertEquals("Θόδωρος", rows.getString(1));
+            }
+            try (var other = provider.openConnection(settings);
+                 var query = other.createStatement();
+                 var rows = query.executeQuery("select count(*) from sqlite_master where name = 'names'")) {
+                assertTrue(rows.next());
+                assertEquals(0, rows.getInt(1));
+            }
+        }
+        assertTrue(connection.isClosed());
+        assertSame(settings, info.jdbcConnectionSettings());
+    }
+    /** Prevents accidental dispatch to a different driver through either overload. */
+    @Test
+    void rejectsMismatchedServer() {
+        var info = new DbConnectionInfo();
+        info.setDbServerType(DbServerType.PostgreSql);
+        info.setConnectionString("Server=localhost;Database=test");
+        var settings = info.jdbcConnectionSettings();
+        assertThrows(UnsupportedOperationException.class, info::getSqlProvider);
+        assertThrows(IllegalArgumentException.class, () -> SqlProviders.sqlite().openConnection(info));
+        assertThrows(IllegalArgumentException.class, () -> SqlProviders.sqlite().openConnection(settings));
+    }
+
+    //  ● Connection checks
+    /** Silent checks include adapter failures, while explicit checks preserve the cause. */
+    @Test
+    void checksInvalidSettings() throws SQLException {
+        var info = new DbConnectionInfo();
+        var provider = info.getSqlProvider();
+        info.setConnectionString("Database=a;Filename=b");
+        assertFalse(provider.canConnect(info));
+        assertFalse(provider.canConnect(info, false));
+        assertThrows(IllegalArgumentException.class, () -> provider.canConnect(info, true));
+        info.setConnectionString("Database=:memory:");
+        assertTrue(provider.canConnect(info, true));
+        assertFalse(provider.getServerVersion(info).isBlank());
+        assertFalse(provider.databaseExists(info));
+        assertThrows(IllegalArgumentException.class, () -> provider.createDatabase(info));
+    }
+    /** Even a transient file creation would produce a directory event. */
+    @Test
+    void neverCreatesFilesDuringChecks(@TempDir Path folder) throws Exception {
+        var provider = SqlProviders.sqlite();
+        var info = new DbConnectionInfo();
+        Path file = folder.resolve("δοκιμή #1.db");
+        try (var watcher = folder.getFileSystem().newWatchService()) {
+            folder.register(watcher, StandardWatchEventKinds.ENTRY_CREATE);
+            for (String name : new String[]{file.toString(), file.toUri().toASCIIString(), file + "?open_mode=6"}) {
+                info.setConnectionString("Database=" + name);
+                assertFalse(provider.canConnect(info));
+                assertThrows(SQLException.class, () -> provider.ensureConnection(info));
+                assertThrows(SQLException.class, () -> provider.getServerVersion(info));
+                assertFalse(Files.exists(file));
+            }
+            assertNull(watcher.poll());
+        }
+    }
+
+    //  ● Database management
+    /** Resolves all application placeholders at runtime and preserves existing file contents. */
+    @Test
+    void createsDatabaseOnce(@TempDir Path folder) throws Exception {
+        try {
+            SysConfig.setAppFolderPath(folder);
+            var info = new DbConnectionInfo();
+            info.setConnectionString("Database=[Data]/nested/βάση #1.db;busy_timeout=500");
+            var provider = info.getSqlProvider();
+            var settings = info.jdbcConnectionSettings();
+            assertTrue(provider.canCreateDatabases());
+            assertFalse(provider.databaseExists(info));
+            assertTrue(provider.createDatabase(info));
+            assertTrue(provider.databaseExists(settings));
+            try (var connection = provider.openConnection(info); var command = connection.createStatement()) {
+                command.executeUpdate("create table sample (id integer)");
+                command.executeUpdate("insert into sample values (7)");
+                assertEquals(connection.getMetaData().getDatabaseProductVersion(), provider.getServerVersion(info));
+            }
+            assertFalse(provider.createDatabase(settings));
+            assertTrue(provider.canConnect(settings));
+            info.setConnectionString("Database=[AppPath]/nested/βάση #1.db;open_mode=1");
+            provider.ensureConnection(info);
+            assertThrows(IllegalArgumentException.class, () -> provider.createDatabase(info));
+            try (var connection = provider.openConnection(info); var command = connection.createStatement();
+                 var rows = command.executeQuery("select id from sample")) {
+                assertTrue(rows.next());
+                assertEquals(7, rows.getInt(1));
+            }
+            info.setConnectionString("Database=[BackUp]/copy.db");
+            var cached = info.jdbcConnectionSettings();
+            assertTrue(provider.createDatabase(info));
+            assertTrue(Files.exists(folder.resolve("BackUp/copy.db")));
+            SysConfig.setAppFolderPath(folder.resolve("other"));
+            assertFalse(provider.databaseExists(info));
+            assertSame(cached, info.jdbcConnectionSettings());
+            assertEquals("jdbc:sqlite:[BackUp]/copy.db", cached.url());
+        } finally {
+            SysConfig.setAppFolderPath(null);
+        }
+    }
+    /** File management excludes temporary databases, SQLite URIs and non-creating modes. */
+    @Test
+    void rejectsNonCreatingSettings(@TempDir Path folder) throws SQLException {
+        var provider = SqlProviders.sqlite();
+        var info = new DbConnectionInfo();
+        Path file = folder.resolve("missing.db");
+        for (String input : new String[]{"", "Database=" + file.toUri(), "Database=" + file + ";open_mode=2"}) {
+            info.setConnectionString(input);
+            assertFalse(provider.databaseExists(info));
+            assertThrows(IllegalArgumentException.class, () -> provider.createDatabase(info));
+            assertFalse(Files.exists(file));
+        }
+    }
+}

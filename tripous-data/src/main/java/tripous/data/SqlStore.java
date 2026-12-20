@@ -1,0 +1,474 @@
+/*
+ * Tripous.Seven
+ * Copyright (c) 2026 Theodoros Bebekis
+ *
+ * SPDX-License-Identifier: MIT
+ * See LICENSE for details.
+ */
+
+package tripous.data;
+
+import java.sql.SQLException;
+import java.util.HexFormat;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * Executes SQL using the selected provider and current connection settings.
+ * Operations without a supplied context own and complete their transaction.
+ */
+public final class SqlStore {
+    private static final System.Logger logger = System.getLogger(SqlStore.class.getName());
+    private final DbConnectionInfo connectionInfo;
+    private final SqlProvider provider;
+
+    //  ● Private methods
+    /** Converts map entries to named inputs, preserving null values. */
+    private static SqlParams createParams(Map<String, ?> values) {
+        var params = new SqlParams();
+        values.forEach(params::add);
+        return params;
+    }
+    /** Uses current row values with their column names. */
+    private static SqlParams createParams(DataRow row) {
+        var params = new SqlParams();
+        for (var col : row.table().columns()) {
+            params.add(col.name(), row.get(col));
+        }
+        return params;
+    }
+    /** Formats a diagnostic value separately from the executable SQL. */
+    private static String formatValue(Object value) {
+        return switch (value) {
+            case null -> "NULL";
+            case byte[] bytes -> "0x" + HexFormat.of().formatHex(bytes);
+            case CharSequence text -> "'" + text.toString().replace("'", "''")
+                    .replace("\r", "\\r").replace("\n", "\\n") + "'";
+            default -> value.toString();
+        };
+    }
+    /** Logs the complete prepared SQL and optionally every binding in JDBC order. */
+    private static void logSql(SqlCommand command) {
+        // TODO: Route statement logging through Sys when available.
+        if (!Db.settings().logSqlStatements()) {
+            return;
+        }
+        try {
+            var text = new StringBuilder(command.commandText());
+            if (Db.settings().logSqlParameterValues()) {
+                int index = 0;
+                for (var param : command.parameters()) {
+                    text.append(System.lineSeparator()).append(++index).append(". ")
+                            .append(param.name()).append(" = ").append(formatValue(param.value()));
+                }
+            }
+            logger.log(System.Logger.Level.INFO, text.toString());
+        } catch (RuntimeException ignored) {
+            // Diagnostics must not interrupt execution.
+        }
+    }
+    /** Preserves the original error without adding parameter values to the exception. */
+    private static void log(Exception error, String sqlText) {
+        // TODO: Route execution failures through Sys.logError when available.
+        try {
+            String message = Db.settings().logSqlStatements() ? "SQL failed: " + sqlText : "SQL execution failed.";
+            logger.log(System.Logger.Level.ERROR, message, error);
+        } catch (RuntimeException ignored) {
+            // Logging must not replace the original database error.
+        }
+    }
+
+    //  ● Construction
+    /** Selects the provider once. Create a new store when changing the server type. */
+    public SqlStore(DbConnectionInfo connectionInfo) {
+        this.connectionInfo = Objects.requireNonNull(connectionInfo, "connectionInfo");
+        provider = connectionInfo.getSqlProvider();
+    }
+
+    //  ● Transactions
+    /** Opens an active transaction owned by the caller. */
+    public SqlTransactionContext beginTransactionContext() throws SQLException {
+        return provider.beginTransactionContext(connectionInfo);
+    }
+
+    //  ● Execution in a caller-owned transaction
+    /** Executes SQL without parameters using the configured timeout. */
+    public int execSql(SqlTransactionContext context, String sqlText) throws SQLException {
+        return execSql(context, sqlText, connectionInfo.commandTimeoutSeconds(), new SqlParams());
+    }
+    /** Executes SQL with named inputs using the configured timeout. */
+    public int execSql(SqlTransactionContext context, String sqlText, SqlParams params) throws SQLException {
+        return execSql(context, sqlText, connectionInfo.commandTimeoutSeconds(), params);
+    }
+    /** Executes SQL with map entries using the configured timeout. */
+    public int execSql(SqlTransactionContext context, String sqlText, Map<String, ?> params) throws SQLException {
+        return execSql(context, sqlText, connectionInfo.commandTimeoutSeconds(), createParams(params));
+    }
+    /** Executes SQL with row values using the configured timeout. */
+    public int execSql(SqlTransactionContext context, String sqlText, DataRow params) throws SQLException {
+        return execSql(context, sqlText, connectionInfo.commandTimeoutSeconds(), createParams(params));
+    }
+    /** Executes SQL without parameters using the specified timeout in seconds. */
+    public int execSql(SqlTransactionContext context, String sqlText, int commandTimeout) throws SQLException {
+        return execSql(context, sqlText, commandTimeout, new SqlParams());
+    }
+    /** Executes SQL with named inputs using the specified timeout in seconds. */
+    public int execSql(SqlTransactionContext context, String sqlText,
+                       int commandTimeout, SqlParams params) throws SQLException {
+        try (var command = provider.createCommand(context, sqlText, params, commandTimeout)) {
+            logSql(command);
+            return command.statement().executeUpdate();
+        } catch (SQLException | RuntimeException ex) {
+            log(ex, sqlText);
+            throw ex;
+        }
+    }
+    /** Executes SQL with map entries using the specified timeout in seconds. */
+    public int execSql(SqlTransactionContext context, String sqlText,
+                       int commandTimeout, Map<String, ?> params) throws SQLException {
+        return execSql(context, sqlText, commandTimeout, createParams(params));
+    }
+    /** Executes SQL with row values using the specified timeout in seconds. */
+    public int execSql(SqlTransactionContext context, String sqlText,
+                       int commandTimeout, DataRow params) throws SQLException {
+        return execSql(context, sqlText, commandTimeout, createParams(params));
+    }
+
+    //  ● Execution in a store-owned transaction
+    /** Executes SQL without parameters using the configured timeout. */
+    public int execSql(String sqlText) throws SQLException {
+        return execSql(sqlText, connectionInfo.commandTimeoutSeconds(), new SqlParams());
+    }
+    /** Executes SQL with named inputs using the configured timeout. */
+    public int execSql(String sqlText, SqlParams params) throws SQLException {
+        return execSql(sqlText, connectionInfo.commandTimeoutSeconds(), params);
+    }
+    /** Executes SQL with map entries using the configured timeout. */
+    public int execSql(String sqlText, Map<String, ?> params) throws SQLException {
+        return execSql(sqlText, connectionInfo.commandTimeoutSeconds(), createParams(params));
+    }
+    /** Executes SQL with row values using the configured timeout. */
+    public int execSql(String sqlText, DataRow params) throws SQLException {
+        return execSql(sqlText, connectionInfo.commandTimeoutSeconds(), createParams(params));
+    }
+    /** Executes SQL without parameters using the specified timeout in seconds. */
+    public int execSql(String sqlText, int commandTimeout) throws SQLException {
+        return execSql(sqlText, commandTimeout, new SqlParams());
+    }
+    /** Executes SQL with named inputs using the specified timeout in seconds. */
+    public int execSql(String sqlText, int commandTimeout, SqlParams params) throws SQLException {
+        try (var context = beginTransactionContext()) {
+            int result = execSql(context, sqlText, commandTimeout, params);
+            context.commit();
+            return result;
+        }
+    }
+    /** Executes SQL with map entries using the specified timeout in seconds. */
+    public int execSql(String sqlText, int commandTimeout, Map<String, ?> params) throws SQLException {
+        return execSql(sqlText, commandTimeout, createParams(params));
+    }
+    /** Executes SQL with row values using the specified timeout in seconds. */
+    public int execSql(String sqlText, int commandTimeout, DataRow params) throws SQLException {
+        return execSql(sqlText, commandTimeout, createParams(params));
+    }
+
+    //  ● Grouped execution
+    /** Executes the supplied statements in order within one transaction. */
+    public void execSql(Iterable<String> sqlTextList) throws SQLException {
+        Objects.requireNonNull(sqlTextList, "sqlTextList");
+        execSql(context -> {
+            for (String sqlText : sqlTextList) {
+                execSql(context, sqlText);
+            }
+        });
+    }
+    /** Commits after normal return. Closing the context attempts rollback on failure. */
+    public void execSql(ITransactionAction action) throws SQLException {
+        Objects.requireNonNull(action, "action");
+        try (var context = beginTransactionContext()) {
+            action.execute(context);
+            context.commit();
+        }
+    }
+
+    //  ● Table loading in a caller-owned transaction
+    /** Replaces rows without parameters using the configured timeout. */
+    public int selectTo(SqlTransactionContext context, DataTable tbl, String sqlText) throws SQLException {
+        return selectTo(context, tbl, sqlText, connectionInfo.commandTimeoutSeconds(), new SqlParams());
+    }
+    /** Replaces rows with named inputs using the configured timeout. */
+    public int selectTo(SqlTransactionContext context, DataTable tbl, String sqlText,
+                        SqlParams params) throws SQLException {
+        return selectTo(context, tbl, sqlText, connectionInfo.commandTimeoutSeconds(), params);
+    }
+    /** Replaces rows with map entries using the configured timeout. */
+    public int selectTo(SqlTransactionContext context, DataTable tbl, String sqlText,
+                        Map<String, ?> params) throws SQLException {
+        return selectTo(context, tbl, sqlText, connectionInfo.commandTimeoutSeconds(), createParams(params));
+    }
+    /** Replaces rows with row values using the configured timeout. */
+    public int selectTo(SqlTransactionContext context, DataTable tbl, String sqlText,
+                        DataRow params) throws SQLException {
+        return selectTo(context, tbl, sqlText, connectionInfo.commandTimeoutSeconds(), createParams(params));
+    }
+    /** Replaces rows without parameters using a timeout in seconds. */
+    public int selectTo(SqlTransactionContext context, DataTable tbl, String sqlText,
+                        int commandTimeout) throws SQLException {
+        return selectTo(context, tbl, sqlText, commandTimeout, new SqlParams());
+    }
+    /** Replaces rows with named inputs using a timeout in seconds. */
+    public int selectTo(SqlTransactionContext context, DataTable tbl, String sqlText,
+                        int commandTimeout, SqlParams params) throws SQLException {
+        Objects.requireNonNull(tbl, "tbl");
+        try (var command = provider.createCommand(context, sqlText, params, commandTimeout)) {
+            logSql(command);
+            try (var rows = command.statement().executeQuery()) {
+                return SqlTableLoader.load(provider, tbl, rows);
+            }
+        } catch (SQLException | RuntimeException ex) {
+            log(ex, sqlText);
+            throw ex;
+        }
+    }
+    /** Replaces rows with map entries using a timeout in seconds. */
+    public int selectTo(SqlTransactionContext context, DataTable tbl, String sqlText,
+                        int commandTimeout, Map<String, ?> params) throws SQLException {
+        return selectTo(context, tbl, sqlText, commandTimeout, createParams(params));
+    }
+    /** Replaces rows with row values using a timeout in seconds. */
+    public int selectTo(SqlTransactionContext context, DataTable tbl, String sqlText,
+                        int commandTimeout, DataRow params) throws SQLException {
+        return selectTo(context, tbl, sqlText, commandTimeout, createParams(params));
+    }
+
+    //  ● Table loading in a store-owned transaction
+    /** Replaces rows without parameters using the configured timeout. */
+    public int selectTo(DataTable tbl, String sqlText) throws SQLException {
+        return selectTo(tbl, sqlText, connectionInfo.commandTimeoutSeconds(), new SqlParams());
+    }
+    /** Replaces rows with named inputs using the configured timeout. */
+    public int selectTo(DataTable tbl, String sqlText, SqlParams params) throws SQLException {
+        return selectTo(tbl, sqlText, connectionInfo.commandTimeoutSeconds(), params);
+    }
+    /** Replaces rows with map entries using the configured timeout. */
+    public int selectTo(DataTable tbl, String sqlText, Map<String, ?> params) throws SQLException {
+        return selectTo(tbl, sqlText, connectionInfo.commandTimeoutSeconds(), createParams(params));
+    }
+    /** Replaces rows with row values using the configured timeout. */
+    public int selectTo(DataTable tbl, String sqlText, DataRow params) throws SQLException {
+        return selectTo(tbl, sqlText, connectionInfo.commandTimeoutSeconds(), createParams(params));
+    }
+    /** Replaces rows without parameters using a timeout in seconds. */
+    public int selectTo(DataTable tbl, String sqlText, int commandTimeout) throws SQLException {
+        return selectTo(tbl, sqlText, commandTimeout, new SqlParams());
+    }
+    /** Replaces rows with named inputs using a timeout in seconds. */
+    public int selectTo(DataTable tbl, String sqlText, int commandTimeout, SqlParams params) throws SQLException {
+        try (var context = beginTransactionContext()) {
+            int count = selectTo(context, tbl, sqlText, commandTimeout, params);
+            context.commit();
+            return count;
+        }
+    }
+    /** Replaces rows with map entries using a timeout in seconds. */
+    public int selectTo(DataTable tbl, String sqlText,
+                        int commandTimeout, Map<String, ?> params) throws SQLException {
+        return selectTo(tbl, sqlText, commandTimeout, createParams(params));
+    }
+    /** Replaces rows with row values using a timeout in seconds. */
+    public int selectTo(DataTable tbl, String sqlText, int commandTimeout, DataRow params) throws SQLException {
+        return selectTo(tbl, sqlText, commandTimeout, createParams(params));
+    }
+
+    //  ● Queries in a caller-owned transaction
+    /** Returns a new table without parameters using the configured timeout. */
+    public DataTable select(SqlTransactionContext context, String sqlText) throws SQLException {
+        return select(context, sqlText, connectionInfo.commandTimeoutSeconds(), new SqlParams());
+    }
+    /** Returns a new table with named inputs using the configured timeout. */
+    public DataTable select(SqlTransactionContext context, String sqlText, SqlParams params) throws SQLException {
+        return select(context, sqlText, connectionInfo.commandTimeoutSeconds(), params);
+    }
+    /** Returns a new table with map entries using the configured timeout. */
+    public DataTable select(SqlTransactionContext context, String sqlText,
+                            Map<String, ?> params) throws SQLException {
+        return select(context, sqlText, connectionInfo.commandTimeoutSeconds(), createParams(params));
+    }
+    /** Returns a new table with row values using the configured timeout. */
+    public DataTable select(SqlTransactionContext context, String sqlText, DataRow params) throws SQLException {
+        return select(context, sqlText, connectionInfo.commandTimeoutSeconds(), createParams(params));
+    }
+    /** Returns a new table without parameters using a timeout in seconds. */
+    public DataTable select(SqlTransactionContext context, String sqlText, int commandTimeout) throws SQLException {
+        return select(context, sqlText, commandTimeout, new SqlParams());
+    }
+    /** Returns a new table with named inputs using a timeout in seconds. */
+    public DataTable select(SqlTransactionContext context, String sqlText,
+                            int commandTimeout, SqlParams params) throws SQLException {
+        var tbl = new DataTable();
+        selectTo(context, tbl, sqlText, commandTimeout, params);
+        return tbl;
+    }
+    /** Returns a new table with map entries using a timeout in seconds. */
+    public DataTable select(SqlTransactionContext context, String sqlText,
+                            int commandTimeout, Map<String, ?> params) throws SQLException {
+        return select(context, sqlText, commandTimeout, createParams(params));
+    }
+    /** Returns a new table with row values using a timeout in seconds. */
+    public DataTable select(SqlTransactionContext context, String sqlText,
+                            int commandTimeout, DataRow params) throws SQLException {
+        return select(context, sqlText, commandTimeout, createParams(params));
+    }
+
+    //  ● Queries in a store-owned transaction
+    /** Returns a new table without parameters using the configured timeout. */
+    public DataTable select(String sqlText) throws SQLException {
+        return select(sqlText, connectionInfo.commandTimeoutSeconds(), new SqlParams());
+    }
+    /** Returns a new table with named inputs using the configured timeout. */
+    public DataTable select(String sqlText, SqlParams params) throws SQLException {
+        return select(sqlText, connectionInfo.commandTimeoutSeconds(), params);
+    }
+    /** Returns a new table with map entries using the configured timeout. */
+    public DataTable select(String sqlText, Map<String, ?> params) throws SQLException {
+        return select(sqlText, connectionInfo.commandTimeoutSeconds(), createParams(params));
+    }
+    /** Returns a new table with row values using the configured timeout. */
+    public DataTable select(String sqlText, DataRow params) throws SQLException {
+        return select(sqlText, connectionInfo.commandTimeoutSeconds(), createParams(params));
+    }
+    /** Returns a new table without parameters using a timeout in seconds. */
+    public DataTable select(String sqlText, int commandTimeout) throws SQLException {
+        return select(sqlText, commandTimeout, new SqlParams());
+    }
+    /** Returns a new table with named inputs using a timeout in seconds. */
+    public DataTable select(String sqlText, int commandTimeout, SqlParams params) throws SQLException {
+        var tbl = new DataTable();
+        selectTo(tbl, sqlText, commandTimeout, params);
+        return tbl;
+    }
+    /** Returns a new table with map entries using a timeout in seconds. */
+    public DataTable select(String sqlText, int commandTimeout, Map<String, ?> params) throws SQLException {
+        return select(sqlText, commandTimeout, createParams(params));
+    }
+    /** Returns a new table with row values using a timeout in seconds. */
+    public DataTable select(String sqlText, int commandTimeout, DataRow params) throws SQLException {
+        return select(sqlText, commandTimeout, createParams(params));
+    }
+
+    //  ● First row
+    /** Returns the first row or null if the query returns no rows. */
+    public DataRow selectResults(String sqlText) throws SQLException {
+        return selectResults(sqlText, null);
+    }
+    /** Returns the first row in a store-owned transaction, or null for an empty result. */
+    public DataRow selectResults(String sqlText, SqlParams params) throws SQLException {
+        try (var context = beginTransactionContext()) {
+            var row = selectResults(context, sqlText, params);
+            context.commit();
+            return row;
+        }
+    }
+    /** Returns the first row in the caller's transaction, or null for an empty result. */
+    public DataRow selectResults(SqlTransactionContext context, String sqlText) throws SQLException {
+        return selectResults(context, sqlText, null);
+    }
+    /** Keeps the returned row attached to its in-memory table after JDBC resources close. */
+    public DataRow selectResults(SqlTransactionContext context, String sqlText, SqlParams params) throws SQLException {
+        var tbl = select(context, sqlText, params == null ? new SqlParams() : params);
+        return tbl.rowCount() == 0 ? null : tbl.rows().getFirst();
+    }
+
+    //  ● Scalar results
+    /** Reads the first column of the first row without constructing a table. */
+    Object executeScalar(SqlTransactionContext context, String sqlText, SqlParams params) throws SQLException {
+        try (var command = provider.createCommand(context, sqlText, params, connectionInfo.commandTimeoutSeconds())) {
+            logSql(command);
+            try (var rows = command.statement().executeQuery()) {
+                return rows.next() ? rows.getObject(1) : null;
+            }
+        } catch (SQLException | RuntimeException ex) {
+            log(ex, sqlText);
+            throw ex;
+        }
+    }
+    /** Returns the first value, or null for an empty result or SQL NULL. */
+    public Object selectResult(String sqlText) throws SQLException {
+        return selectResult(sqlText, null);
+    }
+    /** Returns the first value or the supplied fallback. */
+    public Object selectResult(String sqlText, Object defaultValue) throws SQLException {
+        return selectResult(sqlText, defaultValue, null);
+    }
+    /** Returns the first value or the supplied fallback in a store-owned transaction. */
+    public Object selectResult(String sqlText, Object defaultValue, SqlParams params) throws SQLException {
+        try (var context = beginTransactionContext()) {
+            Object result = selectResult(context, sqlText, defaultValue, params);
+            context.commit();
+            return result;
+        }
+    }
+    /** Reads a scalar in the caller's transaction without completing it. */
+    public Object selectResult(SqlTransactionContext context, String sqlText, Object defaultValue) throws SQLException {
+        return selectResult(context, sqlText, defaultValue, null);
+    }
+    /** Returns the fallback for both an empty result and SQL NULL. */
+    public Object selectResult(SqlTransactionContext context, String sqlText, Object defaultValue, SqlParams params)
+            throws SQLException {
+        Object value = executeScalar(context, sqlText, params == null ? new SqlParams() : params);
+        return value == null ? defaultValue : value;
+    }
+
+    //  ● Integer results
+    /** Returns the first value as a signed integer or the supplied fallback. */
+    public int integerResult(String sqlText, int defaultValue) throws SQLException {
+        return integerResult(sqlText, defaultValue, null);
+    }
+    /** Reads an integer without silently truncating out-of-range values. */
+    public int integerResult(String sqlText, int defaultValue, SqlParams params) throws SQLException {
+        try (var context = beginTransactionContext()) {
+            int result = integerResult(context, sqlText, defaultValue, params);
+            context.commit();
+            return result;
+        }
+    }
+    /** Reads an integer in the caller's transaction. */
+    public int integerResult(SqlTransactionContext context, String sqlText, int defaultValue) throws SQLException {
+        return integerResult(context, sqlText, defaultValue, null);
+    }
+    /** Returns the fallback when the result does not fit in a signed 32-bit integer. */
+    public int integerResult(SqlTransactionContext context, String sqlText, int defaultValue, SqlParams params)
+            throws SQLException {
+        long value = int64Result(context, sqlText, defaultValue, params);
+        return value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE ? (int) value : defaultValue;
+    }
+    /** Returns the first value as a signed 64-bit integer or the supplied fallback. */
+    public long int64Result(String sqlText, long defaultValue) throws SQLException {
+        return int64Result(sqlText, defaultValue, null);
+    }
+    /** Reads a long integer in a store-owned transaction. */
+    public long int64Result(String sqlText, long defaultValue, SqlParams params) throws SQLException {
+        try (var context = beginTransactionContext()) {
+            long result = int64Result(context, sqlText, defaultValue, params);
+            context.commit();
+            return result;
+        }
+    }
+    /** Reads a long integer in the caller's transaction. */
+    public long int64Result(SqlTransactionContext context, String sqlText, long defaultValue) throws SQLException {
+        return int64Result(context, sqlText, defaultValue, null);
+    }
+    /** Rejects fractional, non-numeric and out-of-range values instead of rounding or truncating. */
+    public long int64Result(SqlTransactionContext context, String sqlText, long defaultValue, SqlParams params)
+            throws SQLException {
+        Object value = selectResult(context, sqlText, null, params);
+        if (value == null) {
+            return defaultValue;
+        }
+        try {
+            return Long.parseLong(value.toString().strip());
+        } catch (NumberFormatException ex) {
+            return defaultValue;
+        }
+    }
+}

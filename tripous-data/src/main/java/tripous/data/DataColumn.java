@@ -8,10 +8,13 @@
 
 package tripous.data;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 
 /** Describes the schema of a typed column. */
 public final class DataColumn<T> {
+    private final Map<String, Object> extendedProperties = new LinkedHashMap<>();
     private String name = "";
     private Class<T> type;
     private String caption;
@@ -63,6 +66,10 @@ public final class DataColumn<T> {
     }
 
     //  ● Schema
+    /** Returns live metadata. Schema copies have a separate map with the same values. */
+    public Map<String, Object> extendedProperties() {
+        return extendedProperties;
+    }
     /** Returns the column name. */
     public String name() {
         return name;
@@ -157,6 +164,7 @@ public final class DataColumn<T> {
     DataColumn<T> copy() {
         DataColumn<T> col = new DataColumn<>(name, type, caption, defaultValue, maxLength);
         col.setUnique(unique);
+        col.extendedProperties.putAll(extendedProperties);
         return col;
     }
 
