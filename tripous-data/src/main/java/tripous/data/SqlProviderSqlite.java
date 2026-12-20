@@ -131,13 +131,6 @@ public final class SqlProviderSqlite extends SqlProvider {
         return name.isBlank() ? "" : name;
     }
 
-    //  ● SQL expressions
-    /** Applies SQLite LIMIT before trailing comments and the statement terminator. */
-    @Override
-    public String applyRowLimit(String sqlText, int rowLimit) {
-        return SqlTextScanner.applyLimit(sqlText, rowLimit, serverType());
-    }
-
     //  ● Locking
     /**
      * SQLite serializes writers at the database level. This SELECT takes no row lock.

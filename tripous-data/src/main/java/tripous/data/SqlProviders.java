@@ -13,6 +13,8 @@ import java.util.Objects;
 /** Provides shared SQL providers independently of the installed JDBC drivers. */
 public final class SqlProviders {
     private static final SqlProviderSqlite sqlite = new SqlProviderSqlite();
+    private static final SqlProviderPostgreSql postgreSql = new SqlProviderPostgreSql();
+    private static final SqlProviderFirebird firebird = new SqlProviderFirebird();
 
     //  ● Construction
     /** Prevents instantiation of the registry. */
@@ -24,6 +26,8 @@ public final class SqlProviders {
     public static SqlProvider getSqlProvider(DbServerType serverType) {
         return switch (Objects.requireNonNull(serverType, "serverType")) {
             case Sqlite -> sqlite;
+            case PostgreSql -> postgreSql;
+            case Firebird -> firebird;
             // TODO: Register the remaining providers as their implementations become available.
             default -> throw new UnsupportedOperationException("No SQL provider is available for " + serverType + ".");
         };
@@ -31,5 +35,13 @@ public final class SqlProviders {
     /** Returns the shared SQLite provider. */
     public static SqlProviderSqlite sqlite() {
         return sqlite;
+    }
+    /** Returns the shared PostgreSQL provider. */
+    public static SqlProviderPostgreSql postgreSql() {
+        return postgreSql;
+    }
+    /** Returns the shared Firebird provider. */
+    public static SqlProviderFirebird firebird() {
+        return firebird;
     }
 }

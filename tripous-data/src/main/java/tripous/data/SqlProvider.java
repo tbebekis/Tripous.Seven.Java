@@ -175,7 +175,7 @@ public abstract class SqlProvider {
     }
     /** Applies a positive limit to a list query without its own outer limit. */
     public String applyRowLimit(String sqlText, int rowLimit) {
-        throw new UnsupportedOperationException("List row limits are unavailable for " + name() + ".");
+        return SqlTextScanner.applyLimit(sqlText, rowLimit, serverType());
     }
 
     //  ● SQL type definitions
@@ -630,6 +630,27 @@ public abstract class SqlProvider {
     /** Checks whether the configured database exists. */
     public boolean databaseExists(DbConnectionInfo info) throws SQLException {
         return databaseExists(settingsFor(info));
+    }
+    /** Retries connectivity after database creation, preserving cancellation by the caller. */
+    protected boolean waitUntilDatabaseReady(JdbcConnectionSettings settings, int retryCount, int delayMilliseconds)
+            throws SQLException {
+        if (retryCount < 0 || delayMilliseconds < 0) {
+            throw new IllegalArgumentException("Retry count and delay must be nonnegative.");
+        }
+        for (int attempt = 0; attempt < retryCount; attempt++) {
+            if (canConnect(settings)) {
+                return true;
+            }
+            if (attempt + 1 < retryCount) {
+                try {
+                    Thread.sleep(delayMilliseconds);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new SQLException("Interrupted while waiting for the database.", ex);
+                }
+            }
+        }
+        return false;
     }
     /** Uses connectivity as the default existence check. */
     public boolean databaseExists(JdbcConnectionSettings settings) throws SQLException {

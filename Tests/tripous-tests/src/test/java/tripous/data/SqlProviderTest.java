@@ -81,7 +81,8 @@ class SqlProviderTest {
         info.setDbServerType(DbServerType.PostgreSql);
         info.setConnectionString("Server=localhost;Database=test");
         var settings = info.jdbcConnectionSettings();
-        assertThrows(UnsupportedOperationException.class, info::getSqlProvider);
+        assertSame(SqlProviders.postgreSql(), info.getSqlProvider());
+        assertThrows(UnsupportedOperationException.class, () -> SqlProviders.getSqlProvider(DbServerType.MySql));
         assertThrows(IllegalArgumentException.class, () -> SqlProviders.sqlite().openConnection(info));
         assertThrows(IllegalArgumentException.class, () -> SqlProviders.sqlite().openConnection(settings));
     }

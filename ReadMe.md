@@ -8,7 +8,7 @@ Tripous.Seven for Java is a framework for **data-entry and business applications
 
 Developers describe tables, columns, constraints and master-detail relationships in Java. In the **JavaFX Customer Demo**, selecting a customer updates the bound editors and filters the contacts grid. The in-memory data model tracks changes so the user can accept or revert edits across related records.
 
-The Java data layer includes connection adapters and JDBC runtime drivers for SQLite, PostgreSQL, MySQL, Firebird, SQL Server and Oracle. The first SQL provider opens SQLite connections. The demo currently works in memory.
+The Java data layer includes connection adapters and JDBC runtime drivers for SQLite, PostgreSQL, MySQL, Firebird, SQL Server and Oracle. SQL providers are available for SQLite, PostgreSQL and Firebird. The demo currently works in memory.
 
 On JDK 25, allow the SQLite driver to load its native library with `--enable-native-access=org.xerial.sqlitejdbc` on the module path or `--enable-native-access=ALL-UNNAMED` on the class path.
 
@@ -81,3 +81,32 @@ From a graphical desktop session, run `mvn -Pjavafx-integration verify` to run
 the standard tests and the Customer Demo workflow. The test opens and closes
 the demo window and checks customer and contact insertion, posting on focus
 loss, and reverting changes. The standard `mvn verify` does not require a display.
+
+## PostgreSQL integration tests
+
+Set `TRIPOUS_TEST_POSTGRESQL_CONNECTION_STRING` to a Tripous connection string
+for an existing test database to run a read-only `SELECT 1` during `mvn verify`.
+
+For the creation and sequence tests, set
+`TRIPOUS_TEST_POSTGRESQL_NEW_DATABASE_CONNECTION_STRING` separately. Use a disposable
+server, a database name that does not exist and a role allowed to create databases
+through the `postgres` maintenance database. The test leaves the new database
+on that server. Both tests are skipped when their respective variable is absent.
+
+## Firebird integration tests
+
+Use Firebird 4 or later with the default `ReadConsistency = 1` for the
+statement-level consistency expected by Tripous at `ReadCommitted`.
+Set `TRIPOUS_TEST_FIREBIRD_CONNECTION_STRING` to an existing test database
+for a read-only scalar check.
+
+Set `TRIPOUS_TEST_FIREBIRD_NEW_DATABASE_CONNECTION_STRING` separately to test
+creation on a disposable server. Supply a new server-side path, a user with
+creation privileges and `Charset=UTF8`. The test leaves the database on the server.
+Each test is skipped when its variable is absent.
+
+Normal connections disable Jaybird automatic creation. Only `createDatabase()`
+enables it after a file-open error. Creation uses a 32 KiB page size, forced
+writes and no overwrite. If another client creates the database between the
+initial probe and Jaybird's own connection attempt, Jaybird can attach to that
+database and Tripous can report success to both clients.
