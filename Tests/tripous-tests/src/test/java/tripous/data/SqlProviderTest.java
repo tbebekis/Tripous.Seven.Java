@@ -82,7 +82,7 @@ class SqlProviderTest {
         info.setConnectionString("Server=localhost;Database=test");
         var settings = info.jdbcConnectionSettings();
         assertSame(SqlProviders.postgreSql(), info.getSqlProvider());
-        assertThrows(UnsupportedOperationException.class, () -> SqlProviders.getSqlProvider(DbServerType.Oracle));
+        assertSame(SqlProviders.oracle(), SqlProviders.getSqlProvider(DbServerType.Oracle));
         assertThrows(IllegalArgumentException.class, () -> SqlProviders.sqlite().openConnection(info));
         assertThrows(IllegalArgumentException.class, () -> SqlProviders.sqlite().openConnection(settings));
     }

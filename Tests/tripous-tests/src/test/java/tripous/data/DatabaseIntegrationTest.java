@@ -26,11 +26,6 @@ class DatabaseIntegrationTest {
         String key = "TRIPOUS_TEST_" + type.name().toUpperCase(Locale.ROOT) + "_CONNECTION_STRING";
         String source = System.getenv(key);
         assumeTrue(source != null && !source.isBlank(), key + " is not configured.");
-        try {
-            SqlProviders.getSqlProvider(type);
-        } catch (UnsupportedOperationException ex) {
-            org.junit.jupiter.api.Assumptions.abort(type + " is not registered yet.");
-        }
         String sql = switch (type) {
             case Oracle -> "SELECT 1 FROM DUAL";
             case Firebird -> "SELECT 1 FROM RDB$DATABASE";

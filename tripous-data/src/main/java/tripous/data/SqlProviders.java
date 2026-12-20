@@ -17,6 +17,7 @@ public final class SqlProviders {
     private static final SqlProviderFirebird firebird = new SqlProviderFirebird();
     private static final SqlProviderMySql mySql = new SqlProviderMySql();
     private static final SqlProviderMsSql msSql = new SqlProviderMsSql();
+    private static final SqlProviderOracle oracle = new SqlProviderOracle();
 
     //  ● Construction
     /** Prevents instantiation of the registry. */
@@ -32,8 +33,7 @@ public final class SqlProviders {
             case Firebird -> firebird;
             case MySql -> mySql;
             case MsSql -> msSql;
-            // TODO: Register the remaining providers as their implementations become available.
-            default -> throw new UnsupportedOperationException("No SQL provider is available for " + serverType + ".");
+            case Oracle -> oracle;
         };
     }
     /** Returns the shared SQLite provider. */
@@ -55,5 +55,9 @@ public final class SqlProviders {
     /** Returns the shared SQL Server provider. */
     public static SqlProviderMsSql msSql() {
         return msSql;
+    }
+    /** Returns the shared Oracle provider. */
+    public static SqlProviderOracle oracle() {
+        return oracle;
     }
 }

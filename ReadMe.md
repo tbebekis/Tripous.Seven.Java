@@ -8,7 +8,7 @@ Tripous.Seven for Java is a framework for **data-entry and business applications
 
 Developers describe tables, columns, constraints and master-detail relationships in Java. In the **JavaFX Customer Demo**, selecting a customer updates the bound editors and filters the contacts grid. The in-memory data model tracks changes so the user can accept or revert edits across related records.
 
-The Java data layer includes connection adapters and JDBC runtime drivers for SQLite, PostgreSQL, MySQL, Firebird, SQL Server and Oracle. SQL providers are available for SQLite, PostgreSQL, Firebird, MySQL and SQL Server. The demo currently works in memory.
+The Java data layer includes connection adapters and JDBC runtime drivers for SQLite, PostgreSQL, MySQL, Firebird, SQL Server and Oracle. All six SQL providers are available through `SqlProviders`. The demo currently works in memory.
 
 On JDK 25, allow the SQLite driver to load its native library with `--enable-native-access=org.xerial.sqlitejdbc` on the module path or `--enable-native-access=ALL-UNNAMED` on the class path.
 
@@ -141,3 +141,24 @@ can generate its own identity without changing the returned key.
 `setTableGeneratorTo()` passes its value directly to `DBCC CHECKIDENT`.
 A new or truncated table uses that value for its first row. A populated table
 or one emptied by DELETE uses the value plus the identity increment.
+
+## Oracle integration tests
+
+Use an existing Oracle service with the Thin driver. Set
+`TRIPOUS_TEST_ORACLE_CONNECTION_STRING` for the read-only scalar test.
+Set `TRIPOUS_TEST_ORACLE_SCHEMA_CONNECTION_STRING` separately for the write tests.
+Use a dedicated disposable schema with a tablespace quota and permission to
+create sessions, tables, sequences and views. The tests use unique object names
+and drop those objects after use. Each test is skipped if its variable is absent.
+
+Tripous uses Oracle sequences for integer keys. For a table named `Customer`,
+`nextId()` reads `G_CUSTOMER.NEXTVAL`. Rolling back the transaction does not
+reclaim the number. Sequence creation and restart use separate connections.
+`setTableGeneratorTo()` leaves a missing sequence alone. Database creation is
+outside the Oracle provider's scope.
+
+For new DataTable columns, Oracle NUMBER with scale zero and precision 1–9 maps
+to Integer, precision 10–19 to Long, and other NUMBER declarations to BigDecimal.
+Integer conversions are exact and reject overflow. Oracle DATE and TIMESTAMP
+retain the time of day. Text and binary LOB values are materialized before the
+JDBC result set closes.
