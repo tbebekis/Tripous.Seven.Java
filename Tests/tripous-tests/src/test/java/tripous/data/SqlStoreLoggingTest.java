@@ -130,6 +130,33 @@ class SqlStoreLoggingTest {
         }
     }
 
+    /** A conflicting SQLite writer must retry the full transaction after the first commit. */
+    @Test
+    void reportsDeferredWriteConflict(@TempDir Path folder) throws SQLException {
+        info.setConnectionString("Database=" + folder.resolve("writers.db") + ";busy_timeout=100");
+        info.setCommandTimeoutSeconds(1);
+        var provider = info.getSqlProvider();
+        store.execSql("CREATE TABLE Counter (Id INTEGER PRIMARY KEY, NextNumber INTEGER NOT NULL)");
+        store.execSql("INSERT INTO Counter VALUES (1, 42)");
+        try (var first = store.beginTransactionContext(); var second = store.beginTransactionContext()) {
+            var before = provider.selectIncrementLocked(store, first, "Counter", "Id", 1, "NextNumber");
+            assertEquals(42L, before.get("NextNumber"));
+            assertEquals(42, store.integerResult(second, "SELECT NextNumber FROM Counter", -1));
+            var conflict = assertThrows(SQLException.class,
+                    () -> provider.selectIncrementLocked(store, second, "Counter", "Id", 1, "NextNumber"));
+            assertEquals(5, conflict.getErrorCode()); // SQLITE_BUSY
+            assertSame(conflict, capture.records.getLast().getThrown());
+            second.rollback();
+            first.commit();
+        }
+        try (var retry = store.beginTransactionContext()) {
+            var before = provider.selectIncrementLocked(store, retry, "Counter", "Id", 1, "NextNumber");
+            assertEquals(43L, before.get("NextNumber"));
+            retry.commit();
+        }
+        assertEquals(44, store.integerResult("SELECT NextNumber FROM Counter", -1));
+    }
+
     //  ● Test logger
     /** Keeps log records inside the test. */
     private static final class Capture extends Handler {

@@ -90,6 +90,49 @@ final class SqlTextScanner {
     }
 
     //  ● Scanning
+    /** Appends LIMIT to a single list query, ignoring nested queries and protected regions. */
+    static String applyLimit(String text, int limit, DbServerType type) {
+        if (text == null || text.isBlank() || limit <= 0) {
+            throw new IllegalArgumentException("List SQL and a positive row limit are required.");
+        }
+        int depth = 0;
+        int lastCodeEnd = 0;
+        int i = 0;
+        while (i < text.length()) {
+            int start = i;
+            int end = skipProtectedRegion(text, start, type);
+            if (end != start) {
+                if (!text.startsWith("/*", start) && !startsLineComment(text, start, type == DbServerType.MySql)) {
+                    lastCodeEnd = end;
+                }
+                i = end;
+                continue;
+            }
+            char ch = text.charAt(i++);
+            if (Character.isWhitespace(ch) || ch == ';') {
+                continue;
+            }
+            if (ch == '(') {
+                depth++;
+            } else if (ch == ')') {
+                depth--;
+            } else if (Character.isLetter(ch) || ch == '_') {
+                while (i < text.length() && (Character.isLetterOrDigit(text.charAt(i))
+                        || text.charAt(i) == '_' || text.charAt(i) == '$')) {
+                    i++;
+                }
+                boolean parameter = start > 0 && ":@$".indexOf(text.charAt(start - 1)) >= 0;
+                if (depth == 0 && !parameter && i - start == 5 && text.regionMatches(true, start, "limit", 0, 5)) {
+                    throw new IllegalStateException("Tripous list queries must not specify a top-level LIMIT.");
+                }
+            }
+            lastCodeEnd = i;
+        }
+        if (lastCodeEnd == 0) {
+            throw new IllegalArgumentException("A list query is required.");
+        }
+        return text.substring(0, lastCodeEnd) + " LIMIT " + limit + text.substring(lastCodeEnd);
+    }
     /** Returns the first index after a protected region, or the input index for ordinary SQL. */
     static int skipProtectedRegion(String text, int i, DbServerType type) {
         boolean pg = type == DbServerType.PostgreSql;

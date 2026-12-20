@@ -61,10 +61,8 @@ public final class SqlProviderSqlite extends SqlProvider {
         }
     }
     /** Resolves ordinary file names only. SQLite URIs and special databases belong to the driver. */
-    private static Path filePath(JdbcConnectionSettings settings) {
-        String text = source(settings);
-        int query = text.indexOf('?');
-        String name = query < 0 ? text : text.substring(0, query);
+    private Path filePath(JdbcConnectionSettings settings) {
+        String name = getDatabaseName(settings);
         if (name.isBlank() || name.equals(":memory:") || name.startsWith("file:")
                 || name.startsWith(":resource:") || (flags(settings) & memory) != 0) {
             return null;
@@ -85,6 +83,11 @@ public final class SqlProviderSqlite extends SqlProvider {
     @Override
     public DbServerType serverType() {
         return DbServerType.Sqlite;
+    }
+    /** Returns the Tripous strategy for integer keys. */
+    @Override
+    public OidMode oidMode() {
+        return OidMode.AutoInc;
     }
     /** Returns the SQLite display description used by Tripous. */
     @Override
@@ -118,6 +121,86 @@ public final class SqlProviderSqlite extends SqlProvider {
         var properties = settings.properties();
         properties.setProperty("open_mode", Integer.toString(flags(settings) & ~create));
         return new JdbcConnectionSettings(settings.url(), properties);
+    }
+    /** Returns the declared SQLite data source without JDBC options or path expansion. */
+    @Override
+    public String getDatabaseName(JdbcConnectionSettings settings) {
+        String text = source(settings);
+        int query = text.indexOf('?');
+        String name = query < 0 ? text : text.substring(0, query);
+        return name.isBlank() ? "" : name;
+    }
+
+    //  ● SQL expressions
+    /** Applies SQLite LIMIT before trailing comments and the statement terminator. */
+    @Override
+    public String applyRowLimit(String sqlText, int rowLimit) {
+        return SqlTextScanner.applyLimit(sqlText, rowLimit, serverType());
+    }
+
+    //  ● Locking
+    /**
+     * SQLite serializes writers at the database level. This SELECT takes no row lock.
+     * With deferred transactions two readers can see the same value before either writes.
+     * A failed write upgrade requires rollback before retrying the complete operation.
+     */
+    @Override
+    public String selectForUpdateSql(String tableName, String fieldName) {
+        return lockingSelect(tableName, fieldName, "", "");
+    }
+
+    //  ● SQL type definitions
+    /** INTEGER PRIMARY KEY uses ROWID. Use native AUTOINCREMENT explicitly to prevent key reuse. */
+    @Override
+    public String autoIncSql() {
+        return "";
+    }
+    /** Returns the SQLite SQL for @INT64. */
+    @Override
+    public String int64Sql() {
+        return "integer";
+    }
+    /** Returns the SQLite SQL for @FLOAT. */
+    @Override
+    public String floatSql() {
+        return "real";
+    }
+    /** Returns the SQLite SQL for @DECIMAL. */
+    @Override
+    public String decimalSql() {
+        return "real";
+    }
+    /** Returns the SQLite SQL for @DATE. */
+    @Override
+    public String dateSql() {
+        return "datetime";
+    }
+    /** Returns the SQLite SQL for @DATE_TIME. */
+    @Override
+    public String dateTimeSql() {
+        return "datetime";
+    }
+    /** Returns the SQLite SQL for @NULL. */
+    @Override
+    public String nullSql() {
+        return " ";
+    }
+
+    //  ● Server queries
+    /** Returns SQLite's current UTC timestamp at whole-second precision. */
+    @Override
+    public String serverDateTimeSql() {
+        return "SELECT CURRENT_TIMESTAMP";
+    }
+    /** Looks up a table in the main database without matching views. */
+    @Override
+    public String tableExistsSql() {
+        return "SELECT name FROM sqlite_master WHERE type = 'table' AND name = :TableName COLLATE NOCASE";
+    }
+    /** Looks up a view in the main database without matching tables. */
+    @Override
+    public String viewExistsSql() {
+        return "SELECT name FROM sqlite_master WHERE type = 'view' AND name = :ViewName COLLATE NOCASE";
     }
 
     //  ● Result columns
@@ -163,6 +246,41 @@ public final class SqlProviderSqlite extends SqlProvider {
             }
         }
         return super.convertColumnValue(value, type);
+    }
+
+    //  ● Key generation
+    /** SQLite tracks the last inserted ROWID per connection, independently of the table name. */
+    @Override
+    public String lastIdSql(String tableName) {
+        return "SELECT last_insert_rowid()";
+    }
+    /**
+     * Updates an existing native AUTOINCREMENT counter in its own transaction.
+     * Ordinary INTEGER PRIMARY KEY tables have no counter. Existing rows can raise the next ID.
+     */
+    @Override
+    public void setTableGeneratorTo(JdbcConnectionSettings settings, String tableName, long value) throws SQLException {
+        if (tableName == null || tableName.isBlank() || value < 0) {
+            throw new IllegalArgumentException("A table name and a non-negative counter are required.");
+        }
+        int timeout = Db.settings().defaultCommandTimeoutSeconds();
+        try (var context = beginTransactionContext(settingsForCheck(settings))) {
+            var lookup = new SqlParams().add("TableName", "sqlite_sequence");
+            try (var command = createCommand(context, tableExistsSql(), lookup, timeout);
+                 var rows = command.statement().executeQuery()) {
+                if (!rows.next()) {
+                    throw new IllegalStateException("The database has no SQLite AUTOINCREMENT counters.");
+                }
+            }
+            String sql = "UPDATE main.sqlite_sequence SET seq = :Value WHERE name = :TableName COLLATE NOCASE";
+            var params = new SqlParams().add("Value", value).add("TableName", tableName);
+            try (var command = createCommand(context, sql, params, timeout)) {
+                if (command.statement().executeUpdate() != 1) {
+                    throw new IllegalStateException("Expected one AUTOINCREMENT counter for table '" + tableName + "'.");
+                }
+            }
+            context.commit();
+        }
     }
 
     //  ● Database management

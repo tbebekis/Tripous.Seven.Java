@@ -9,6 +9,11 @@
 package tripous.data;
 
 import java.sql.SQLException;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.Objects;
@@ -23,6 +28,13 @@ public final class SqlStore {
     private final SqlProvider provider;
 
     //  ● Private methods
+    /** Validates an object name before using it as a lookup value. */
+    private static SqlParams lookupParams(String key, String name) {
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("A database object name is required.");
+        }
+        return new SqlParams().add(key, name);
+    }
     /** Converts map entries to named inputs, preserving null values. */
     private static SqlParams createParams(Map<String, ?> values) {
         var params = new SqlParams();
@@ -78,6 +90,15 @@ public final class SqlStore {
         }
     }
 
+    /** Requires an actual signed 64-bit key instead of falling back to a sentinel. */
+    private long readId(SqlTransactionContext context, String sqlText) throws SQLException {
+        Object value = executeScalar(context, sqlText, new SqlParams());
+        if (value == null) {
+            throw new IllegalStateException("The provider did not return a generated ID.");
+        }
+        return Long.parseLong(value.toString().strip());
+    }
+
     //  ● Construction
     /** Selects the provider once. Create a new store when changing the server type. */
     public SqlStore(DbConnectionInfo connectionInfo) {
@@ -89,6 +110,91 @@ public final class SqlStore {
     /** Opens an active transaction owned by the caller. */
     public SqlTransactionContext beginTransactionContext() throws SQLException {
         return provider.beginTransactionContext(connectionInfo);
+    }
+
+    //  ● Key generation
+    /** Returns the integer key strategy for coordinated persistence. */
+    OidMode oidMode() {
+        return provider.oidMode();
+    }
+    /** Inserts one row and obtains its generated key without completing the caller's transaction. */
+    public long insertAndGetId(SqlTransactionContext context, String sqlText, SqlParams params,
+                               String tableName, String keyField) throws SQLException {
+        return provider.insertAndGetId(this, context, sqlText, params, tableName, keyField);
+    }
+    /** Obtains the next key from the conventional G_ generator for this table. */
+    public long nextId(SqlTransactionContext context, String tableName) throws SQLException {
+        if (tableName == null || tableName.isBlank()) {
+            throw new IllegalArgumentException("A table name is required.");
+        }
+        return nextIdByGenerator(context, "G_" + tableName);
+    }
+    /** Advances the supplied generator within the caller's transaction. */
+    public long nextIdByGenerator(SqlTransactionContext context, String generatorName) throws SQLException {
+        if (generatorName == null || generatorName.isBlank()) {
+            throw new IllegalArgumentException("A generator name is required.");
+        }
+        return readId(context, provider.nextIdByGeneratorSql(generatorName));
+    }
+    /** Reads the last generated key on this connection, immediately after a successful insert. */
+    public long lastId(SqlTransactionContext context, String tableName) throws SQLException {
+        if (tableName == null || tableName.isBlank()) {
+            throw new IllegalArgumentException("A table name is required.");
+        }
+        return readId(context, provider.lastIdSql(tableName));
+    }
+
+    //  ● Database queries
+    /** Checks whether a table exists using a store-owned transaction. */
+    public boolean tableExists(String tableName) throws SQLException {
+        var params = lookupParams("TableName", tableName);
+        try (var tbl = select(provider.tableExistsSql(), params)) {
+            return tbl.rowCount() > 0;
+        }
+    }
+    /** Checks for a table within the caller's transaction. */
+    public boolean tableExists(SqlTransactionContext context, String tableName) throws SQLException {
+        var params = lookupParams("TableName", tableName);
+        try (var tbl = select(context, provider.tableExistsSql(), params)) {
+            return tbl.rowCount() > 0;
+        }
+    }
+    /** Checks for a view within the caller's transaction. */
+    public boolean viewExists(SqlTransactionContext context, String viewName) throws SQLException {
+        var params = lookupParams("ViewName", viewName);
+        try (var tbl = select(context, provider.viewExistsSql(), params)) {
+            return tbl.rowCount() > 0;
+        }
+    }
+    /** Reads the database clock. Providers must return UTC when no offset is supplied. */
+    public Instant getServerDateTime() throws SQLException {
+        Object value = selectResult(provider.serverDateTimeSql());
+        if (value instanceof String text) {
+            value = DateTimeFormatter.ISO_DATE_TIME.parseBest(text.strip().replace(' ', 'T'),
+                    OffsetDateTime::from, LocalDateTime::from);
+        }
+        return switch (value) {
+            case Instant instant -> instant;
+            case OffsetDateTime timestamp -> timestamp.toInstant();
+            case LocalDateTime timestamp -> timestamp.toInstant(ZoneOffset.UTC);
+            case java.sql.Timestamp timestamp -> timestamp.toLocalDateTime().toInstant(ZoneOffset.UTC);
+            case null -> throw new IllegalStateException("The database did not return a server timestamp.");
+            default -> throw new IllegalStateException("Unsupported server timestamp type: " + value.getClass());
+        };
+    }
+    /** Applies the provider's limit only to list queries requesting one. */
+    String applyRowLimit(String sqlText, int rowLimit) {
+        return provider.applyRowLimit(sqlText, rowLimit);
+    }
+
+    //  ● Table creation
+    /** Expands portable types and executes the DDL in a store-owned transaction. */
+    public void createTable(String sqlText) throws SQLException {
+        execSql(provider.replaceDataTypePlaceholders(sqlText));
+    }
+    /** Expands portable types and executes the DDL without completing the caller's transaction. */
+    public void createTable(SqlTransactionContext context, String sqlText) throws SQLException {
+        execSql(context, provider.replaceDataTypePlaceholders(sqlText));
     }
 
     //  ● Execution in a caller-owned transaction
