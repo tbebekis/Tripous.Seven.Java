@@ -12,7 +12,9 @@ import java.util.List;
 
 /**
  * Describes a notification during a table operation. Row and column details are optional.
- * ColumnChanging and ColumnChanged can each describe multiple values in columnChanges().
+ * ColumnChanging and ColumnChanged report the same proposed and computed changes in columnChanges().
+ * Direct edits precede recalculated values in dependency order. Bulk or multi-column events leave
+ * column(), oldValue() and newValue() null.
  */
 public record DataTableEvent(DataTable tbl, Kind kind, DataRow row, DataColumn<?> column,
                              Object oldValue, Object newValue, List<ColumnChange> columnChanges) {

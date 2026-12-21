@@ -154,7 +154,44 @@ field with an expression.
 
 ## Expression semantics
 
-The internal evaluator currently runs independently of table construction.
+Use `col.setExpression("Quantity * UnitPrice")` to define a computed column.
+An unattached column parses the expression immediately and resolves its
+inputs when added. Changing a formula on an attached column recalculates
+existing current and original values, including the baselines of deleted
+rows. A failed calculation preserves the previous definition and values.
+Computed columns are read-only and cannot be unique. Clearing the formula
+restores the column default and leaves the column read-only until explicitly
+unlocked. Remove dependent formulas before dropping their source columns.
+
+On an attached row, `set()`, `fromObject()` and `copyFromRow()` recalculate
+dependent columns from the proposed inputs. Exclude computed fields when
+copying a row that supplies them. A failed calculation leaves the row
+unchanged and sends no edit events.
+
+Each successful edit publishes one `ColumnChanging` and one `ColumnChanged`
+when notifications are enabled. Both carry the same `columnChanges()` list
+of direct changes followed by changed results in dependency order. Read
+that list for multi-column edits, where `column()` is null. A listener
+changing the formula or making a nested edit can invalidate the pending
+proposal. The listener's own changes remain in effect.
+
+Detached rows keep their initial values until attachment. Calculations run
+after key initialization and the `RowAdding` hook. `RowAdded` sees the
+calculated values. If calculation fails, the row remains detached.
+
+`loadRow()`, `loadObjectList()`, `assignRows()` and `selectTo()` calculate
+the initial values before recording the baseline, including during a
+nested data load. Positional input still needs one slot per column. Pass
+null for computed slots. Map and SQL inputs may omit computed columns.
+Any supplied values for those columns are replaced by the local formulas.
+The SQL loader evaluates the incoming rows before discarding existing rows.
+
+`clone()` and `assignSchema()` bind expressions after all destination
+columns exist. `copy()` and `assign()` also preserve pending changes,
+including the calculated values in current and original row versions.
+Accepting changes records the current results as the new baseline.
+Rejecting changes restores the baseline inputs and results together.
+
 An internal binding step resolves all column names against a table, even
 in branches that may never run. Each binding keeps its own column references
 and can share the immutable syntax tree with a different table. A failed
@@ -524,12 +561,14 @@ Click **Delete selected customer** to remove the current customer from the in-me
 
 Click **Revert changes** to undo edits and deletions since the last baseline. Click **Accept changes** to make the current contents the new baseline for this session. Both actions operate in memory.
 
-## JavaFX integration test
+## JavaFX integration tests
 
 From a graphical desktop session, run `mvn -Pjavafx-integration verify` to run
-the standard tests and the Customer Demo workflow. The test opens and closes
-the demo window and checks customer and contact insertion, posting on focus
-loss, and reverting changes. The standard `mvn verify` does not require a display.
+the standard tests and two JavaFX workflows. The Customer Demo test checks
+customer and contact insertion, posting on focus loss, and reverting changes.
+A second window checks that editing a quantity and reverting the edit update
+the calculated total in both a bound text field and a visible grid cell.
+The standard `mvn verify` does not require a display.
 
 ## PostgreSQL integration tests
 

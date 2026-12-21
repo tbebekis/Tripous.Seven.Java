@@ -106,6 +106,11 @@ final class SqlTableLoader {
             tbl.beginBatch();
         }
         try {
+            // Existing columns retain their ordinals. Resolve formulas before replacing the old rows.
+            boolean calculated = tbl.hasExpressions();
+            if (calculated) {
+                rows.forEach(tbl::calculateExpressions);
+            }
             tbl.discardRows();
             additions.forEach(tbl::addColumn);
             for (int i = 0; i < inferred.length; i++) {
@@ -113,7 +118,11 @@ final class SqlTableLoader {
                     tbl.findColumn(i).extendedProperties().put(inferredTypeKey, inferred[i]);
                 }
             }
-            rows.forEach(tbl::loadRow);
+            if (calculated) {
+                rows.forEach(tbl::appendLoadedRow);
+            } else {
+                rows.forEach(tbl::loadRow);
+            }
         } finally {
             if (mem != null) {
                 mem.endDataLoad();
@@ -163,6 +172,9 @@ final class SqlTableLoader {
                     inferred[index] = Object.class;
                 }
                 additions.add(new DataColumn<>(names[i], type));
+            } else if (col.isComputed()) {
+                // A local expression supplies the value regardless of the incoming SQL type.
+                continue;
             } else if (col.type() == Object.class && col.extendedProperties().containsKey(inferredTypeKey)) {
                 // Preserve the last known type on an empty or all-null reload.
                 inferred[index] = resolveType(provider, rows, index, Object.class);

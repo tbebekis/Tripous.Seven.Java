@@ -24,7 +24,7 @@ import java.util.Set;
 import java.util.function.Function;
 
 /** An immutable calculation plan for one table. Evaluations never write to the source row. */
-final class ExpressionManager {
+public final class ExpressionManager {
     private final DataTable tbl;
     private final Map<DataColumn<?>, DataExpression> expressions;
     private final Map<DataColumn<?>, List<DataColumn<?>>> dependents;
@@ -120,7 +120,7 @@ final class ExpressionManager {
 
     //  ● Construction
     /** Starts with no computed columns. */
-    ExpressionManager(DataTable tbl) {
+    public ExpressionManager(DataTable tbl) {
         this(tbl, Map.of());
     }
     /** Checks a complete candidate plan without modifying any existing plan or binding. */
@@ -137,8 +137,21 @@ final class ExpressionManager {
     }
 
     //  ● Configuration
+    /** Resolves all formulas against a complete schema before building a single dependency graph. */
+    public static ExpressionManager bindSchema(DataTable tbl, Function<DataColumn<?>, DataExpression> definition) {
+        var bound = new LinkedHashMap<DataColumn<?>, DataExpression>();
+        for (var col : tbl.columns()) {
+            var formula = definition.apply(col);
+            if (formula != null) {
+                var candidate = formula.unboundCopy();
+                candidate.bind(tbl, col);
+                bound.put(col, candidate);
+            }
+        }
+        return new ExpressionManager(tbl, bound);
+    }
     /** Binds a private copy and returns a replacement plan only if the graph is acyclic. */
-    ExpressionManager withExpression(DataColumn<?> col, DataExpression expression) {
+    public ExpressionManager withExpression(DataColumn<?> col, DataExpression expression) {
         checkColumn(col);
         var candidate = expression.unboundCopy();
         candidate.bind(tbl, col);
@@ -147,7 +160,7 @@ final class ExpressionManager {
         return new ExpressionManager(tbl, next);
     }
     /** Makes the target a normal input again while preserving expressions that reference it. */
-    ExpressionManager withoutExpression(DataColumn<?> col) {
+    public ExpressionManager withoutExpression(DataColumn<?> col) {
         checkColumn(col);
         if (!isComputed(col)) {
             return this;
@@ -159,7 +172,7 @@ final class ExpressionManager {
 
     //  ● Dependencies
     /** Reports whether the plan contains any expressions. */
-    boolean hasExpressions() {
+    public boolean hasExpressions() {
         return !expressions.isEmpty();
     }
     /** Reports whether the specified column is calculated by this plan. */
@@ -167,7 +180,7 @@ final class ExpressionManager {
         return expressions.containsKey(col);
     }
     /** Reports whether removing the column would break a calculation. */
-    boolean hasDependents(DataColumn<?> col) {
+    public boolean hasDependents(DataColumn<?> col) {
         return dependents.containsKey(col);
     }
     /** Returns the direct consumers of a column in schema order. */
@@ -181,7 +194,7 @@ final class ExpressionManager {
 
     //  ● Evaluation
     /** Computes every target, including constants, and returns staged results in evaluation order. */
-    Map<DataColumn<?>, Object> evaluateAll(Function<DataColumn<?>, Object> reader) {
+    public Map<DataColumn<?>, Object> evaluateAll(Function<DataColumn<?>, Object> reader) {
         return evaluate(order, reader);
     }
     /** Computes the downstream columns of a single changed input. */
@@ -189,8 +202,8 @@ final class ExpressionManager {
         return evaluateAffected(List.of(col), reader);
     }
     /** Visits the union of downstream columns once, even when several paths reach the same target. */
-    Map<DataColumn<?>, Object> evaluateAffected(Collection<? extends DataColumn<?>> changed,
-                                               Function<DataColumn<?>, Object> reader) {
+    public Map<DataColumn<?>, Object> evaluateAffected(Collection<? extends DataColumn<?>> changed,
+                                                      Function<DataColumn<?>, Object> reader) {
         var pending = new ArrayDeque<DataColumn<?>>();
         var affected = new HashSet<DataColumn<?>>();
         for (var col : changed) {

@@ -23,7 +23,7 @@ import java.util.function.Function;
 import static tripous.data.internal.expressions.ExpressionNode.*;
 
 /** A parsed expression with a replaceable, table-specific binding and a declared result type. */
-final class DataExpression {
+public final class DataExpression {
     private final String expression;
     private final DataFieldType resultType;
     private final ExpressionNode root;
@@ -87,7 +87,7 @@ final class DataExpression {
 
     //  ● Construction
     /** Parses once, independently of any table or row. */
-    DataExpression(String expression, DataFieldType resultType) {
+    public DataExpression(String expression, DataFieldType resultType) {
         this.expression = Objects.requireNonNull(expression, "expression");
         this.resultType = Objects.requireNonNull(resultType, "resultType");
         if (resultType == DataFieldType.None) {
@@ -104,14 +104,18 @@ final class DataExpression {
         references = source.references;
     }
     /** Creates an independent expression for binding to another table. */
-    DataExpression unboundCopy() {
+    public DataExpression unboundCopy() {
         return new DataExpression(this);
     }
 
     //  ● Binding
     /** Returns the exact input text, including whitespace and original spelling. */
-    String expression() {
+    public String expression() {
         return expression;
+    }
+    /** Returns the logical type used for the final conversion. */
+    public DataFieldType resultType() {
+        return resultType;
     }
     /** Binds a standalone expression without a destination column. */
     void bind(DataTable tbl) {

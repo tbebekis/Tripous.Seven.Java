@@ -8,6 +8,8 @@
 
 package tripous.data;
 
+import tripous.data.internal.expressions.DataExpression;
+
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -22,6 +24,7 @@ public final class DataColumn<T> {
     private int maxLength = -1;
     private boolean unique;
     private boolean readOnly;
+    private DataExpression formula;
     private boolean registered;
     private DataTable tbl;
 
@@ -96,6 +99,9 @@ public final class DataColumn<T> {
             throw new IllegalArgumentException("A column needs a reference type");
         }
         validateMaxLength(type, maxLength);
+        if (isComputed() && formula.resultType().getJavaType() != type) {
+            throw new IllegalArgumentException("Column type does not match the expression result.");
+        }
         type.cast(defaultValue);
         this.type = type;
     }
@@ -117,15 +123,72 @@ public final class DataColumn<T> {
     /** Sets the uniqueness requirement before the column is registered. */
     public void setUnique(boolean unique) {
         requireConfigurable();
+        if (unique && isComputed()) {
+            throw new IllegalArgumentException("A computed column cannot be unique: " + name);
+        }
         this.unique = unique;
     }
     /** Reports whether edits are blocked once a row is added to its table. Defaults to false. */
     public boolean readOnly() {
         return readOnly;
     }
-    /** Changes edit protection at any time. Initial values, loading and rejection remain available. */
+    /** Changes edit protection. A computed column must remain read-only. */
     public void setReadOnly(boolean readOnly) {
+        if (!readOnly && isComputed()) {
+            throw new ReadOnlyException(name);
+        }
         this.readOnly = readOnly;
+    }
+
+    //  ● Expressions
+    /** Returns the original formula or an empty string for an ordinary column. */
+    public String expression() {
+        return formula == null ? "" : formula.expression();
+    }
+    /** Reports whether an expression supplies this column's values. */
+    public boolean isComputed() {
+        return formula != null;
+    }
+    /**
+     * Parses a formula and, when attached, recalculates existing row versions.
+     * Null or blank text restores the default value and retains read-only protection.
+     */
+    public void setExpression(String expression) {
+        setExpression(expression, DataFieldType.getDataFieldType(type));
+    }
+    /** Preserves the logical result type when Boolean and Integer share the same storage. */
+    void setExpression(String expression, DataFieldType resultType) {
+        DataExpression next = null;
+        if (expression == null || expression.isBlank()) {
+            if (!isComputed()) {
+                return;
+            }
+        } else {
+            if (unique) {
+                throw new IllegalArgumentException("A unique column cannot be computed: " + name);
+            }
+            if (resultType == null || resultType == DataFieldType.None || resultType.getJavaType() != type) {
+                throw new IllegalArgumentException("Unsupported expression result type for column: " + name);
+            }
+            if (isComputed() && formula.resultType() == resultType && expression.equals(formula.expression())) {
+                return;
+            }
+            next = new DataExpression(expression, resultType);
+        }
+        if (tbl != null) {
+            tbl.replaceExpression(this, next);
+        }
+        formula = next;
+        if (next != null) {
+            readOnly = true;
+        }
+        if (tbl != null) {
+            tbl.changed();
+        }
+    }
+    /** Returns the parsed definition for the table's private binding. */
+    DataExpression formula() {
+        return formula;
     }
 
     //  ● Caption and defaults
@@ -159,21 +222,36 @@ public final class DataColumn<T> {
     }
     /** Freezes the schema properties used to store and locate row values. */
     void register(DataTable owner) {
+        register(owner, null);
+    }
+    /** Makes ownership provisional until schema initialization succeeds. */
+    void register(DataTable owner, Runnable initialize) {
         if (tbl != null) {
             throw new IllegalArgumentException("Column already belongs to a table");
         }
         tbl = owner;
+        try {
+            if (initialize != null) {
+                initialize.run();
+            }
+        } catch (RuntimeException | Error ex) {
+            tbl = null;
+            throw ex;
+        }
         registered = true;
     }
     /** Clears ownership when the column leaves a table. */
     void unregister() {
         tbl = null;
     }
-    /** Copies the column settings for a separate table. */
+    /** Copies the definition without carrying any source table bindings into the new schema. */
     DataColumn<T> copy() {
         DataColumn<T> col = new DataColumn<>(name, type, caption, defaultValue, maxLength);
         col.setUnique(unique);
         col.setReadOnly(readOnly);
+        if (formula != null) {
+            col.formula = formula.unboundCopy();
+        }
         col.extendedProperties.putAll(extendedProperties);
         return col;
     }

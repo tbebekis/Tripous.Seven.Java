@@ -8,6 +8,9 @@
 
 package tripous.data;
 
+import tripous.data.internal.expressions.DataExpression;
+import tripous.data.internal.expressions.ExpressionManager;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -24,6 +27,7 @@ public class DataTable implements AutoCloseable {
     private final Map<String, Object> extendedProperties = new LinkedHashMap<>();
     private DataSet dataSet;
     private DataView defaultView;
+    private ExpressionManager expressionManager;
     private final Set<DataView> openViews = new HashSet<>();
     private boolean closed;
     private final List<DataColumn<?>> columns = new ArrayList<>();
@@ -59,11 +63,48 @@ public class DataTable implements AutoCloseable {
             throw duplicateValue(col, null);
         }
         Objects.checkIndex(index, columns.size() + 1);
+        if (col.isComputed()) {
+            col.register(this, () -> insertComputedColumn(index, col));
+            return;
+        }
         col.register(this);
         columns.add(index, col);
         rebuildColumnIndexes();
         rows.forEach(row -> row.insertColumn(index));
         deletedRows.forEach(row -> row.insertColumn(index));
+    }
+    /** Exposes the prospective schema to binding and restores the old layout on failure. */
+    private void insertComputedColumn(int index, DataColumn<?> col) {
+        columns.add(index, col);
+        rebuildColumnIndexes();
+        try {
+            applyExpressionChange(col, col.formula(), index);
+        } catch (RuntimeException | Error ex) {
+            columns.remove(index);
+            rebuildColumnIndexes();
+            throw ex;
+        }
+    }
+    /** Stages the entire table before publishing a new plan or any of its calculated values. */
+    private void applyExpressionChange(DataColumn<?> col, DataExpression formula, int insertion) {
+        var manager = expressionManager == null ? new ExpressionManager(this) : expressionManager;
+        var next = formula == null ? manager.withoutExpression(col) : manager.withExpression(col, formula);
+        int target = columnIndex(col);
+        Consumer<Object[]> calculate = values -> {
+            if (formula == null) {
+                values[target] = col.validateValue(col.defaultValue());
+            }
+            calculateExpressions(next, values);
+        };
+        var updates = new ArrayList<Runnable>(rows.size() + deletedRows.size());
+        for (var row : rows) {
+            updates.add(row.stageSchemaUpdate(insertion, calculate));
+        }
+        for (var row : deletedRows) {
+            updates.add(row.stageSchemaUpdate(insertion, calculate));
+        }
+        updates.forEach(Runnable::run);
+        expressionManager = next.hasExpressions() ? next : null;
     }
     /** Rebuilds the name index after a schema change. */
     private void rebuildColumnIndexes() {
@@ -72,14 +113,22 @@ public class DataTable implements AutoCloseable {
             columnIndexes.put(columns.get(index).name(), index);
         }
     }
-    /** Reads and validates a property map in schema order. */
-    private static Object[] readValues(List<DataColumn<?>> schema, Map<String, ?> properties) {
+    /** Fills computed slots in a private buffer using the specified calculation plan. */
+    private void calculateExpressions(ExpressionManager manager, Object[] values) {
+        manager.evaluateAll(source -> values[columnIndex(source)]).forEach((result, value) ->
+                values[columnIndex(result)] = result.validateValue(value));
+    }
+    /** Reads ordinary inputs in schema order and computes the baseline before publishing the row. */
+    private Object[] readValues(List<DataColumn<?>> schema, Map<String, ?> properties) {
         Map<String, Object> namedValues = indexProperties(properties);
         Object[] values = new Object[schema.size()];
         for (int index = 0; index < schema.size(); index++) {
             DataColumn<?> col = schema.get(index);
-            values[index] = col.validateValue(namedValues.get(col.name()));
+            if (!col.isComputed()) {
+                values[index] = col.validateValue(namedValues.get(col.name()));
+            }
         }
+        calculateExpressions(values);
         return values;
     }
     /** Creates a detached row and publishes it after its initial values are ready. */
@@ -103,6 +152,7 @@ public class DataTable implements AutoCloseable {
     private void resetContents() {
         resetRows();
         columns.forEach(DataColumn::unregister);
+        expressionManager = null;
         columns.clear();
         columnIndexes.clear();
     }
@@ -118,9 +168,9 @@ public class DataTable implements AutoCloseable {
     private void notifyTableListeners(DataTableEvent event) {
         List.copyOf(tableListeners).forEach(listener -> listener.accept(event));
     }
-    /** Validates and appends a row, then notifies the table listeners. */
-    private DataRow appendLoadedRow(Object[] values) {
-        validateValues(values);
+    /** Appends a fully calculated baseline after checking its schema and constraints. */
+    DataRow appendLoadedRow(Object[] values) {
+        validateValues(values, false);
         validateUniqueValues(null, values);
         for (int index = 0; index < columns.size(); index++) {
             DataColumn<?> col = columns.get(index);
@@ -133,13 +183,16 @@ public class DataTable implements AutoCloseable {
         onRowAdded(row);
         return row;
     }
-    /** Validates the number and types of the supplied column values. */
-    private void validateValues(Object[] values) {
+    /** Checks row layout and optionally ignores placeholders for calculated columns. */
+    private void validateValues(Object[] values, boolean inputsOnly) {
         if (values.length != columns.size()) {
             throw new IllegalArgumentException("Expected " + columns.size() + " column values");
         }
         for (int index = 0; index < values.length; index++) {
-            columns.get(index).validateValue(values[index]);
+            var col = columns.get(index);
+            if (!inputsOnly || !col.isComputed()) {
+                col.validateValue(values[index]);
+            }
         }
     }
     /** Returns the rows that would remain after rejecting pending changes. */
@@ -297,6 +350,28 @@ public class DataTable implements AutoCloseable {
         insertColumn(index, col);
         changed(DataTableEvent.Kind.ColumnAdded, null, col, null, null);
     }
+    /** Recalculates an attached column before its new definition is published to listeners. */
+    void replaceExpression(DataColumn<?> col, DataExpression formula) {
+        applyExpressionChange(col, formula, -1);
+    }
+    /** Keeps ordinary single-cell edits on the direct path when no calculations are configured. */
+    boolean hasExpressions() {
+        return expressionManager != null;
+    }
+    /** Calculates a complete row in a private buffer before attachment or loading. */
+    void calculateExpressions(Object[] values) {
+        if (expressionManager != null) {
+            calculateExpressions(expressionManager, values);
+        }
+    }
+    /** Calculates only downstream fields against the entire proposed edit, in dependency order. */
+    Map<DataColumn<?>, Object> evaluateAffected(List<DataTableEvent.ColumnChange> inputs, Object[] proposed) {
+        if (expressionManager == null) {
+            return Map.of();
+        }
+        var sources = inputs.stream().map(DataTableEvent.ColumnChange::column).toList();
+        return expressionManager.evaluateAffected(sources, col -> proposed[columnIndex(col)]);
+    }
     /** Removes a named column and its values from both versions of every row. */
     public boolean removeColumn(String name) {
         return removeColumn(indexOfColumn(name));
@@ -310,7 +385,17 @@ public class DataTable implements AutoCloseable {
         if (!containsColumn(index)) {
             return false;
         }
-        DataColumn<?> col = columns.remove(index);
+        DataColumn<?> col = columns.get(index);
+        if (expressionManager != null) {
+            if (expressionManager.hasDependents(col)) {
+                throw new IllegalStateException("Column is referenced by an expression: " + col.name());
+            }
+            if (col.isComputed()) {
+                var next = expressionManager.withoutExpression(col);
+                expressionManager = next.hasExpressions() ? next : null;
+            }
+        }
+        columns.remove(index);
         col.unregister();
         rebuildColumnIndexes();
         rows.forEach(row -> row.removeColumn(index));
@@ -435,7 +520,7 @@ public class DataTable implements AutoCloseable {
     }
     /** Creates a detached row from values in column order. */
     public DataRow newRow(Object... values) {
-        validateValues(values);
+        validateValues(values, false);
         return createDetachedRow(values, null);
     }
     /** Adds a detached row created for this table. */
@@ -463,8 +548,13 @@ public class DataTable implements AutoCloseable {
     /** Applies table-specific values when creating or attaching a new row. */
     void applyNewRowContext(DataRow row) {
     }
-    /** Appends an existing row in the unchanged state. */
+    /** Appends a baseline row in schema order, replacing any supplied computed values. */
     public DataRow loadRow(Object... values) {
+        if (hasExpressions()) {
+            validateValues(values, true);
+            values = java.util.Arrays.copyOf(values, values.length, Object[].class);
+            calculateExpressions(values);
+        }
         return appendLoadedRow(values);
     }
     /** Appends a new row in the added state. */
@@ -534,12 +624,13 @@ public class DataTable implements AutoCloseable {
         tbl.assign(this);
         return tbl;
     }
-    /** Replaces the contents with the source schema and starts with no rows. */
+    /** Copies the schema without rows, resolving expressions only after all destination columns exist. */
     public void assignSchema(DataTable tblSource) {
         Objects.requireNonNull(tblSource, "source");
         if (dataSet != null) {
             dataSet.validateTableName(this, tblSource.name);
         }
+        boolean bindExpressions = tblSource.hasExpressions();
         List<DataColumn<?>> sourceColumns = new ArrayList<>();
         for (DataColumn<?> col : tblSource.columns) {
             DataColumn<?> colCopy = col.copy();
@@ -554,6 +645,9 @@ public class DataTable implements AutoCloseable {
         }
         columns.addAll(sourceColumns);
         rebuildColumnIndexes();
+        if (bindExpressions) {
+            expressionManager = ExpressionManager.bindSchema(this, DataColumn::formula);
+        }
         changed();
     }
     /** Replaces this table with a copy of the source schema and row state. */
@@ -565,6 +659,7 @@ public class DataTable implements AutoCloseable {
         beginBatch();
         try {
             assignSchema(tblSource);
+            // Both versions already contain their calculated values. Preserve them without replaying edits.
             tblSource.rows.forEach(row -> rows.add(row.copyFor(this)));
             tblSource.deletedRows.forEach(row -> deletedRows.add(row.copyFor(this)));
             nextInsertionOrder = tblSource.nextInsertionOrder;

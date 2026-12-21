@@ -8,6 +8,7 @@
 
 package tripous.tests.fx;
 
+import java.util.Locale;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
@@ -17,13 +18,20 @@ import java.util.function.BooleanSupplier;
 import javafx.animation.AnimationTimer;
 import javafx.application.Platform;
 import javafx.scene.Parent;
+import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
+import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import tripous.data.DataColumn;
 import tripous.data.DataRow;
+import tripous.data.MemTable;
 import tripous.desktop.demo.CustomerDemo;
+import tripous.desktop.fx.Binder;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -75,18 +83,91 @@ class CustomerDemoTest {
         return control(root, id, TableView.class);
     }
 
+    //  ● JavaFX lifecycle
+    /** Keeps the toolkit running between windows regardless of test order. */
+    @BeforeAll
+    static void startToolkit() throws Exception {
+        var started = new CountDownLatch(1);
+        Platform.startup(() -> {
+            Platform.setImplicitExit(false);
+            started.countDown();
+        });
+        assertTrue(started.await(10, TimeUnit.SECONDS), "JavaFX did not start");
+    }
+    /** Shuts the toolkit down after all windows have closed. */
+    @AfterAll
+    static void stopToolkit() {
+        Platform.exit();
+    }
+
+    //  ● Calculated fields
+    /** Posts on focus loss and verifies calculated values in the field and the rendered grid. */
+    @Test
+    void calculatedTotalFollowsEditsAndRevert() throws Exception {
+        var stage = onFx(Stage::new);
+        var tbl = new MemTable("Lines");
+        var colUnits = new DataColumn<>("Units", Integer.class);
+        var colTotal = new DataColumn<>("Total", Integer.class);
+        var edtUnits = onFx(TextField::new);
+        var edtTotal = onFx(TextField::new);
+        var grid = onFx(TableView<DataRow>::new);
+        var bindings = onFx(() -> {
+            tbl.addColumn(colUnits);
+            tbl.addColumn(colTotal);
+            colTotal.setExpression("Units * 10");
+            tbl.loadRow(2, null);
+            var DS = tbl.dataView();
+            edtTotal.setEditable(false);
+            return java.util.List.of(Binder.bindNumber(edtUnits, DS, colUnits, Locale.ROOT),
+                    Binder.bindNumber(edtTotal, DS, colTotal, Locale.ROOT), Binder.bind(grid, DS, true));
+        });
+        try {
+            onFx(() -> {
+                stage.setScene(new Scene(new VBox(edtUnits, edtTotal, grid), 320, 240));
+                stage.show();
+                stage.requestFocus();
+                edtUnits.requestFocus();
+                return null;
+            });
+            awaitFx(edtUnits::isFocused, "The quantity field did not receive focus");
+            onFx(() -> {
+                edtUnits.setText("7");
+                assertEquals(2, tbl.currentRow().get(colUnits));
+                assertEquals("20", edtTotal.getText());
+                edtTotal.requestFocus();
+                return null;
+            });
+            awaitFx(() -> edtTotal.isFocused() && "70".equals(edtTotal.getText()) && showsTotal(grid, "70"),
+                    "The calculated total did not refresh after posting");
+            onFx(() -> {
+                assertSame(tbl.currentRow(), grid.getSelectionModel().getSelectedItem());
+                assertEquals(20, tbl.currentRow().getOriginal(colTotal));
+                tbl.rejectChanges();
+                return null;
+            });
+            awaitFx(() -> "2".equals(edtUnits.getText()) && "20".equals(edtTotal.getText()) && showsTotal(grid, "20"),
+                    "The original quantity and total did not return after rejection");
+        } finally {
+            onFx(() -> {
+                bindings.forEach(binding -> binding.close());
+                stage.close();
+                tbl.close();
+                return null;
+            });
+        }
+    }
+    /** Checks the actual cell text after a pulse rather than invoking the value factory. */
+    private static boolean showsTotal(TableView<DataRow> grid, String text) {
+        return grid.lookupAll(".table-cell").stream().anyMatch(node ->
+                node instanceof javafx.scene.control.TableCell<?, ?> cell && cell.getIndex() == 0
+                        && cell.getTableColumn() == grid.getColumns().getLast() && text.equals(cell.getText()));
+    }
+
     //  ● Customer workflow
     /** Adds a customer and contact, posts field edits on focus loss, and reverts the tree. */
     @Test
     void addsEditsAndRevertsCustomersAndContacts() throws Exception {
-        var started = new CountDownLatch(1);
-        Platform.startup(started::countDown);
-        try {
-            assertTrue(started.await(10, TimeUnit.SECONDS), "JavaFX did not start");
-            runCustomerWorkflow();
-        } finally {
-            Platform.exit();
-        }
+        runCustomerWorkflow();
     }
     /** Drives the shown demo and closes its bindings and window afterward. */
     private static void runCustomerWorkflow() throws Exception {

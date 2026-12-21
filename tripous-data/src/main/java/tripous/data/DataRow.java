@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /** A row whose values follow the column order of its table. */
 public final class DataRow {
@@ -52,6 +53,56 @@ public final class DataRow {
         if (state != DataRowState.Detached) {
             tbl.onColumnChanged(new DataTableEvent(tbl, DataTableEvent.Kind.ColumnChanged, this, col, oldValue, newValue));
         }
+    }
+    /** Retains the single-cell event fields only when a set operation changes exactly one value. */
+    private DataTableEvent editEvent(DataTableEvent.Kind kind, List<DataTableEvent.ColumnChange> changes,
+                                     boolean single) {
+        if (single && changes.size() == 1) {
+            var change = changes.getFirst();
+            return new DataTableEvent(tbl, kind, this, change.column(), change.oldValue(), change.newValue(), changes);
+        }
+        return new DataTableEvent(tbl, kind, this, null, null, null, changes);
+    }
+    /** Prepares direct and computed changes together. No row value is written before the pre-change hook returns. */
+    private void applyEdit(Object[] updated, List<DataTableEvent.ColumnChange> changes, boolean single) {
+        if (changes.isEmpty()) {
+            return;
+        }
+        if (state == DataRowState.Detached) {
+            values = updated;
+            return;
+        }
+        int inputCount = changes.size();
+        for (var entry : tbl.evaluateAffected(changes, updated).entrySet()) {
+            var col = entry.getKey();
+            int index = tbl.columnIndex(col);
+            Object result = col.validateValue(entry.getValue());
+            if (!Objects.equals(values[index], result)) {
+                updated[index] = result;
+                changes.add(new DataTableEvent.ColumnChange(col, values[index], result));
+            }
+        }
+        tbl.validateUniqueValues(this, updated);
+        // Schema changes and staged edits replace the array. Direct edits may change it in place.
+        Object[] before = values;
+        Object[] snapshot = tbl.hasExpressions() ? null : values.clone();
+        DataRowState previousState = state;
+        tbl.onColumnChanging(editEvent(DataTableEvent.Kind.ColumnChanging, changes, single));
+        requireEditable();
+        if (state != previousState || before != values || (snapshot != null && !Arrays.equals(snapshot, values))) {
+            throw new ConcurrentModificationException("Row or schema changed during ColumnChanging");
+        }
+        for (int i = 0; i < changes.size(); i++) {
+            var change = changes.get(i);
+            if (i < inputCount) {
+                requireWritable(change.column());
+            }
+            change.column().validateValue(change.newValue());
+        }
+        tbl.validateUniqueValues(this, updated);
+        values = updated;
+        markModified();
+        tbl.onColumnChanged(editEvent(DataTableEvent.Kind.ColumnChanged, changes, single));
     }
     /** Marks a baseline row as modified. */
     private void markModified() {
@@ -153,6 +204,11 @@ public final class DataRow {
     void attach(DataTable owner, long order) {
         validateAttachment(owner);
         tbl.validateUniqueValues(this, values);
+        if (tbl.hasExpressions()) {
+            Object[] proposed = Arrays.copyOf(values, values.length, Object[].class);
+            tbl.calculateExpressions(proposed);
+            values = proposed;
+        }
         detachedColumns = null;
         insertionOrder = order;
         state = DataRowState.Added;
@@ -206,8 +262,7 @@ public final class DataRow {
         Map<String, Object> namedValues = DataTable.indexProperties(properties);
         Objects.requireNonNull(excludedColumns, "excludedColumns");
         List<DataColumn<?>> schema = schema();
-        Object[] previous = values.clone();
-        Object[] updated = previous.clone();
+        Object[] updated = values.clone();
         List<DataTableEvent.ColumnChange> changes = new ArrayList<>();
         for (int index = 0; index < schema.size(); index++) {
             DataColumn<?> col = schema.get(index);
@@ -215,34 +270,12 @@ public final class DataRow {
             if (namedValues.containsKey(name) && excludedColumns.stream().noneMatch(name::equalsIgnoreCase)) {
                 requireWritable(col);
                 updated[index] = col.validateValue(namedValues.get(name));
-                if (!Objects.equals(previous[index], updated[index])) {
-                    changes.add(new DataTableEvent.ColumnChange(col, previous[index], updated[index]));
+                if (!Objects.equals(values[index], updated[index])) {
+                    changes.add(new DataTableEvent.ColumnChange(col, values[index], updated[index]));
                 }
             }
         }
-        if (!changes.isEmpty()) {
-            if (state != DataRowState.Detached) {
-                tbl.validateUniqueValues(this, updated);
-                tbl.onColumnChanging(new DataTableEvent(tbl, DataTableEvent.Kind.ColumnChanging, this,
-                        null, null, null, changes));
-            }
-            requireEditable();
-            if (!schema.equals(schema()) || !Arrays.equals(previous, values)) {
-                throw new ConcurrentModificationException("Row or schema changed during ColumnChanging");
-            }
-            if (state != DataRowState.Detached) {
-                for (var change : changes) {
-                    requireWritable(change.column());
-                }
-                tbl.validateUniqueValues(this, updated);
-            }
-            values = updated;
-            markModified();
-            if (state != DataRowState.Detached) {
-                tbl.onColumnChanged(new DataTableEvent(tbl, DataTableEvent.Kind.ColumnChanged, this,
-                        null, null, null, changes));
-            }
-        }
+        applyEdit(updated, changes, false);
     }
     /** Copies values from columns with matching names. */
     public void copyFromRow(DataRow row) {
@@ -254,6 +287,20 @@ public final class DataRow {
     }
 
     //  ● Schema updates
+    /** Prepares both versions for a schema change without marking the row as edited. */
+    Runnable stageSchemaUpdate(int insertion, Consumer<Object[]> calculate) {
+        Object[] current = insertion < 0 ? values.clone() : insertValue(values, insertion);
+        calculate.accept(current);
+        Object[] baseline = originalValues == null ? null
+                : insertion < 0 ? originalValues.clone() : insertValue(originalValues, insertion);
+        if (baseline != null) {
+            calculate.accept(baseline);
+        }
+        return () -> {
+            values = current;
+            originalValues = baseline;
+        };
+    }
     /** Inserts a null value at the new column position in both versions. */
     void insertColumn(int index) {
         values = insertValue(values, index);
@@ -310,13 +357,22 @@ public final class DataRow {
         Object checkedValue = col.validateValue(value);
         Object previous = values[index];
         if (!Objects.equals(previous, checkedValue)) {
+            if (state != DataRowState.Detached && tbl.hasExpressions()) {
+                Object[] updated = values.clone();
+                updated[index] = checkedValue;
+                var changes = new ArrayList<DataTableEvent.ColumnChange>();
+                changes.add(new DataTableEvent.ColumnChange(col, previous, checkedValue));
+                applyEdit(updated, changes, true);
+                return;
+            }
             if (state != DataRowState.Detached) {
                 tbl.validateUniqueValue(this, index, checkedValue);
             }
             valuesChanging(col, previous, checkedValue);
             requireEditable();
             requireWritable(col);
-            if (columnIndex(col) != index || !Objects.equals(previous, values[index])) {
+            if ((state != DataRowState.Detached && tbl.hasExpressions())
+                    || columnIndex(col) != index || !Objects.equals(previous, values[index])) {
                 throw new ConcurrentModificationException("Cell or schema changed during ColumnChanging");
             }
             if (state != DataRowState.Detached) {
