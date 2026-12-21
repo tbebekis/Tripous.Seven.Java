@@ -233,7 +233,7 @@ public final class SqlStore {
                        int commandTimeout, SqlParams params) throws SQLException {
         try (var command = provider.createCommand(context, sqlText, params, commandTimeout)) {
             logSql(command);
-            return command.statement().executeUpdate();
+            return provider.executeUpdate(command);
         } catch (SQLException | RuntimeException ex) {
             log(ex, sqlText);
             throw ex;

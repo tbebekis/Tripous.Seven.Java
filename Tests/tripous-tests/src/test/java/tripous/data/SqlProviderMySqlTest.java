@@ -57,6 +57,19 @@ class SqlProviderMySqlTest {
         assertThrows(UnsupportedOperationException.class, () -> provider.nextIdByGeneratorSql("G_Customer"));
     }
 
+    /** Checks full column definitions, escaped identifiers and named constraint removal. */
+    @Test
+    void alterations() {
+        assertEquals(AlterTableType.all(), provider.supportedAlterTableTypes());
+        assertEquals("ALTER TABLE `T` MODIFY COLUMN `C` varchar(40) CHARACTER SET utf8mb4 not null DEFAULT '@BOOL'",
+                provider.setColumnLengthSql("T", "C", "@NVARCHAR(40)", "@NOT_NULL", "'@BOOL'"));
+        assertEquals("ALTER TABLE `T` MODIFY COLUMN `C` integer NULL",
+                provider.dropNotNullSql("T", "C", "integer"));
+        assertEquals("ALTER TABLE `T` DROP INDEX `U``1`", provider.dropUniqueConstraintSql("T", "U`1"));
+        assertEquals("ALTER TABLE `T` DROP FOREIGN KEY `F`", provider.dropForeignKeySql("T", "F"));
+        assertThrows(IllegalArgumentException.class, () -> provider.setNotNullSql("T", "C", " "));
+    }
+
     //  ● Integration
     /** Requires a fresh database name and a user with CREATE privileges on a disposable server. */
     @Test
@@ -75,12 +88,32 @@ class SqlProviderMySqlTest {
         assertEquals("utf8mb4", store.selectResult("SELECT @@character_set_database"));
         assertNotNull(store.getServerDateTime());
         DbSchemaTest.verifyCatalog(info, store);
+        AlterTableTest.verifyServer(info, store);
+        verifyColumnAttributes(store);
         store.createTable("CREATE TABLE Customer (Id @INT64 @AUTO_INC @NOT_NULL @PRIMARY_KEY, Qty integer) ENGINE=InnoDB");
         assertFalse(provider.createDatabase(info));
         assertTrue(store.tableExists("Customer"));
         store.execSql("CREATE VIEW CustomerList AS SELECT * FROM Customer");
         verifyKeys(info, store);
         verifyTypes(info, store);
+    }
+    /** Confirms that explicitly restated attributes survive each MySQL MODIFY COLUMN operation. */
+    private void verifyColumnAttributes(SqlStore store) throws SQLException {
+        store.createTable("CREATE TABLE alt_attrs (id INTEGER PRIMARY KEY, code @NVARCHAR(10) NOT NULL DEFAULT 'α')");
+        try {
+            store.execSql(provider.setColumnLengthSql("alt_attrs", "code", "@NVARCHAR(30)", "@NOT_NULL", "'α'"));
+            String definition = "@NVARCHAR(30) DEFAULT 'α'";
+            store.execSql(provider.dropNotNullSql("alt_attrs", "code", definition));
+            store.execSql("INSERT INTO alt_attrs (id) VALUES (1)");
+            store.execSql(provider.setNotNullSql("alt_attrs", "code", definition));
+            store.execSql("INSERT INTO alt_attrs (id) VALUES (2)");
+            assertEquals(2, store.integerResult("SELECT COUNT(*) FROM alt_attrs WHERE code='α'", -1));
+            assertEquals(1, store.integerResult("SELECT COUNT(*) FROM information_schema.columns "
+                    + "WHERE table_schema=DATABASE() AND table_name='alt_attrs' AND column_name='code' "
+                    + "AND character_maximum_length=30 AND character_set_name='utf8mb4' AND is_nullable='NO'", -1));
+        } finally {
+            store.execSql("DROP TABLE alt_attrs");
+        }
     }
     /** Checks identity restart, connection-local IDs and transactional locking. */
     private void verifyKeys(DbConnectionInfo info, SqlStore store) throws SQLException {

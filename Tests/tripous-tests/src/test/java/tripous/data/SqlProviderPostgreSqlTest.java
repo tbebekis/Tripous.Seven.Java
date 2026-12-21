@@ -41,6 +41,16 @@ class SqlProviderPostgreSqlTest {
         assertThrows(IllegalArgumentException.class, () -> provider.nextIdByGeneratorSql("bad'name"));
         assertThrows(UnsupportedOperationException.class, () -> provider.lastIdSql("Customer"));
     }
+    /** Preserves quoted catalog spelling and expands only the type declaration. */
+    @Test
+    void alterations() {
+        assertEquals(AlterTableType.all(), provider.supportedAlterTableTypes());
+        assertEquals("ALTER TABLE \"Order Lines\" ADD COLUMN note varchar(25) DEFAULT '@BOOL'",
+                provider.addColumnSql("Order Lines", "note @NVARCHAR(25) DEFAULT '@BOOL'"));
+        assertEquals("ALTER TABLE \"T\" RENAME COLUMN \"A\" TO \"B\"", provider.renameColumnSql("T", "A", "B"));
+        assertEquals("ALTER TABLE \"T\" DROP \"B\"", provider.dropColumnSql("T", "B"));
+        assertEquals("DROP INDEX \"Order Index\"", provider.dropIndexSql("T", "Order Index"));
+    }
     /** Creates a new database only on explicit opt-in. The caller owns the disposable server. */
     @Test
     void disposableDatabase() throws SQLException {
@@ -57,6 +67,7 @@ class SqlProviderPostgreSqlTest {
         var store = new SqlStore(info);
         assertNotNull(store.getServerDateTime());
         DbSchemaTest.verifyCatalog(info, store);
+        AlterTableTest.verifyServer(info, store);
         store.createTable("CREATE TABLE Customer (Id @INT64 @AUTO_INC @NOT_NULL @PRIMARY_KEY, Counter integer)");
         assertTrue(store.tableExists("Customer"));
         assertThrows(IllegalStateException.class, () -> provider.createGenerator(info, "Customer"));

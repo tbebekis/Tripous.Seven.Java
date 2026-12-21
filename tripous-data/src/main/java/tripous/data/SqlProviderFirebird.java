@@ -10,6 +10,7 @@ package tripous.data;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.EnumSet;
 import java.util.Locale;
 
 /**
@@ -176,6 +177,25 @@ public final class SqlProviderFirebird extends SqlProvider {
     @Override
     public String nullSql() {
         return "";
+    }
+
+    //  ● Table alterations
+    /** Supports every direct alteration defined by Tripous. */
+    @Override
+    public EnumSet<AlterTableType> supportedAlterTableTypes() {
+        return AlterTableType.all();
+    }
+    /** Firebird renames a column with ALTER COLUMN ... TO. */
+    @Override
+    public String renameColumnSql(String tableName, String columnName, String newColumnName) {
+        return "ALTER TABLE " + quoteName(tableName) + " ALTER COLUMN " + quoteName(columnName)
+                + " TO " + quoteName(newColumnName);
+    }
+    /** Uses ADD without COLUMN and removes whitespace left by an empty @NULL token. */
+    @Override
+    public String addColumnSql(String tableName, String columnDef) {
+        checkSqlFragment(columnDef);
+        return "ALTER TABLE " + quoteName(tableName) + " ADD " + replaceDataTypePlaceholders(columnDef).stripTrailing();
     }
 
     //  ● Key generation

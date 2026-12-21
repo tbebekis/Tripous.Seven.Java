@@ -55,6 +55,19 @@ class SqlProviderFirebirdTest {
         assertThrows(UnsupportedOperationException.class, () -> provider.lastIdSql("Customer"));
     }
 
+    /** Checks catalog casing, ADD syntax, character set placement and column renaming. */
+    @Test
+    void alterations() {
+        assertEquals(AlterTableType.all(), provider.supportedAlterTableTypes());
+        assertEquals("ALTER TABLE \"ITEMS\" ADD Notes varchar(25) CHARACTER SET UTF8",
+                provider.addColumnSql("Items", "Notes @NVARCHAR(25) @NULL"));
+        assertEquals("ALTER TABLE \"ITEMS\" ALTER COLUMN \"NOTES\" TO \"CODE\"",
+                provider.renameColumnSql("Items", "Notes", "Code"));
+        assertEquals("ALTER TABLE \"ITEMS\" DROP \"CODE\"", provider.dropColumnSql("Items", "Code"));
+        assertEquals("DROP INDEX \"IX_ITEMS\"", provider.dropIndexSql("Items", "ix_items"));
+        assertThrows(IllegalArgumentException.class, () -> provider.addColumnSql("Items", " "));
+    }
+
     //  ● Integration
     /** Requires a fresh database path on a disposable Firebird 4 or later server. */
     @Test
@@ -72,6 +85,7 @@ class SqlProviderFirebirdTest {
         var store = new SqlStore(info);
         assertNotNull(store.getServerDateTime());
         DbSchemaTest.verifyCatalog(info, store);
+        AlterTableTest.verifyServer(info, store);
         assertEquals(32768, store.selectResult("SELECT MON$PAGE_SIZE FROM MON$DATABASE"));
         assertEquals(1, ((Number) store.selectResult("SELECT MON$FORCED_WRITES FROM MON$DATABASE")).intValue());
         store.createTable("CREATE TABLE Customer (Id @INT64 @AUTO_INC @NOT_NULL @PRIMARY_KEY, Qty integer)");

@@ -50,6 +50,21 @@ class SqlProviderMsSqlTest {
         assertThrows(UnsupportedOperationException.class, () -> provider.nextIdByGeneratorSql("G_Customer"));
     }
 
+    /** Verifies Unicode literals, quoted identifiers and required ALTER COLUMN fragments. */
+    @Test
+    void alterations() {
+        assertEquals(AlterTableType.all(), provider.supportedAlterTableTypes());
+        assertEquals("EXEC sys.sp_rename N'[Owner''s]]List].[Code]', N'Τιμή''ς', N'COLUMN'",
+                provider.renameColumnSql("Owner's]List", "Code", "Τιμή'ς"));
+        assertEquals("ALTER TABLE [T] ADD [C] nvarchar(10)", provider.addColumnSql("T", "[C] @NVARCHAR(10)"));
+        assertEquals("ALTER TABLE [T] ALTER COLUMN [C] nvarchar(50) not null",
+                provider.setColumnLengthSql("T", "C", "@NVARCHAR(50)", "@NOT_NULL", "'unused'"));
+        assertEquals("DROP INDEX [I] ON [T]", provider.dropIndexSql("T", "I"));
+        assertThrows(IllegalArgumentException.class, () -> provider.setColumnLengthSql("T", "C", "int", "", ""));
+        assertThrows(IllegalArgumentException.class, () -> provider.setNotNullSql("T", "C", " "));
+        assertThrows(IllegalArgumentException.class, () -> provider.dropColumnDefaultSql("T", " "));
+    }
+
     //  ● Integration
     /** Requires a fresh database name and CREATE DATABASE privileges on a disposable SQL Server. */
     @Test
@@ -67,6 +82,8 @@ class SqlProviderMsSqlTest {
         var store = new SqlStore(info);
         assertNotNull(store.getServerDateTime());
         DbSchemaTest.verifyCatalog(info, store);
+        AlterTableTest.verifyServer(info, store);
+        verifyNamedDefault(store);
         store.createTable("CREATE TABLE Customer (Id @INT64 @AUTO_INC @NOT_NULL @PRIMARY_KEY, Qty int)");
         assertFalse(provider.createDatabase(info));
         assertTrue(store.tableExists("Customer"));
@@ -81,6 +98,24 @@ class SqlProviderMsSqlTest {
         provider.setTableGeneratorTo(info, "Owner's]List", 12);
         store.execSql("INSERT INTO [Owner's]]List] DEFAULT VALUES");
         assertEquals(12, store.selectResult("SELECT Id FROM [Owner's]]List]"));
+    }
+    /** Drops only the intended named default, even with quoted names and a repeated request. */
+    private void verifyNamedDefault(SqlStore store) throws SQLException {
+        String table = "Owner's]Defaults";
+        String column = "Τιμή'ς";
+        String quoted = provider.quoteName(table);
+        store.execSql("CREATE TABLE " + quoted + " (id int DEFAULT 7, "
+                + provider.quoteName(column) + " int NULL CONSTRAINT [DF_Owner's]]Code] DEFAULT 42)");
+        try {
+            String drop = provider.dropColumnDefaultSql(table, column);
+            store.execSql(drop);
+            store.execSql(drop);
+            store.execSql("INSERT INTO " + quoted + " DEFAULT VALUES");
+            assertEquals(7, store.integerResult("SELECT id FROM " + quoted
+                    + " WHERE " + provider.quoteName(column) + " IS NULL", -1));
+        } finally {
+            store.execSql("DROP TABLE " + quoted);
+        }
     }
     /** Commits a single insert with a trailing line comment and checks the returned identity. */
     private void insert(SqlStore store, long expected) throws SQLException {

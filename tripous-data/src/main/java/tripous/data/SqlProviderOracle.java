@@ -14,6 +14,7 @@ import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.EnumSet;
 import java.util.Locale;
 
 /** Oracle Thin access using sequences for Tripous integer keys. */
@@ -22,6 +23,10 @@ public final class SqlProviderOracle extends SqlProvider {
     private static final String owner = "SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')";
 
     //  ● Private methods
+    /** Changes only the attributes specified in the Oracle MODIFY clause. */
+    private String modifyColumnSql(String tableName, String columnName, String definition) {
+        return "ALTER TABLE " + quoteName(tableName) + " MODIFY (" + quoteName(columnName) + " " + definition + ")";
+    }
     /** Isolates Oracle's implicit DDL commits from any active application transaction. */
     private void executeSequenceDdl(JdbcConnectionSettings settings, String sql) throws SQLException {
         try (var connection = openConnection(settings);
@@ -184,6 +189,52 @@ public final class SqlProviderOracle extends SqlProvider {
     @Override
     public String nBlobTextSql() {
         return "nclob";
+    }
+
+    //  ● Table alterations
+    /** Supports every direct alteration defined by Tripous. Oracle implicitly commits DDL. */
+    @Override
+    public EnumSet<AlterTableType> supportedAlterTableTypes() {
+        return AlterTableType.all();
+    }
+    /** Adds a column using Oracle ADD syntax and portable type tokens. */
+    @Override
+    public String addColumnSql(String tableName, String columnDef) {
+        checkSqlFragment(columnDef);
+        return "ALTER TABLE " + quoteName(tableName) + " ADD " + replaceDataTypePlaceholders(columnDef);
+    }
+    /** Drops a column using the explicit COLUMN keyword. */
+    @Override
+    public String dropColumnSql(String tableName, String columnName) {
+        return "ALTER TABLE " + quoteName(tableName) + " DROP COLUMN " + quoteName(columnName);
+    }
+    /** Changes the type declaration while preserving the existing nullability and default. */
+    @Override
+    public String setColumnLengthSql(String tableName, String columnName, String dataType,
+                                     String required, String defaultExpression) {
+        checkSqlFragment(dataType);
+        return modifyColumnSql(tableName, columnName, replaceDataTypePlaceholders(dataType));
+    }
+    /** Requires a value without restating the type. */
+    @Override
+    public String setNotNullSql(String tableName, String columnName, String dataType) {
+        return modifyColumnSql(tableName, columnName, "NOT NULL");
+    }
+    /** Allows nulls without restating the type. */
+    @Override
+    public String dropNotNullSql(String tableName, String columnName, String dataType) {
+        return modifyColumnSql(tableName, columnName, "NULL");
+    }
+    /** Changes the default to an application-authored SQL expression. */
+    @Override
+    public String setColumnDefaultSql(String tableName, String columnName, String defaultExpression) {
+        checkSqlFragment(defaultExpression);
+        return modifyColumnSql(tableName, columnName, "DEFAULT " + defaultExpression);
+    }
+    /** Oracle represents a removed default as an explicit DEFAULT NULL. */
+    @Override
+    public String dropColumnDefaultSql(String tableName, String columnName) {
+        return modifyColumnSql(tableName, columnName, "DEFAULT NULL");
     }
 
     //  ● Key generation

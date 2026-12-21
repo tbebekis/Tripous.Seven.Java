@@ -20,16 +20,23 @@ import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.EnumSet;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 /** SQLite database access through the standard JDBC API. */
 public final class SqlProviderSqlite extends SqlProvider {
     private static final String prefix = "jdbc:sqlite:";
+    private static final String columnIdentifier = "(?:\"(?:[^\"]|\"\")*+\"|[\\p{L}_][\\p{L}\\p{Nd}_$]*)";
+    private static final Pattern setNotNull = Pattern.compile(
+            "\\s*ALTER\\s+TABLE\\s+" + columnIdentifier + "\\s+ALTER\\s+COLUMN\\s+" + columnIdentifier
+                    + "\\s+SET\\s+NOT\\s+NULL\\s*;?\\s*", Pattern.CASE_INSENSITIVE);
     // SQLite open_mode flags used by the JDBC driver.
     private static final int readOnly = 1;
     private static final int readWrite = 2;
     private static final int create = 4;
     private static final int memory = 128;
+    private EnumSet<AlterTableType> alterations;
 
     //  ● Private methods
     /** Extracts the SQLite data source, including any JDBC query options. */
@@ -71,6 +78,20 @@ public final class SqlProviderSqlite extends SqlProvider {
         return Path.of(name.replace("[BackUp]", folder.resolve("BackUp").toString())
                 .replace("[AppPath]", folder.toString()).replace("[Data]", folder.toString()))
                 .toAbsolutePath().normalize();
+    }
+
+    /** Derives direct alterations from the SQLite engine version, independently of the JDBC driver version. */
+    static EnumSet<AlterTableType> alterationsForVersion(String version) {
+        var result = EnumSet.of(AlterTableType.ColumnAddOrDrop, AlterTableType.ColumnRename);
+        String[] parts = version.split("\\.");
+        if (parts.length >= 2 && parts[0].matches("[0-9]+") && parts[1].matches("[0-9]+")) {
+            int major = Integer.parseInt(parts[0]);
+            int minor = Integer.parseInt(parts[1]);
+            if (major > 3 || (major == 3 && minor >= 53)) {
+                result.add(AlterTableType.ColumnSetOrDropNotNull);
+            }
+        }
+        return result;
     }
 
     //  ● Construction
@@ -127,6 +148,26 @@ public final class SqlProviderSqlite extends SqlProvider {
     @Override
     public boolean canCreateDatabases() {
         return true;
+    }
+
+    //  ● Table alterations
+    /** Probes the engine once per provider without opening an application database. Failed probes can be retried. */
+    @Override
+    public synchronized EnumSet<AlterTableType> supportedAlterTableTypes() {
+        if (alterations == null) {
+            var settings = connectionStringAdapter().toJdbcConnectionSettings("Database=:memory:");
+            try {
+                alterations = alterationsForVersion(getServerVersion(settings));
+            } catch (SQLException ex) {
+                throw new IllegalStateException("Cannot determine the SQLite engine version.", ex);
+            }
+        }
+        return alterations.clone();
+    }
+    /** Uses the explicit SQLite DROP COLUMN syntax. */
+    @Override
+    public String dropColumnSql(String tableName, String columnName) {
+        return "ALTER TABLE " + quoteName(tableName) + " DROP COLUMN " + quoteName(columnName);
     }
 
     //  ● Connections
@@ -223,6 +264,17 @@ public final class SqlProviderSqlite extends SqlProvider {
     @Override
     public String viewExistsSql() {
         return "SELECT name FROM sqlite_master WHERE type = 'view' AND name = :ViewName COLLATE NOCASE";
+    }
+
+    //  ● SQL commands
+    /** SQLite JDBC reports an empty result set for SET NOT NULL and rejects executeUpdate before execution. */
+    @Override
+    int executeUpdate(SqlCommand command) throws SQLException {
+        if (setNotNull.matcher(command.commandText()).matches()) {
+            command.statement().execute();
+            return 0;
+        }
+        return super.executeUpdate(command);
     }
 
     //  ● Result columns

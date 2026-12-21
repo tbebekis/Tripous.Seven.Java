@@ -9,6 +9,7 @@
 package tripous.data;
 
 import java.sql.SQLException;
+import java.util.EnumSet;
 import java.util.Locale;
 
 /** Microsoft SQL Server database access through the standard JDBC API. */
@@ -17,9 +18,16 @@ public final class SqlProviderMsSql extends SqlProvider {
     private static final int databaseAlreadyExists = 1801;
 
     //  ● Private methods
-    /** Quotes an identifier embedded in a Unicode string literal for DBCC. */
-    private String tableLiteral(String tableName) {
-        return "N'" + quoteName(tableName).replace("'", "''") + "'";
+    /** Quotes a value embedded in a Unicode SQL Server literal. */
+    private static String quoteUnicodeLiteral(String value) {
+        return "N'" + value.replace("'", "''") + "'";
+    }
+    /** Restates the type and nullability together as required by ALTER COLUMN. */
+    private String alterColumnSql(String tableName, String columnName, String dataType, String required) {
+        checkSqlFragment(dataType);
+        checkSqlFragment(required);
+        return "ALTER TABLE " + quoteName(tableName) + " ALTER COLUMN " + quoteName(columnName) + " "
+                + replaceDataTypePlaceholders(dataType) + " " + replaceDataTypePlaceholders(required);
     }
 
     //  ● Construction
@@ -153,6 +161,82 @@ public final class SqlProviderMsSql extends SqlProvider {
         return "nvarchar(max)";
     }
 
+    //  ● Table alterations
+    /** Supports every direct alteration defined by Tripous. */
+    @Override
+    public EnumSet<AlterTableType> supportedAlterTableTypes() {
+        return AlterTableType.all();
+    }
+    /** Passes the qualified old name and the unqualified new name to sp_rename. */
+    @Override
+    public String renameColumnSql(String tableName, String columnName, String newColumnName) {
+        if (newColumnName == null || newColumnName.isBlank()) {
+            throw new IllegalArgumentException("A new column name is required.");
+        }
+        String column = quoteName(tableName) + "." + quoteName(columnName);
+        return "EXEC sys.sp_rename " + quoteUnicodeLiteral(column) + ", " + quoteUnicodeLiteral(newColumnName)
+                + ", N'COLUMN'";
+    }
+    /** SQL Server uses ADD without the COLUMN keyword. */
+    @Override
+    public String addColumnSql(String tableName, String columnDef) {
+        checkSqlFragment(columnDef);
+        return "ALTER TABLE " + quoteName(tableName) + " ADD " + replaceDataTypePlaceholders(columnDef);
+    }
+    /** Drops a column after its dependent constraints have been removed. */
+    @Override
+    public String dropColumnSql(String tableName, String columnName) {
+        return "ALTER TABLE " + quoteName(tableName) + " DROP COLUMN " + quoteName(columnName);
+    }
+    /** Changes the type and nullability. SQL Server manages defaults as separate constraints. */
+    @Override
+    public String setColumnLengthSql(String tableName, String columnName, String dataType,
+                                     String required, String defaultExpression) {
+        return alterColumnSql(tableName, columnName, dataType, required);
+    }
+    /** Requires a value using the supplied type declaration. */
+    @Override
+    public String setNotNullSql(String tableName, String columnName, String dataType) {
+        return alterColumnSql(tableName, columnName, dataType, "NOT NULL");
+    }
+    /** Allows nulls using the supplied type declaration. */
+    @Override
+    public String dropNotNullSql(String tableName, String columnName, String dataType) {
+        return alterColumnSql(tableName, columnName, dataType, "NULL");
+    }
+    /** Adds a default constraint with a server-generated name. */
+    @Override
+    public String setColumnDefaultSql(String tableName, String columnName, String defaultExpression) {
+        checkSqlFragment(defaultExpression);
+        return "ALTER TABLE " + quoteName(tableName) + " ADD DEFAULT " + defaultExpression
+                + " FOR " + quoteName(columnName);
+    }
+    /** Looks up the actual default constraint name and drops it only if present. */
+    @Override
+    public String dropColumnDefaultSql(String tableName, String columnName) {
+        String table = quoteName(tableName);
+        if (columnName == null || columnName.isBlank()) {
+            throw new IllegalArgumentException("A column name is required.");
+        }
+        return """
+                DECLARE @ConstraintName sysname;
+                SELECT @ConstraintName = D.name
+                FROM sys.default_constraints AS D
+                JOIN sys.columns AS C ON C.object_id = D.parent_object_id AND C.column_id = D.parent_column_id
+                WHERE C.object_id = OBJECT_ID(%s, N'U') AND C.name = %s;
+                IF @ConstraintName IS NOT NULL
+                BEGIN
+                    DECLARE @Sql nvarchar(max) = %s + QUOTENAME(@ConstraintName);
+                    EXEC sys.sp_executesql @Sql;
+                END""".formatted(quoteUnicodeLiteral(table), quoteUnicodeLiteral(columnName),
+                quoteUnicodeLiteral("ALTER TABLE " + table + " DROP CONSTRAINT "));
+    }
+    /** Drops a standalone index from the named table. */
+    @Override
+    public String dropIndexSql(String tableName, String indexName) {
+        return "DROP INDEX " + quoteName(indexName) + " ON " + quoteName(tableName);
+    }
+
     //  ● Key generation
     /** Reads the identity in the INSERT scope, independently of any trigger identities. */
     @Override
@@ -175,7 +259,7 @@ public final class SqlProviderMsSql extends SqlProvider {
      */
     @Override
     public void setTableGeneratorTo(JdbcConnectionSettings settings, String tableName, long value) throws SQLException {
-        String sql = "DBCC CHECKIDENT (" + tableLiteral(tableName) + ", RESEED, " + value + ") WITH NO_INFOMSGS";
+        String sql = "DBCC CHECKIDENT (" + quoteUnicodeLiteral(quoteName(tableName)) + ", RESEED, " + value + ") WITH NO_INFOMSGS";
         try (var context = beginTransactionContext(settings)) {
             try (var command = createCommand(context.activeConnection(), sql, new SqlParams())) {
                 command.statement().execute();

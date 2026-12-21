@@ -20,6 +20,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -40,6 +41,18 @@ public abstract class SqlProvider {
     }
 
     //  ● Private methods
+    /** Rejects unsupported direct changes before generating SQL for the wrong dialect. */
+    private void checkAlterTableType(AlterTableType type) {
+        if (!supportsAlterTableType(type)) {
+            throw new UnsupportedOperationException(name() + " does not support direct alteration " + type + ".");
+        }
+    }
+    /** Requires an application-authored fragment, leaving its SQL syntax to the database. */
+    static void checkSqlFragment(String text) {
+        if (text == null || text.isBlank()) {
+            throw new IllegalArgumentException("A SQL fragment is required.");
+        }
+    }
     /** Identifies characters that prevent a partial DDL token match. */
     private static boolean isTokenPart(char ch) {
         return Character.isLetterOrDigit(ch) || ch == '_' || ch == '$';
@@ -144,6 +157,16 @@ public abstract class SqlProvider {
     /** Returns the integer key strategy selected by Tripous. */
     public OidMode oidMode() {
         return OidMode.None;
+    }
+
+    //  ● Table alteration capabilities
+    /** Returns an independent set of supported direct alterations. */
+    public EnumSet<AlterTableType> supportedAlterTableTypes() {
+        return AlterTableType.none();
+    }
+    /** Returns whether every requested alteration is supported. An empty request always succeeds. */
+    public boolean supportsAlterTableType(AlterTableType... types) {
+        return supportedAlterTableTypes().containsAll(List.of(types));
     }
 
     //  ● Connections
@@ -301,7 +324,7 @@ public abstract class SqlProvider {
     }
 
     //  ● DDL preparation
-    /** Expands portable types outside literals, identifiers and comments for explicit table creation. */
+    /** Expands portable types outside literals, identifiers and comments in a DDL fragment. */
     public String replaceDataTypePlaceholders(String sqlText) {
         var tokens = typeTokens();
         var result = new StringBuilder(sqlText.length());
@@ -345,6 +368,111 @@ public abstract class SqlProvider {
             }
         }
         return result.append(sqlText, position, sqlText.length()).toString();
+    }
+
+    //  ● Column alterations
+    /** Renames a column. Each name denotes a single identifier. */
+    public String renameColumnSql(String tableName, String columnName, String newColumnName) {
+        checkAlterTableType(AlterTableType.ColumnRename);
+        return "ALTER TABLE " + quoteName(tableName) + " RENAME COLUMN " + quoteName(columnName)
+                + " TO " + quoteName(newColumnName);
+    }
+    // TODO: Add the DataFieldDef overload when portable field definitions are available.
+    /** Adds a column from trusted SQL including its name and any portable type tokens. */
+    public String addColumnSql(String tableName, String columnDef) {
+        checkAlterTableType(AlterTableType.ColumnAddOrDrop);
+        checkSqlFragment(columnDef);
+        return "ALTER TABLE " + quoteName(tableName) + " ADD COLUMN " + replaceDataTypePlaceholders(columnDef);
+    }
+    /** Drops a column. The database checks dependent objects during execution. */
+    public String dropColumnSql(String tableName, String columnName) {
+        checkAlterTableType(AlterTableType.ColumnAddOrDrop);
+        return "ALTER TABLE " + quoteName(tableName) + " DROP " + quoteName(columnName);
+    }
+    /** Changes the type declaration. Some dialects also require nullability and default clauses. */
+    public String setColumnLengthSql(String tableName, String columnName, String dataType,
+                                     String required, String defaultExpression) {
+        checkAlterTableType(AlterTableType.ColumnLength);
+        checkSqlFragment(dataType);
+        return "ALTER TABLE " + quoteName(tableName) + " ALTER COLUMN " + quoteName(columnName)
+                + " TYPE " + replaceDataTypePlaceholders(dataType);
+    }
+
+    //  ● Nullability and defaults
+    /** Fills only NULL values using trusted SQL including any literal quotes. Overrides may use isString. */
+    public String setDefaultBeforeNotNullUpdateSql(String tableName, String columnName,
+                                                  String defaultExpression, boolean isString) {
+        checkSqlFragment(defaultExpression);
+        String column = quoteName(columnName);
+        return "UPDATE " + quoteName(tableName) + " SET " + column + " = " + defaultExpression
+                + " WHERE " + column + " IS NULL";
+    }
+    /** Requires a value for the column. Fill existing NULL values before executing this statement. */
+    public String setNotNullSql(String tableName, String columnName, String dataType) {
+        checkAlterTableType(AlterTableType.ColumnSetOrDropNotNull);
+        return "ALTER TABLE " + quoteName(tableName) + " ALTER COLUMN " + quoteName(columnName) + " SET NOT NULL";
+    }
+    /** Allows NULL values. Some dialects require the complete data type declaration. */
+    public String dropNotNullSql(String tableName, String columnName, String dataType) {
+        checkAlterTableType(AlterTableType.ColumnSetOrDropNotNull);
+        return "ALTER TABLE " + quoteName(tableName) + " ALTER COLUMN " + quoteName(columnName) + " DROP NOT NULL";
+    }
+    /** Sets the column default to an application-authored SQL expression. */
+    public String setColumnDefaultSql(String tableName, String columnName, String defaultExpression) {
+        checkAlterTableType(AlterTableType.ColumnSetOrDropDefault);
+        checkSqlFragment(defaultExpression);
+        return "ALTER TABLE " + quoteName(tableName) + " ALTER COLUMN " + quoteName(columnName)
+                + " SET DEFAULT " + defaultExpression;
+    }
+    /** Removes the default for subsequent inserts. */
+    public String dropColumnDefaultSql(String tableName, String columnName) {
+        checkAlterTableType(AlterTableType.ColumnSetOrDropDefault);
+        return "ALTER TABLE " + quoteName(tableName) + " ALTER COLUMN " + quoteName(columnName) + " DROP DEFAULT";
+    }
+
+    //  ● Table constraints
+    /** Adds a named single-column unique constraint. */
+    public String addUniqueConstraintSql(String tableName, String columnName, String constraintName) {
+        checkAlterTableType(AlterTableType.TableUniqueConstraint);
+        return "ALTER TABLE " + quoteName(tableName) + " ADD CONSTRAINT " + quoteName(constraintName)
+                + " UNIQUE (" + quoteName(columnName) + ")";
+    }
+    /** Drops a named unique constraint. */
+    public String dropUniqueConstraintSql(String tableName, String constraintName) {
+        checkAlterTableType(AlterTableType.TableUniqueConstraint);
+        return "ALTER TABLE " + quoteName(tableName) + " DROP CONSTRAINT " + quoteName(constraintName);
+    }
+    /** Adds a named single-column foreign key. */
+    public String addForeignKeySql(String tableName, String columnName, String foreignTableName,
+                                   String foreignColumnName, String constraintName) {
+        checkAlterTableType(AlterTableType.TableForeignKeyConstraint);
+        return "ALTER TABLE " + quoteName(tableName) + " ADD CONSTRAINT " + quoteName(constraintName)
+                + " FOREIGN KEY (" + quoteName(columnName) + ") REFERENCES " + quoteName(foreignTableName)
+                + " (" + quoteName(foreignColumnName) + ")";
+    }
+    /** Drops a named foreign key constraint. */
+    public String dropForeignKeySql(String tableName, String constraintName) {
+        checkAlterTableType(AlterTableType.TableForeignKeyConstraint);
+        return "ALTER TABLE " + quoteName(tableName) + " DROP CONSTRAINT " + quoteName(constraintName);
+    }
+
+    //  ● Standalone indexes
+    /** Creates a non-unique index preserving the supplied column order. */
+    public String createIndexSql(String tableName, String indexName, List<String> columnNames) {
+        return createIndexSql(tableName, indexName, columnNames, false);
+    }
+    /** Creates an optionally unique index on one or more individually quoted columns. */
+    public String createIndexSql(String tableName, String indexName, List<String> columnNames, boolean unique) {
+        if (columnNames.isEmpty()) {
+            throw new IllegalArgumentException("An index requires at least one column.");
+        }
+        String columns = String.join(", ", columnNames.stream().map(this::quoteName).toList());
+        return "CREATE " + (unique ? "UNIQUE " : "") + "INDEX " + quoteName(indexName)
+                + " ON " + quoteName(tableName) + " (" + columns + ")";
+    }
+    /** Drops an explicitly created index using the dialect's index naming rules. */
+    public String dropIndexSql(String tableName, String indexName) {
+        return "DROP INDEX " + quoteName(indexName);
     }
 
     //  ● Server queries
@@ -502,6 +630,10 @@ public abstract class SqlProvider {
     }
 
     //  ● SQL commands
+    /** Executes a prepared non-query exactly once and returns the driver's affected row count. */
+    int executeUpdate(SqlCommand command) throws SQLException {
+        return command.statement().executeUpdate();
+    }
     /** Creates an internal command retaining the driver's default timeout. */
     SqlCommand createCommand(Connection connection, String sqlText, SqlParams params) throws SQLException {
         return createCommandCore(connection, sqlText, params, null);

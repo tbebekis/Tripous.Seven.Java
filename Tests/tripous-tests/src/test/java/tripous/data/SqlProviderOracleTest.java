@@ -65,6 +65,27 @@ class SqlProviderOracleTest {
         var settings = new JdbcConnectionSettings("jdbc:oracle:thin:@test", new Properties());
         assertThrows(ArithmeticException.class, () -> provider.setGeneratorTo(settings, "G_Test", Long.MAX_VALUE));
     }
+    /** Checks Oracle MODIFY syntax and the separation of type, nullability and default changes. */
+    @Test
+    void alterations() {
+        assertEquals(AlterTableType.all(), provider.supportedAlterTableTypes());
+        assertEquals("ALTER TABLE \"ITEMS\" ADD code nvarchar2(12)",
+                provider.addColumnSql("Items", "code @NVARCHAR(12)"));
+        assertEquals("ALTER TABLE \"ITEMS\" MODIFY (\"CODE\" nvarchar2(40))",
+                provider.setColumnLengthSql("Items", "Code", "@NVARCHAR(40)", "@NOT_NULL", "'unused'"));
+        assertEquals("ALTER TABLE \"ITEMS\" MODIFY (\"CODE\" NOT NULL)",
+                provider.setNotNullSql("Items", "Code", null));
+        assertEquals("ALTER TABLE \"ITEMS\" MODIFY (\"CODE\" NULL)",
+                provider.dropNotNullSql("Items", "Code", null));
+        assertEquals("ALTER TABLE \"ITEMS\" MODIFY (\"CODE\" DEFAULT '@BOOL')",
+                provider.setColumnDefaultSql("Items", "Code", "'@BOOL'"));
+        assertEquals("ALTER TABLE \"ITEMS\" MODIFY (\"CODE\" DEFAULT NULL)",
+                provider.dropColumnDefaultSql("Items", "Code"));
+        assertEquals("ALTER TABLE \"ITEMS\" DROP COLUMN \"CODE\"", provider.dropColumnSql("Items", "Code"));
+        assertEquals("DROP INDEX \"IX_ITEMS\"", provider.dropIndexSql("Items", "ix_items"));
+        assertThrows(IllegalArgumentException.class, () -> provider.setColumnDefaultSql("Items", "Code", " "));
+        assertThrows(IllegalArgumentException.class, () -> provider.setColumnLengthSql("Items", "Code", null, "", ""));
+    }
     /** Keeps unbounded, scaled and oversized numbers as decimals. */
     @Test
     void numberBoundaries() throws SQLException {
@@ -91,6 +112,7 @@ class SqlProviderOracleTest {
         var store = new SqlStore(info);
         assertNotNull(store.getServerDateTime());
         DbSchemaTest.verifyCatalog(info, store);
+        AlterTableTest.verifyServer(info, store);
         assertEquals(6, store.integerResult("SELECT :n + :N FROM DUAL", -1, new SqlParams().add("n", 3)));
         String table = "Tp" + UUID.randomUUID().toString().substring(0, 8);
         store.createTable("CREATE TABLE " + table + " (Id @INT64 @PRIMARY_KEY, Qty NUMBER(9,0), "

@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.EnumSet;
 import java.util.Locale;
 
 /** MySQL database access through Connector/J and the standard JDBC API. */
@@ -23,6 +24,11 @@ public final class SqlProviderMySql extends SqlProvider {
     private static final int databaseExistsError = 1007;
 
     //  ● Private methods
+    /** Expands portable types in the replacement definition required by MODIFY COLUMN. */
+    private String modifyColumnSql(String tableName, String columnName, String definition) {
+        return "ALTER TABLE " + quoteName(tableName) + " MODIFY COLUMN " + quoteName(columnName)
+                + " " + replaceDataTypePlaceholders(definition).stripTrailing();
+    }
     /** Locates the encoded database name in the adapter URL. Driver options belong in properties. */
     private static int databaseStart(String url) {
         int slash = url.indexOf('/', prefix.length());
@@ -173,6 +179,54 @@ public final class SqlProviderMySql extends SqlProvider {
     @Override
     public String nBlobTextSql() {
         return "longtext CHARACTER SET utf8mb4";
+    }
+
+    //  ● Table alterations
+    /** Supports every direct alteration defined by Tripous. */
+    @Override
+    public EnumSet<AlterTableType> supportedAlterTableTypes() {
+        return AlterTableType.all();
+    }
+    /** Restates nullability and default. Include any other attributes to retain in dataType. */
+    @Override
+    public String setColumnLengthSql(String tableName, String columnName, String dataType,
+                                     String required, String defaultExpression) {
+        checkSqlFragment(dataType);
+        String definition = dataType;
+        if (required != null && !required.isBlank()) {
+            definition += " " + required;
+        }
+        if (defaultExpression != null && !defaultExpression.isBlank()) {
+            definition += " DEFAULT " + defaultExpression;
+        }
+        return modifyColumnSql(tableName, columnName, definition);
+    }
+    /** Requires a value. Include the default and any other attributes to retain in dataType. */
+    @Override
+    public String setNotNullSql(String tableName, String columnName, String dataType) {
+        checkSqlFragment(dataType);
+        return modifyColumnSql(tableName, columnName, dataType + " NOT NULL");
+    }
+    /** Allows nulls. Include the default and any other attributes to retain in dataType. */
+    @Override
+    public String dropNotNullSql(String tableName, String columnName, String dataType) {
+        checkSqlFragment(dataType);
+        return modifyColumnSql(tableName, columnName, dataType + " NULL");
+    }
+    /** Removes the unique index implementing the constraint. */
+    @Override
+    public String dropUniqueConstraintSql(String tableName, String constraintName) {
+        return dropIndexSql(tableName, constraintName);
+    }
+    /** Removes the foreign key by name without dropping its supporting index. */
+    @Override
+    public String dropForeignKeySql(String tableName, String constraintName) {
+        return "ALTER TABLE " + quoteName(tableName) + " DROP FOREIGN KEY " + quoteName(constraintName);
+    }
+    /** Identifies an index within its table. */
+    @Override
+    public String dropIndexSql(String tableName, String indexName) {
+        return "ALTER TABLE " + quoteName(tableName) + " DROP INDEX " + quoteName(indexName);
     }
 
     //  ● Key generation

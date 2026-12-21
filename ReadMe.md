@@ -12,6 +12,48 @@ The Java data layer includes connection adapters and JDBC runtime drivers for SQ
 
 On JDK 25, allow the SQLite driver to load its native library with `--enable-native-access=org.xerial.sqlitejdbc` on the module path or `--enable-native-access=ALL-UNNAMED` on the class path.
 
+## Altering tables
+
+The provider generates SQL and the store executes it. Pass trusted SQL for
+column definitions and default expressions, including any required quotes.
+
+```java
+var provider = connectionInfo.getSqlProvider();
+var store = new SqlStore(connectionInfo);
+if (provider.supportsAlterTableType(AlterTableType.ColumnAddOrDrop)) {
+    store.execSql(provider.addColumnSql("items", "notes @NBLOB_TEXT"));
+    connectionInfo.schema().reload();
+}
+```
+
+PostgreSQL, Firebird, MySQL, SQL Server and Oracle support all seven direct
+alteration categories in `AlterTableType`. For PostgreSQL, supply the exact catalog spelling of each
+identifier, usually lowercase for unquoted names. Firebird uses uppercase
+for regular identifiers. Pass the same transaction context to each
+`execSql` call to group statements on databases with transactional DDL,
+then refresh metadata after commit.
+
+MySQL commits `ALTER TABLE` implicitly. Its `MODIFY COLUMN` replaces the column
+definition. When changing length, supply the nullability and default to retain.
+When changing nullability, include the default and other attributes to retain
+in the type declaration.
+
+SQL Server requires the type and nullability together for `ALTER COLUMN`.
+Defaults are separate constraints. Call `dropColumnDefaultSql()` before
+replacing a default. It looks up the constraint by table and column and
+does nothing when no default exists.
+
+Oracle commits DDL implicitly. Keep schema changes separate from pending
+application writes. Oracle uses `MODIFY` to change the type, nullability or
+default independently. Removing a default sets it to `DEFAULT NULL`.
+
+SQLite supports column addition, removal and renaming. Direct changes to
+`NOT NULL` require SQLite 3.53.0 or later. The provider checks the engine
+using an in-memory connection on first use of its alteration capabilities.
+Fill existing nulls before setting `NOT NULL`. Unsupported operations throw
+`UnsupportedOperationException` without rebuilding the table. Standalone
+indexes are independent of the table alteration flags.
+
 ## Working with data views
 
 Call `tbl.defaultView()` to share a view between controls. Call
@@ -124,7 +166,7 @@ loss, and reverting changes. The standard `mvn verify` does not require a displa
 Set `TRIPOUS_TEST_POSTGRESQL_CONNECTION_STRING` to a Tripous connection string
 for an existing test database to run a read-only `SELECT 1` during `mvn verify`.
 
-For the creation and sequence tests, set
+For the creation, sequence and table alteration tests, set
 `TRIPOUS_TEST_POSTGRESQL_NEW_DATABASE_CONNECTION_STRING` separately. Use a disposable
 server, a database name that does not exist and a role allowed to create databases
 through the `postgres` maintenance database. The test leaves the new database
@@ -138,7 +180,7 @@ Set `TRIPOUS_TEST_FIREBIRD_CONNECTION_STRING` to an existing test database
 for a read-only scalar check.
 
 Set `TRIPOUS_TEST_FIREBIRD_NEW_DATABASE_CONNECTION_STRING` separately to test
-creation on a disposable server. Supply a new server-side path, a user with
+creation and table alterations on a disposable server. Supply a new server-side path, a user with
 creation privileges and `Charset=UTF8`. The test leaves the database on the server.
 Each test is skipped when its variable is absent.
 

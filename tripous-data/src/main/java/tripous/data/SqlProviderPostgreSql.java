@@ -12,6 +12,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.EnumSet;
 
 /** PostgreSQL database access through the standard JDBC API. */
 public final class SqlProviderPostgreSql extends SqlProvider {
@@ -202,6 +203,13 @@ public final class SqlProviderPostgreSql extends SqlProvider {
     @Override
     public String nullSql() {
         return " ";
+    }
+
+    //  ● Table alterations
+    /** Supports every direct alteration defined by Tripous. */
+    @Override
+    public EnumSet<AlterTableType> supportedAlterTableTypes() {
+        return AlterTableType.all();
     }
 
     //  ● Key generation
