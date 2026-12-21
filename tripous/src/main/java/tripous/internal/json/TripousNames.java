@@ -32,19 +32,28 @@ final class TripousNames extends NopAnnotationIntrospector {
     private static String upperFirst(String name) {
         return Character.toUpperCase(name.charAt(0)) + name.substring(1);
     }
+    /** Accepts ordinary setters and fluent setters that return exactly their declaring class. */
+    static boolean isSetter(Method method) {
+        return method.getParameterCount() == 1
+                && (method.getReturnType() == void.class || method.getReturnType() == method.getDeclaringClass());
+    }
+    /** Compares the complete property type, including type arguments erased by getMethod. */
+    private static boolean matches(Method getter, Method setter) {
+        return isSetter(setter) && !setter.isBridge() && !getter.isBridge()
+                && getter.getGenericReturnType().equals(setter.getGenericParameterTypes()[0]);
+    }
     /** Finds the complementary public method using an exact property type match. */
     static Method counterpart(Method method) {
         String name = method.getName();
         try {
             if (method.getParameterCount() == 0 && method.getReturnType() != void.class) {
                 Method setter = method.getDeclaringClass().getMethod("set" + upperFirst(name), method.getReturnType());
-                return setter.getReturnType() == void.class ? setter : null;
+                return matches(method, setter) ? setter : null;
             }
-            if (method.getParameterCount() == 1 && name.startsWith("set") && name.length() > 3
-                    && method.getReturnType() == void.class) {
+            if (method.getParameterCount() == 1 && name.startsWith("set") && name.length() > 3) {
                 String getterName = Character.toLowerCase(name.charAt(3)) + name.substring(4);
                 Method getter = method.getDeclaringClass().getMethod(getterName);
-                return getter.getReturnType() == method.getParameterTypes()[0] ? getter : null;
+                return matches(getter, method) ? getter : null;
             }
         } catch (NoSuchMethodException ignored) {
             // Unpaired methods require explicit inclusion.
@@ -53,7 +62,7 @@ final class TripousNames extends NopAnnotationIntrospector {
     }
     /** Resolves both accessors together so either can declare a rename or exclusion. */
     private String jsonName(Method method) {
-        if (!Modifier.isPublic(method.getModifiers()) || Modifier.isStatic(method.getModifiers())
+        if (!Modifier.isPublic(method.getModifiers()) || Modifier.isStatic(method.getModifiers()) || method.isBridge()
                 || method.isAnnotationPresent(JsonIgnore.class)) {
             return null;
         }

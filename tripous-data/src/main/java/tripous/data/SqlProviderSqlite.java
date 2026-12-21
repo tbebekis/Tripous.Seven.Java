@@ -164,6 +164,14 @@ public final class SqlProviderSqlite extends SqlProvider {
         }
         return alterations.clone();
     }
+    /** SQLite also disallows adding a primary key with ADD COLUMN. */
+    @Override
+    public String addColumnSql(String tableName, DataFieldDef field) {
+        if (field != null && field.isPrimaryKey()) {
+            throw new UnsupportedOperationException("SQLite cannot add a primary key with ADD COLUMN.");
+        }
+        return super.addColumnSql(tableName, field);
+    }
     /** Uses the explicit SQLite DROP COLUMN syntax. */
     @Override
     public String dropColumnSql(String tableName, String columnName) {

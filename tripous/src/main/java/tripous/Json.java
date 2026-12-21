@@ -74,8 +74,12 @@ public final class Json {
      * Conversion precedes mutation. Setter and collection failures do not roll back earlier writes.
      */
     public static void populateObject(Object instance, String text, JsonOptions options) {
-        engine(options).populate(Objects.requireNonNull(instance, "instance"), text);
+        populateObjectCore(instance, text, options);
         notifyJsonLoaded(instance);
+    }
+    /** Allows descriptors to restore explicit values before notifying the loaded root. */
+    static void populateObjectCore(Object instance, String text, JsonOptions options) {
+        engine(options).populate(Objects.requireNonNull(instance, "instance"), text);
     }
 
     //  ● Files

@@ -96,6 +96,41 @@ class AlterTableTest {
     }
 
     //  ● Shared SQL
+    /** All dialects quote the field once and expand only tokens outside the default literal. */
+    @Test
+    void addsFieldUsingDialectSql() {
+        var field = new DataTableDef().addString("Order", 25, true, "'@BOOL'");
+        for (var type : DbServerType.values()) {
+            var dialect = SqlProviders.getSqlProvider(type);
+            String expected = dialect.addColumnSql("Items",
+                    dialect.quoteName("Order") + " @NVARCHAR(25) DEFAULT '@BOOL' @NOT_NULL");
+            assertEquals(expected, dialect.addColumnSql("Items", field), type.name());
+        }
+        assertEquals("Order @NVARCHAR(25) DEFAULT '@BOOL' @NOT_NULL", field.getDefText());
+    }
+    /** Table constraints require separate operations and SQLite also rejects primary keys. */
+    @Test
+    void checksFieldConstraintsBeforeAddingColumns() {
+        for (var type : DbServerType.values()) {
+            var dialect = SqlProviders.getSqlProvider(type);
+            var field = new DataTableDef().addInteger("Code");
+            assertThrows(NullPointerException.class, () -> dialect.addColumnSql("T", (DataFieldDef) null));
+            field.setUnique();
+            assertThrows(UnsupportedOperationException.class, () -> dialect.addColumnSql("T", field));
+            field.setUnique(false).setForeignKey("Parent.Id");
+            assertThrows(UnsupportedOperationException.class, () -> dialect.addColumnSql("T", field));
+            field.setForeignKey(" ").setIsPrimaryKey(true);
+            if (type == DbServerType.Sqlite) {
+                assertThrows(UnsupportedOperationException.class, () -> dialect.addColumnSql("T", field));
+            } else {
+                assertTrue(dialect.addColumnSql("T", field).endsWith(" PRIMARY KEY"));
+            }
+            field.setIsPrimaryKey(false).setDataType(DataFieldType.String);
+            assertThrows(IllegalStateException.class, () -> dialect.addColumnSql("T", field));
+            field.setName("Bad Name");
+            assertThrows(IllegalArgumentException.class, () -> dialect.addColumnSql("T", field));
+        }
+    }
     /** Exercises common SQL that SQLite cannot execute without rebuilding a table. */
     @Test
     void generatesSharedAlterations() {
@@ -180,7 +215,8 @@ class AlterTableTest {
     }
     /** Checks type expansion, null filling, length changes and defaults against stored rows. */
     private static void verifyColumns(SqlProvider provider, SqlStore store, DbSchema schema, String table) throws SQLException {
-        store.execSql(provider.addColumnSql(table, "label_text @NVARCHAR(12) @NULL"));
+        var label = new DataTableDef().addString("label_text", 12);
+        store.execSql(provider.addColumnSql(table, label));
         assertEquals(12, reloadChild(schema, table).columns().getLast().sizeInChars());
         store.execSql(provider.renameColumnSql(table, "label_text", "code"));
         store.execSql(provider.setColumnLengthSql(table, "code", "@NVARCHAR(40)", "@NULL", ""));
@@ -240,6 +276,19 @@ class AlterTableTest {
     }
 
     //  ● SQLite execution
+    /** An added field with a reserved name populates existing rows and enforces nullability. */
+    @Test
+    void addsFieldToPopulatedTable(@TempDir Path directory) throws SQLException {
+        createTable(directory, "CREATE TABLE Items (Id INTEGER PRIMARY KEY)");
+        store.execSql("INSERT INTO Items VALUES (1)");
+        var field = new DataTableDef().addString("Order", 25, true, "'@BOOL'");
+        store.execSql(provider.addColumnSql("Items", field));
+        var column = reloadTable().columns().getLast();
+        assertEquals("Order", column.name());
+        assertFalse(column.isNullable());
+        assertEquals("@BOOL", store.selectResult("SELECT \"Order\" FROM Items"));
+        assertThrows(SQLException.class, () -> store.execSql("INSERT INTO Items VALUES (2, NULL)"));
+    }
     /** Checks type tokens, quoted names, preserved literal text and existing rows across alterations. */
     @Test
     void addsRenamesAndDropsColumns(@TempDir Path directory) throws SQLException {

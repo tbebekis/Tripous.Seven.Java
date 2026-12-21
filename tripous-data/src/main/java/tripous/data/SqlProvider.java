@@ -377,7 +377,15 @@ public abstract class SqlProvider {
         return "ALTER TABLE " + quoteName(tableName) + " RENAME COLUMN " + quoteName(columnName)
                 + " TO " + quoteName(newColumnName);
     }
-    // TODO: Add the DataFieldDef overload when portable field definitions are available.
+    /** Adds a validated field using the dialect's identifier quoting and column SQL. */
+    public String addColumnSql(String tableName, DataFieldDef field) {
+        Objects.requireNonNull(field, "field");
+        if (field.unique() || (field.foreignKey() != null && !field.foreignKey().isBlank())) {
+            throw new UnsupportedOperationException(
+                    "Add unique and foreign key constraints separately from the column definition.");
+        }
+        return addColumnSql(tableName, quoteName(field.name()) + " " + field.getDefText(false));
+    }
     /** Adds a column from trusted SQL including its name and any portable type tokens. */
     public String addColumnSql(String tableName, String columnDef) {
         checkAlterTableType(AlterTableType.ColumnAddOrDrop);

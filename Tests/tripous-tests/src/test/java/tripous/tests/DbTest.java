@@ -10,6 +10,7 @@ package tripous.tests;
 
 import org.junit.jupiter.api.Test;
 import tripous.PropertyChangedArgs;
+import tripous.data.DataFieldType;
 import tripous.data.Db;
 import tripous.data.DbConfig;
 import tripous.data.DbConnectionInfo;
@@ -33,6 +34,9 @@ class DbTest {
         assertEquals("DbConnections.json", DbConfig.connectionsFileName());
         assertEquals("DbGlobalSettings.json", Db.dbGlobalSettingsFileName());
         assertEquals(IsolationLevel.Unspecified, DbConfig.defaultTransactionIsolationLevel());
+        assertEquals(DataFieldType.String, DbConfig.defaultPrimaryKeyType());
+        assertTrue(DbConfig.guidOids());
+        assertEquals(63, DbConfig.generatedIdentifierMaxLength());
         var settings = Db.settings();
         assertSame(settings, Db.settings());
         assertEquals(400, settings.defaultRowLimit());
@@ -41,6 +45,35 @@ class DbTest {
         assertEquals(75, settings.locatorMaximumDropDownRows());
         assertFalse(settings.idFieldsVisible());
         assertFalse(settings.logSqlStatements());
+    }
+    /** The GUID convention always follows the current default key type. */
+    @Test
+    void derivesGuidOidsFromPrimaryKeyType() {
+        var previous = DbConfig.defaultPrimaryKeyType();
+        try {
+            for (var type : List.of(DataFieldType.Integer, DataFieldType.Int64, DataFieldType.String)) {
+                DbConfig.setDefaultPrimaryKeyType(type);
+                assertEquals(type, DbConfig.defaultPrimaryKeyType());
+                assertEquals(type == DataFieldType.String, DbConfig.guidOids());
+            }
+            assertThrows(NullPointerException.class, () -> DbConfig.setDefaultPrimaryKeyType(null));
+            assertEquals(DataFieldType.String, DbConfig.defaultPrimaryKeyType());
+        } finally {
+            DbConfig.setDefaultPrimaryKeyType(previous);
+        }
+    }
+    /** As in C#, the identifier generator checks the minimum length at use time. */
+    @Test
+    void retainsConfiguredIdentifierLimit() {
+        int previous = DbConfig.generatedIdentifierMaxLength();
+        try {
+            for (int length : List.of(30, 14, 13)) {
+                DbConfig.setGeneratedIdentifierMaxLength(length);
+                assertEquals(length, DbConfig.generatedIdentifierMaxLength());
+            }
+        } finally {
+            DbConfig.setGeneratedIdentifierMaxLength(previous);
+        }
     }
     /** Editors restore defaults for invalid input and accept both inclusive endpoints. */
     @Test

@@ -76,7 +76,7 @@ final class JsonPopulator {
             if (name == null) {
                 continue;
             }
-            if (method.getParameterCount() == 1 && method.getReturnType() == void.class) {
+            if (TripousNames.isSetter(method)) {
                 Object value = convert(name, method.getGenericParameterTypes()[0]);
                 updates.add(() -> method.invoke(target, value));
             } else if (method.getParameterCount() == 0 && TripousNames.counterpart(method) == null) {
