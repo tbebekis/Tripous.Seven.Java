@@ -66,6 +66,7 @@ class SqlProviderMsSqlTest {
         assertTrue(provider.databaseExists(info));
         var store = new SqlStore(info);
         assertNotNull(store.getServerDateTime());
+        DbSchemaTest.verifyCatalog(info, store);
         store.createTable("CREATE TABLE Customer (Id @INT64 @AUTO_INC @NOT_NULL @PRIMARY_KEY, Qty int)");
         assertFalse(provider.createDatabase(info));
         assertTrue(store.tableExists("Customer"));

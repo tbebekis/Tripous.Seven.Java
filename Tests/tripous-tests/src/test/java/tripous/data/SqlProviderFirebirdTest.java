@@ -71,6 +71,7 @@ class SqlProviderFirebirdTest {
         assertTrue(provider.databaseExists(info));
         var store = new SqlStore(info);
         assertNotNull(store.getServerDateTime());
+        DbSchemaTest.verifyCatalog(info, store);
         assertEquals(32768, store.selectResult("SELECT MON$PAGE_SIZE FROM MON$DATABASE"));
         assertEquals(1, ((Number) store.selectResult("SELECT MON$FORCED_WRITES FROM MON$DATABASE")).intValue());
         store.createTable("CREATE TABLE Customer (Id @INT64 @AUTO_INC @NOT_NULL @PRIMARY_KEY, Qty integer)");

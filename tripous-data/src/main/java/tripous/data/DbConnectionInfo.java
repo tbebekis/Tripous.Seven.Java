@@ -84,13 +84,20 @@ public final class DbConnectionInfo {
         transactionIsolationLevel = Objects.requireNonNullElse(value, IsolationLevel.Unspecified);
     }
 
+    //  ● Database metadata
+    /** Returns the shared schema for this connection name without loading its metadata. */
+    @JsonIgnore
+    public synchronized DbSchema schema() {
+        return DbSchemas.getOrAdd(this);
+    }
+
     //  ● JDBC settings
     /** Returns the shared adapter for the current server type. */
     @JsonIgnore
     public synchronized DbConAdapter getConnectionStringAdapter() {
         return DbConAdapters.get(dbServerType);
     }
-    /** Returns the shared SQL provider or throws if the selected server has no provider yet. */
+    /** Returns the shared SQL provider for the selected server. */
     @JsonIgnore
     public synchronized SqlProvider getSqlProvider() {
         return SqlProviders.getSqlProvider(dbServerType);

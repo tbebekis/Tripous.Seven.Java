@@ -74,6 +74,7 @@ class SqlProviderMySqlTest {
         var store = new SqlStore(info);
         assertEquals("utf8mb4", store.selectResult("SELECT @@character_set_database"));
         assertNotNull(store.getServerDateTime());
+        DbSchemaTest.verifyCatalog(info, store);
         store.createTable("CREATE TABLE Customer (Id @INT64 @AUTO_INC @NOT_NULL @PRIMARY_KEY, Qty integer) ENGINE=InnoDB");
         assertFalse(provider.createDatabase(info));
         assertTrue(store.tableExists("Customer"));

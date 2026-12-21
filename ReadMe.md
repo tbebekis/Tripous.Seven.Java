@@ -21,6 +21,24 @@ of its views, and accessing a closed view throws `IllegalStateException`.
 
 The project uses JDK 25, Maven, and JavaFX.
 
+## Reading database metadata
+
+For a named `DbConnectionInfo`, `schema()` returns a shared `DbSchema` without
+opening a connection. Names are case-insensitive. The first registration
+supplies the connection settings.
+
+```java
+var schema = connectionInfo.schema();
+schema.load();
+for (var table : schema.tables()) {
+    System.out.println(table.name());
+}
+```
+
+Repeated calls to `load()` reuse the loaded metadata. Call `schema.reload()`
+after changing the database structure. If another thread can reload or
+unload the schema, synchronize on `schema` while reading its mutable lists.
+
 ## Run the demo
 
 With JDK 25, run these commands from the project directory.

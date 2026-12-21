@@ -106,6 +106,12 @@ public final class SqlStore {
         provider = connectionInfo.getSqlProvider();
     }
 
+    //  ● Database metadata
+    /** Resolves the shared schema on each access so registry removal also affects existing stores. */
+    DbSchema schema() {
+        return connectionInfo.schema();
+    }
+
     //  ● Transactions
     /** Opens an active transaction owned by the caller. */
     public SqlTransactionContext beginTransactionContext() throws SQLException {
