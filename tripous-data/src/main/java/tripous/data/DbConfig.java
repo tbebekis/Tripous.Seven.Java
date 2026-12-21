@@ -17,6 +17,13 @@ public final class DbConfig {
     private static volatile IsolationLevel defaultTransactionIsolationLevel = IsolationLevel.Unspecified;
     private static volatile DataFieldType defaultPrimaryKeyType = DataFieldType.String;
     private static volatile int generatedIdentifierMaxLength = 63;
+    private static volatile String sysAppUserTableName = "SYS_APP_USER";
+    private static volatile String sysCompanyTableName = "SYS_COMPANY";
+    private static volatile String sysConfigTableName = "SYS_CONFIG";
+    private static volatile String sysLogTableName = "SYS_LOG";
+    private static volatile String sysNumberSeriesTableName = "SYS_NUMBER_SERIES";
+    private static volatile String sysLangTableName = "SYS_LANG";
+    private static volatile String sysStrResTableName = "SYS_STR_RES";
     private static volatile String sysDbIniTableName = "SYS_INI";
     private static volatile String sysDbIniEntryField = "EntryKey";
     private static volatile String sysDbIniValueField = "EntryValue";
@@ -73,6 +80,64 @@ public final class DbConfig {
     /** Sets the limit checked when generating an identifier. */
     public static void setGeneratedIdentifierMaxLength(int value) {
         generatedIdentifierMaxLength = value;
+    }
+
+    //  ● System tables
+    /** Returns the application user table name. */
+    public static String sysAppUserTableName() {
+        return sysAppUserTableName;
+    }
+    /** Sets the application user table name before system schema registration. */
+    public static void setSysAppUserTableName(String value) {
+        sysAppUserTableName = Objects.requireNonNull(value, "value");
+    }
+    /** Returns the company table name. */
+    public static String sysCompanyTableName() {
+        return sysCompanyTableName;
+    }
+    /** Sets the company table name before system schema registration. */
+    public static void setSysCompanyTableName(String value) {
+        sysCompanyTableName = Objects.requireNonNull(value, "value");
+    }
+    /** Returns the scoped configuration table name. */
+    public static String sysConfigTableName() {
+        return sysConfigTableName;
+    }
+    /** Sets the scoped configuration table name before system schema registration. */
+    public static void setSysConfigTableName(String value) {
+        sysConfigTableName = Objects.requireNonNull(value, "value");
+    }
+    /** Returns the log table name. */
+    public static String sysLogTableName() {
+        return sysLogTableName;
+    }
+    /** Sets the log table name before system schema registration. */
+    public static void setSysLogTableName(String value) {
+        sysLogTableName = Objects.requireNonNull(value, "value");
+    }
+    /** Returns the number series table name. */
+    public static String sysNumberSeriesTableName() {
+        return sysNumberSeriesTableName;
+    }
+    /** Sets the number series table name before system schema registration. */
+    public static void setSysNumberSeriesTableName(String value) {
+        sysNumberSeriesTableName = Objects.requireNonNull(value, "value");
+    }
+    /** Returns the language table name. */
+    public static String sysLangTableName() {
+        return sysLangTableName;
+    }
+    /** Sets the language table name before system schema registration. */
+    public static void setSysLangTableName(String value) {
+        sysLangTableName = Objects.requireNonNull(value, "value");
+    }
+    /** Returns the string resource table name. */
+    public static String sysStrResTableName() {
+        return sysStrResTableName;
+    }
+    /** Sets the string resource table name before system schema registration. */
+    public static void setSysStrResTableName(String value) {
+        sysStrResTableName = Objects.requireNonNull(value, "value");
     }
 
     //  ● Database settings table

@@ -114,6 +114,7 @@ class SqlProviderOracleTest {
         DbSchemaTest.verifyCatalog(info, store);
         AlterTableTest.verifyServer(info, store);
         SchemaExecutorTest.verifyServer(info, store);
+        SystemSchemaTest.verifyServer(info, store);
         assertEquals(6, store.integerResult("SELECT :n + :N FROM DUAL", -1, new SqlParams().add("n", 3)));
         String table = "Tp" + UUID.randomUUID().toString().substring(0, 8);
         store.createTable("CREATE TABLE " + table + " (Id @INT64 @PRIMARY_KEY, Qty NUMBER(9,0), "

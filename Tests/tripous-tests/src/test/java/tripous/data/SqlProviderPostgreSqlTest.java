@@ -69,6 +69,7 @@ class SqlProviderPostgreSqlTest {
         DbSchemaTest.verifyCatalog(info, store);
         AlterTableTest.verifyServer(info, store);
         SchemaExecutorTest.verifyServer(info, store);
+        SystemSchemaTest.verifyServer(info, store);
         store.createTable("CREATE TABLE Customer (Id @INT64 @AUTO_INC @NOT_NULL @PRIMARY_KEY, Counter integer)");
         assertTrue(store.tableExists("Customer"));
         assertThrows(IllegalStateException.class, () -> provider.createGenerator(info, "Customer"));

@@ -84,6 +84,7 @@ class SqlProviderMsSqlTest {
         DbSchemaTest.verifyCatalog(info, store);
         AlterTableTest.verifyServer(info, store);
         SchemaExecutorTest.verifyServer(info, store);
+        SystemSchemaTest.verifyServer(info, store);
         verifyNamedDefault(store);
         store.createTable("CREATE TABLE Customer (Id @INT64 @AUTO_INC @NOT_NULL @PRIMARY_KEY, Qty int)");
         assertFalse(provider.createDatabase(info));
