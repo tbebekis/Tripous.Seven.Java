@@ -55,6 +55,7 @@ class SystemSchemaTest {
                 new SqlParams().add("id", id));
         assertEquals(id, store.selectResult("SELECT Id FROM SYS_STR_RES WHERE LanguageId = 'lang-el'"));
         verifyConfigAndLogColumns(store);
+        ConfigIntegration.verify(store);
     }
     /** Exercises the shared column names without identifier quoting, including on Firebird. */
     private static void verifyConfigAndLogColumns(SqlStore store) throws SQLException {
@@ -63,6 +64,10 @@ class SystemSchemaTest {
         assertEquals("EL", store.selectResult("SELECT ConfigValue FROM SYS_CONFIG WHERE Id = 'cfg'"));
         store.execSql("UPDATE SYS_CONFIG SET ConfigValue = 'EN' WHERE Id = 'cfg'");
         assertEquals("EN", store.selectResult("SELECT ConfigValue FROM SYS_CONFIG WHERE Id = 'cfg'"));
+        String text = "Ελληνικό κείμενο\n".repeat(512);
+        store.execSql("UPDATE SYS_CONFIG SET ConfigValue = NULL, TextValue = :content WHERE Id = 'cfg'",
+                new SqlParams().add("content", text));
+        assertEquals(text, store.stringResult("SELECT TextValue FROM SYS_CONFIG WHERE Id = 'cfg'"));
 
         store.execSql("INSERT INTO SYS_LOG (Id, LogYear, LogMonth, DayOfMonth, LogTime, LogLevel) "
                 + "VALUES ('log', 2025, 12, 15, '2025-12-15 10:00:00.000', 'Info')");

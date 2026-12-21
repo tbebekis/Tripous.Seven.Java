@@ -195,7 +195,9 @@ class SqlProviderOracleTest {
             assertEquals("Καλημέρα", row.get("Legacy"));
         }
         String large = "Αθήνα".repeat(9000);
+        assertEquals("Καλημέρα", store.stringResult("SELECT Details FROM " + table + " WHERE Id = 1"));
         store.execSql("INSERT INTO " + table + " (Id, Notes) VALUES (2, :txt)", new SqlParams().add("txt", large));
+        assertEquals(large, store.stringResult("SELECT Notes FROM " + table + " WHERE Id = 2"));
         try (var tbl = store.select(provider.applyRowLimit("SELECT * FROM " + table + " ORDER BY Id DESC", 1))) {
             assertEquals(1, tbl.rowCount());
             var row = tbl.rows().getFirst();

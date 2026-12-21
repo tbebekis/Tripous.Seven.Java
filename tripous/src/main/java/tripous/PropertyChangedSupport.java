@@ -13,12 +13,18 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
 /** Synchronous property notifications for classes independent of any UI toolkit. */
-public abstract class PropertyChangedSupport {
+public class PropertyChangedSupport {
+    private final Object source;
     private final CopyOnWriteArrayList<Consumer<PropertyChangedArgs>> listeners = new CopyOnWriteArrayList<>();
 
     //  ● Construction
     /** Starts with no subscribers. */
     protected PropertyChangedSupport() {
+        source = this;
+    }
+    /** Reports changes on behalf of an owner that uses composition. */
+    PropertyChangedSupport(Object source) {
+        this.source = Objects.requireNonNull(source, "source");
     }
 
     //  ● Subscriptions
@@ -34,7 +40,7 @@ public abstract class PropertyChangedSupport {
     //  ● Notifications
     /** Notifies the current subscribers on the calling thread after a change. */
     protected final void notifyPropertyChanged(String propertyName) {
-        var args = new PropertyChangedArgs(this, propertyName);
+        var args = new PropertyChangedArgs(source, propertyName);
         for (var listener : listeners) {
             listener.accept(args);
         }

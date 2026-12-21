@@ -8,7 +8,9 @@
 
 package tripous.data;
 
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
@@ -27,7 +29,31 @@ public final class SqlStore {
     private final DbConnectionInfo connectionInfo;
     private final SqlProvider provider;
 
+    /** Reads one value while the first row is still available. */
+    @FunctionalInterface
+    private interface IScalarReader<T> {
+        /** Reads the first column of the current row. */
+        T read(ResultSet rows) throws SQLException;
+    }
+
     //  ● Private methods
+    /** Shares command lifetime, timeout and logging across scalar readers. */
+    private <T> T executeScalar(SqlTransactionContext context, String sqlText, SqlParams params,
+                                IScalarReader<T> reader) throws SQLException {
+        try (var command = provider.createCommand(context, sqlText, params, connectionInfo.commandTimeoutSeconds())) {
+            logSql(command);
+            try (var rows = command.statement().executeQuery()) {
+                return rows.next() ? reader.read(rows) : null;
+            }
+        } catch (SQLException | RuntimeException ex) {
+            log(ex, sqlText);
+            throw ex;
+        }
+    }
+    /** Materializes text, including national character LOBs, before closing JDBC resources. */
+    private static String readString(ResultSet rows) throws SQLException {
+        return rows.getMetaData().getColumnType(1) == Types.NCLOB ? rows.getNString(1) : rows.getString(1);
+    }
     /** Validates an object name before using it as a lookup value. */
     private static SqlParams lookupParams(String key, String name) {
         if (name == null || name.isBlank()) {
@@ -498,15 +524,7 @@ public final class SqlStore {
     //  ● Scalar results
     /** Reads the first column of the first row without constructing a table. */
     Object executeScalar(SqlTransactionContext context, String sqlText, SqlParams params) throws SQLException {
-        try (var command = provider.createCommand(context, sqlText, params, connectionInfo.commandTimeoutSeconds())) {
-            logSql(command);
-            try (var rows = command.statement().executeQuery()) {
-                return rows.next() ? rows.getObject(1) : null;
-            }
-        } catch (SQLException | RuntimeException ex) {
-            log(ex, sqlText);
-            throw ex;
-        }
+        return executeScalar(context, sqlText, params, rows -> rows.getObject(1));
     }
     /**
      * Reads the first value of the last result set, skipping update counts.
@@ -556,6 +574,34 @@ public final class SqlStore {
     public Object selectResult(SqlTransactionContext context, String sqlText, Object defaultValue, SqlParams params)
             throws SQLException {
         Object value = executeScalar(context, sqlText, params == null ? new SqlParams() : params);
+        return value == null ? defaultValue : value;
+    }
+
+    //  ● String results
+    /** Returns the first column as text, or null for an empty result or SQL NULL. */
+    public String stringResult(String sqlText) throws SQLException {
+        return stringResult(sqlText, null);
+    }
+    /** Returns the first text value or the supplied fallback. */
+    public String stringResult(String sqlText, String defaultValue) throws SQLException {
+        return stringResult(sqlText, defaultValue, null);
+    }
+    /** Reads text in a store-owned transaction. */
+    public String stringResult(String sqlText, String defaultValue, SqlParams params) throws SQLException {
+        try (var context = beginTransactionContext()) {
+            String result = stringResult(context, sqlText, defaultValue, params);
+            context.commit();
+            return result;
+        }
+    }
+    /** Reads text in the caller's transaction without completing it. */
+    public String stringResult(SqlTransactionContext context, String sqlText, String defaultValue) throws SQLException {
+        return stringResult(context, sqlText, defaultValue, null);
+    }
+    /** Preserves empty strings and whitespace. Only SQL NULL and missing rows use the fallback. */
+    public String stringResult(SqlTransactionContext context, String sqlText, String defaultValue, SqlParams params)
+            throws SQLException {
+        String value = executeScalar(context, sqlText, params == null ? new SqlParams() : params, SqlStore::readString);
         return value == null ? defaultValue : value;
     }
 

@@ -66,14 +66,15 @@ public final class JsonEngine {
                 builder.withCoercionConfig(type, c -> c.setCoercion(CoercionInputShape.String, CoercionAction.Fail));
             }
         }
+        var module = new SimpleModule();
+        module.setValueInstantiators(new DefListInstantiators());
         if (options.decimals() > 0) {
-            var module = new SimpleModule();
             var writer = new DecimalWriter(options.decimals());
             module.addSerializer(BigDecimal.class, writer);
             module.addSerializer(Double.class, writer);
             module.addSerializer(double.class, writer);
-            builder.addModule(module);
         }
+        builder.addModule(module);
         mapper = builder.build();
     }
 

@@ -10,6 +10,8 @@ package tripous.internal.json;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tripous.DefList;
+import tripous.IDef;
 
 import java.lang.reflect.Array;
 import java.lang.reflect.Modifier;
@@ -35,10 +37,21 @@ final class JsonPopulator {
         }
         return mapper.treeToValue(node, mapper.constructType(type));
     }
+    /** Converts all elements before refilling the original list under its own duplicate policy. */
+    private <T extends IDef> void stageDescriptors(DefList<T> target, JsonNode node) {
+        var type = mapper.getTypeFactory().constructCollectionType(ArrayList.class, target.itemClass());
+        ArrayList<T> items = node == null || node.isNull() ? new ArrayList<>() : mapper.treeToValue(node, type);
+        updates.add(() -> {
+            target.clear();
+            target.addAll(items);
+        });
+    }
     /** Stages replacement of collection contents while retaining the original reference. */
     @SuppressWarnings({"rawtypes", "unchecked"})
     private void stageContents(Object target, String name, Type type) {
-        if (target instanceof Collection collection) {
+        if (target instanceof DefList<?> descriptors) {
+            stageDescriptors(descriptors, values.get(name));
+        } else if (target instanceof Collection collection) {
             Collection source = (Collection) convert(name, type);
             updates.add(() -> {
                 collection.clear();
@@ -110,12 +123,16 @@ final class JsonPopulator {
     //  ● Population
     /** Applies prepared changes. Setters and collection operations can still fail during application. */
     void apply(Object target, JsonNode root) {
-        if (!root.isObject()) {
-            throw new IllegalArgumentException("Expected a JSON object.");
-        }
-        root.properties().forEach(entry -> values.put(entry.getKey(), entry.getValue()));
         try {
-            prepare(target);
+            if (target instanceof DefList<?> descriptors && root.isArray()) {
+                stageDescriptors(descriptors, root);
+            } else {
+                if (!root.isObject()) {
+                    throw new IllegalArgumentException("Expected a JSON object.");
+                }
+                root.properties().forEach(entry -> values.put(entry.getKey(), entry.getValue()));
+                prepare(target);
+            }
             for (var update : updates) {
                 update.apply();
             }

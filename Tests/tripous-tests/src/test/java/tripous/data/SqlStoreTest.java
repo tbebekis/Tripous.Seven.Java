@@ -106,6 +106,34 @@ class SqlStoreTest {
         assertEquals(7L, store.int64Result("select 12.5", 7));
         assertEquals(7L, store.int64Result("select null", 7));
     }
+    /** Reads only the first value, preserving whitespace, empty strings and long Unicode text. */
+    @Test
+    void materializesStringResults() throws SQLException {
+        info.setConnectionString("Database=:memory:");
+        assertNull(store.stringResult("select null"));
+        assertEquals("fallback", store.stringResult("select null", "fallback"));
+        assertEquals("fallback", store.stringResult("select 'unused' where 0", "fallback"));
+        assertEquals("", store.stringResult("select ''", "fallback"));
+        assertEquals("  α  ", store.stringResult("select '  α  ', 1 union all select 'second', 2"));
+        assertEquals("42", store.stringResult("select 42"));
+        String text = "Καλημέρα 🌍\n".repeat(8192);
+        assertEquals(text, store.stringResult("select :text", null, new SqlParams().add("text", text)));
+    }
+    /** Reads pending text without committing or closing the caller's transaction. */
+    @Test
+    void readsUncommittedText(@TempDir Path folder) throws SQLException {
+        info.setConnectionString("Database=" + folder.resolve("strings.db"));
+        store.execSql("create table sample(id integer primary key, content text)");
+        try (var context = store.beginTransactionContext()) {
+            store.execSql(context, "insert into sample values(1, 'pending')");
+            assertEquals("pending", store.stringResult(context, "select content from sample where id=:id",
+                    null, new SqlParams().add("id", 1)));
+            assertEquals("fallback", store.stringResult(context, "select null", "fallback"));
+            assertTrue(context.isActive());
+            context.rollback();
+        }
+        assertNull(store.stringResult("select content from sample"));
+    }
     /** An in-memory database remains available to commands sharing one context. */
     @Test
     void readsPendingValuesInCallerTransaction() throws SQLException {
