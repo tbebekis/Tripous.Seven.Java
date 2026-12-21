@@ -155,6 +155,43 @@ name, such as `C__Code` or an explicit alias like `CountryName`. Each table
 has independent bindings. Invalid syntax, unknown columns and circular
 dependencies prevent table creation.
 
+## Preparing an item in memory
+
+`TableSet` coordinates a list and a separate item tree supplied by the caller.
+`listCancel()` rejects changes to the list alone. `hasChanges()`,
+`acceptChanges()` and `rejectChanges()` cover the item and all its details.
+These operations do not access the database.
+
+`listSelect(sqlText)` and `listSelect(sqlText, params)` replace list rows
+without changing the item tree. Null or blank SQL uses the list table's
+`sqls().selectSql()`. Check the returned `TableSetResult` for `Success`
+and the row count, `ListSelectSqlEmpty` for missing SQL, or
+`ListSelectFailed` and the exception for a failed load.
+
+`listSave()` posts list deletions, updates and inserts in that order in
+one transaction. It uses original values for deletes and current values
+for updates and inserts. Supply row statements in `sqls()` or enable
+`TableSetFlags.GenerateSql` to fill missing statements from database
+metadata. The list needs a single String, Integer or Long key when
+there are changes. Existing keys cannot be edited.
+
+The list accepts changes after commit. Details and the item tree are
+outside this operation. After a successful rollback, temporary integer
+keys are restored in reverse order and edits remain pending.
+`ListSaveFailed` means the commit was not confirmed. Check database
+state if the transaction outcome is uncertain. `AfterCommitFailed`
+means the write committed. Reload the list before further edits in
+that case to avoid posting the same changes again.
+
+`processEmpty()` discards all item rows and pending deletions while retaining
+the schema, relations and SQL. `processInsert()` clears the tree and adds
+one new top-level row with defaults, its key and calculated values.
+
+By default, `MemTable` assigns an uppercase GUID to a new row with a blank
+single string key of unlimited length or a maximum length of at least 40.
+Use `setAutoGenerateGuidKeys(false)` for manually assigned keys. Loading
+existing rows preserves the supplied keys.
+
 ## Generating item SQL
 
 `TableDef.buildSql(mode)` validates the descriptor and returns a fresh
@@ -214,6 +251,26 @@ Call `checkDescriptor()` to require both SELECT and FROM.
 `assign()` and `clone()` preserve the two conditions separately. JSON stores
 the composed statement as `Text` alongside the descriptor identity. Parsing
 that text restores the combined condition in `where()` and clears `whereUser()`.
+
+## Required columns in memory
+
+`DataColumn.allowDbNull()` defaults to true. Use `col.setAllowDbNull(false)`
+to require a value. A detached row can remain incomplete until attachment,
+when keys and calculated values are available. An empty string is a value.
+Invalid writes raise `NoNullAllowedException`.
+
+Query loads keep existing columns and their nullability. Newly discovered
+columns allow nulls even if JDBC reports a required source column, since
+an outer join can still produce null. A later SELECT that omits an ordinary
+column leaves its value null in each loaded row. An explicit requirement
+on that column therefore causes the load to fail.
+
+Enabling the constraint checks active rows and original values that
+`rejectChanges()` could restore. Adding a required ordinary column to a
+populated table needs a non-null default to initialize existing rows.
+`MemTable` defers these checks until the outermost `endDataLoad()`.
+As with length and uniqueness constraints, a failed load requires correction
+or replacement of the loaded data.
 
 ## Expression semantics
 

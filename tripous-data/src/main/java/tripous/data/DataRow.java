@@ -82,7 +82,7 @@ public final class DataRow {
                 changes.add(new DataTableEvent.ColumnChange(col, values[index], result));
             }
         }
-        tbl.validateUniqueValues(this, updated);
+        tbl.validateRowValues(this, updated);
         // Schema changes and staged edits replace the array. Direct edits may change it in place.
         Object[] before = values;
         Object[] snapshot = tbl.hasExpressions() ? null : values.clone();
@@ -99,7 +99,7 @@ public final class DataRow {
             }
             change.column().validateValue(change.newValue());
         }
-        tbl.validateUniqueValues(this, updated);
+        tbl.validateRowValues(this, updated);
         values = updated;
         markModified();
         tbl.onColumnChanged(editEvent(DataTableEvent.Kind.ColumnChanged, changes, single));
@@ -203,12 +203,13 @@ public final class DataRow {
     /** Attaches a detached row after validating its proposed values. */
     void attach(DataTable owner, long order) {
         validateAttachment(owner);
-        tbl.validateUniqueValues(this, values);
+        Object[] proposed = values;
         if (tbl.hasExpressions()) {
-            Object[] proposed = Arrays.copyOf(values, values.length, Object[].class);
+            proposed = Arrays.copyOf(values, values.length, Object[].class);
             tbl.calculateExpressions(proposed);
-            values = proposed;
         }
+        tbl.validateRowValues(this, proposed);
+        values = proposed;
         detachedColumns = null;
         insertionOrder = order;
         state = DataRowState.Added;
@@ -301,11 +302,13 @@ public final class DataRow {
             originalValues = baseline;
         };
     }
-    /** Inserts a null value at the new column position in both versions. */
-    void insertColumn(int index) {
+    /** Initializes the new column in both versions without marking the row modified. */
+    void insertColumn(int index, Object initial) {
         values = insertValue(values, index);
+        values[index] = initial;
         if (originalValues != null) {
             originalValues = insertValue(originalValues, index);
+            originalValues[index] = initial;
         }
     }
     /** Removes the column position from both versions. */
@@ -366,7 +369,7 @@ public final class DataRow {
                 return;
             }
             if (state != DataRowState.Detached) {
-                tbl.validateUniqueValue(this, index, checkedValue);
+                tbl.validateRowValue(this, index, checkedValue);
             }
             valuesChanging(col, previous, checkedValue);
             requireEditable();
@@ -376,7 +379,7 @@ public final class DataRow {
                 throw new ConcurrentModificationException("Cell or schema changed during ColumnChanging");
             }
             if (state != DataRowState.Detached) {
-                tbl.validateUniqueValue(this, index, checkedValue);
+                tbl.validateRowValue(this, index, checkedValue);
             }
             values[index] = checkedValue;
             valuesChanged(col, previous, checkedValue);

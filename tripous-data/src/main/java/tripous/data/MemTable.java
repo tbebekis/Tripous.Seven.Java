@@ -37,7 +37,7 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
     private int localDataLoadCount;
     private int dataLoadCount;
     private MasterChangedArgs pendingMasterChange;
-    private boolean autoGenerateGuidKeys;
+    private boolean autoGenerateGuidKeys = true;
     private DataColumn<?> colAutoInc;
     private long nextTemporaryKey = -1;
     private List<DataColumn<?>> masterKeys = List.of();
@@ -713,9 +713,15 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
                 if (tbl.dataLoadCount == 1) {
                     try {
                         tbl.checkLoadedDataConstraints();
-                    } catch (IllegalArgumentException ex) {
-                        var constraintFailure = new IllegalArgumentException(
-                                "Table '" + tbl.name() + "': " + ex.getMessage(), ex);
+                    } catch (NoNullAllowedException | IllegalArgumentException ex) {
+                        RuntimeException constraintFailure;
+                        if (ex instanceof NoNullAllowedException missing) {
+                            missing.data().put("table", tbl.name());
+                            constraintFailure = missing;
+                        } else {
+                            constraintFailure = new IllegalArgumentException(
+                                    "Table '" + tbl.name() + "': " + ex.getMessage(), ex);
+                        }
                         if (failure == null) {
                             failure = constraintFailure;
                         } else {

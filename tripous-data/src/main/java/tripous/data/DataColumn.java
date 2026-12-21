@@ -22,6 +22,7 @@ public final class DataColumn<T> {
     private String caption;
     private T defaultValue;
     private int maxLength = -1;
+    private boolean allowDbNull = true;
     private boolean unique;
     private boolean readOnly;
     private DataExpression formula;
@@ -115,6 +116,17 @@ public final class DataColumn<T> {
         validateMaxLength(type, maxLength);
         validateLength(defaultValue, maxLength);
         this.maxLength = maxLength;
+    }
+    /** Reports whether stored rows may contain null. Defaults to true. */
+    public boolean allowDbNull() {
+        return allowDbNull;
+    }
+    /** Checks current and restorable values before requiring a value, except during deferred loading. */
+    public void setAllowDbNull(boolean allowDbNull) {
+        if (this.allowDbNull && !allowDbNull && tbl != null && !tbl.defersDataConstraints()) {
+            tbl.checkNoNulls(this);
+        }
+        this.allowDbNull = allowDbNull;
     }
     /** Reports whether active rows must have distinct values in this column. */
     public boolean unique() {
@@ -247,6 +259,7 @@ public final class DataColumn<T> {
     /** Copies the definition without carrying any source table bindings into the new schema. */
     DataColumn<T> copy() {
         DataColumn<T> col = new DataColumn<>(name, type, caption, defaultValue, maxLength);
+        col.setAllowDbNull(allowDbNull);
         col.setUnique(unique);
         col.setReadOnly(readOnly);
         if (formula != null) {
@@ -257,6 +270,17 @@ public final class DataColumn<T> {
     }
 
     //  ● Value validation
+    /** Checks a stored or proposed value when nullability is enforced. */
+    void checkNull(Object value) {
+        if (!allowDbNull && value == null && (tbl == null || !tbl.defersDataConstraints())) {
+            throw new NoNullAllowedException(name);
+        }
+    }
+    /** Validates a final value, including nullability, before it becomes part of a row version. */
+    T validateStoredValue(Object value) {
+        checkNull(value);
+        return validateValue(value);
+    }
     /** Checks whether the value fits this column's type and text length. */
     T validateValue(Object value) {
         if (type == null) {

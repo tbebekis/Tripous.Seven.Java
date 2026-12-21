@@ -1184,13 +1184,15 @@ class MemTableTest {
             var colId = new DataColumn<>("Id", String.class);
             colId.setMaxLength(40);
             tbl.addColumn(colId);
-            assertNull(tbl.newRow().get(colId));
-            tbl.setAutoGenerateGuidKeys(true);
+            assertTrue(tbl.autoGenerateGuidKeys());
             var first = tbl.addNewRow().get(colId);
             var second = tbl.addRow("  ").get(colId);
             assertTrue(first.matches("[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}"));
             assertFalse(first.equals(second));
             assertEquals("manual", tbl.addRow("manual").get(colId));
+            tbl.setAutoGenerateGuidKeys(false);
+            assertNull(tbl.newRow().get(colId));
+            tbl.setAutoGenerateGuidKeys(true);
 
             var colShortId = new DataColumn<>("Id", String.class);
             colShortId.setMaxLength(39);

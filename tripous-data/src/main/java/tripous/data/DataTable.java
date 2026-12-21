@@ -59,19 +59,25 @@ public class DataTable implements AutoCloseable {
         if (containsColumn(col.name())) {
             throw new IllegalArgumentException("Duplicate column: " + col.name());
         }
-        if (!defersDataConstraints() && col.unique() && (rows.size() > 1 || baselineRows().size() > 1)) {
-            throw duplicateValue(col, null);
-        }
         Objects.checkIndex(index, columns.size() + 1);
         if (col.isComputed()) {
             col.register(this, () -> insertComputedColumn(index, col));
             return;
         }
+        Object initial = col.allowDbNull() ? null : col.defaultValue();
+        if (!defersDataConstraints()) {
+            if (!rows.isEmpty() || !deletedRows.isEmpty()) {
+                col.checkNull(initial);
+            }
+            if (col.unique() && (rows.size() > 1 || baselineRows().size() > 1)) {
+                throw duplicateValue(col, initial);
+            }
+        }
         col.register(this);
         columns.add(index, col);
         rebuildColumnIndexes();
-        rows.forEach(row -> row.insertColumn(index));
-        deletedRows.forEach(row -> row.insertColumn(index));
+        rows.forEach(row -> row.insertColumn(index, initial));
+        deletedRows.forEach(row -> row.insertColumn(index, initial));
     }
     /** Exposes the prospective schema to binding and restores the old layout on failure. */
     private void insertComputedColumn(int index, DataColumn<?> col) {
@@ -92,7 +98,7 @@ public class DataTable implements AutoCloseable {
         int target = columnIndex(col);
         Consumer<Object[]> calculate = values -> {
             if (formula == null) {
-                values[target] = col.validateValue(col.defaultValue());
+                values[target] = col.validateStoredValue(col.defaultValue());
             }
             calculateExpressions(next, values);
         };
@@ -116,7 +122,7 @@ public class DataTable implements AutoCloseable {
     /** Fills computed slots in a private buffer using the specified calculation plan. */
     private void calculateExpressions(ExpressionManager manager, Object[] values) {
         manager.evaluateAll(source -> values[columnIndex(source)]).forEach((result, value) ->
-                values[columnIndex(result)] = result.validateValue(value));
+                values[columnIndex(result)] = result.validateStoredValue(value));
     }
     /** Reads ordinary inputs in schema order and computes the baseline before publishing the row. */
     private Object[] readValues(List<DataColumn<?>> schema, Map<String, ?> properties) {
@@ -125,7 +131,7 @@ public class DataTable implements AutoCloseable {
         for (int index = 0; index < schema.size(); index++) {
             DataColumn<?> col = schema.get(index);
             if (!col.isComputed()) {
-                values[index] = col.validateValue(namedValues.get(col.name()));
+                values[index] = col.validateStoredValue(namedValues.get(col.name()));
             }
         }
         calculateExpressions(values);
@@ -171,7 +177,7 @@ public class DataTable implements AutoCloseable {
     /** Appends a fully calculated baseline after checking its schema and constraints. */
     DataRow appendLoadedRow(Object[] values) {
         validateValues(values, false);
-        validateUniqueValues(null, values);
+        validateRowValues(null, values);
         for (int index = 0; index < columns.size(); index++) {
             DataColumn<?> col = columns.get(index);
             if (col.unique()) {
@@ -341,7 +347,7 @@ public class DataTable implements AutoCloseable {
     }
 
     //  ● Column definition
-    /** Adds a column and initializes its value to null in existing rows. */
+    /** Adds a column, using its default for a required ordinary column and null for a nullable one. */
     public void addColumn(DataColumn<?> col) {
         addColumn(columns.size(), col);
     }
@@ -995,9 +1001,23 @@ public class DataTable implements AutoCloseable {
     }
 
     //  ● Data constraints
-    /** Reports whether row writes may defer length and uniqueness checks. */
+    /** Reports whether row writes may defer nullability, length and uniqueness checks. */
     boolean defersDataConstraints() {
         return false;
+    }
+    /** Checks active values and the original values that rejection could restore. */
+    void checkNoNulls(DataColumn<?> col) {
+        int index = columnIndex(col);
+        for (var row : rows) {
+            if (row.get(index) == null || (row.state() != DataRowState.Added && row.getOriginal(col) == null)) {
+                throw new NoNullAllowedException(col.name());
+            }
+        }
+        for (var row : deletedRows) {
+            if (row.getOriginal(col) == null) {
+                throw new NoNullAllowedException(col.name());
+            }
+        }
     }
     /** Checks both the current rows and the baseline used by rejectChanges. */
     void checkLoadedDataConstraints() {
@@ -1005,26 +1025,28 @@ public class DataTable implements AutoCloseable {
         checkUniqueRows(List.of(), rows, false);
         checkUniqueRows(List.of(), baseline, true);
         for (DataColumn<?> col : columns) {
+            if (!col.allowDbNull()) {
+                checkNoNulls(col);
+            }
             if (col.maxLength() >= 0) {
                 rows.forEach(row -> col.checkValueLength(row.get(col)));
                 baseline.forEach(row -> col.checkValueLength(row.getOriginal(col)));
             }
         }
     }
-
-    //  ● Unique columns
-    /** Checks all proposed values against other active rows. */
-    void validateUniqueValues(DataRow row, Object[] values) {
+    /** Checks nullability and uniqueness of the complete proposed row. */
+    void validateRowValues(DataRow row, Object[] values) {
         for (int index = 0; index < columns.size(); index++) {
-            validateUniqueValue(row, index, values[index]);
+            validateRowValue(row, index, values[index]);
         }
     }
-    /** Checks a proposed value against the active rows in a unique column. */
-    void validateUniqueValue(DataRow row, int index, Object value) {
+    /** Checks the constraints for one attached or proposed cell. */
+    void validateRowValue(DataRow row, int index, Object value) {
         if (defersDataConstraints()) {
             return;
         }
         DataColumn<?> col = columns.get(index);
+        col.checkNull(value);
         if (col.unique()) {
             for (DataRow existing : rows) {
                 if (existing != row && Objects.equals(existing.get(index), value)) {

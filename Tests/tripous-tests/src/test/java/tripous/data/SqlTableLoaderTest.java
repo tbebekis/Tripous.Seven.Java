@@ -59,6 +59,57 @@ class SqlTableLoaderTest {
         }
     }
 
+    //  ● Nullability
+    /** A database constraint does not make a projected column required on later loads. */
+    @Test
+    void keepsProjectedColumnsNullable() throws SQLException {
+        try (var context = begin(); var tbl = new MemTable()) {
+            try (var command = context.activeConnection().createStatement()) {
+                command.executeUpdate("create table T(Name text not null, Code text not null)");
+                command.executeUpdate("insert into T values ('Italy', 'IT')");
+            }
+            assertEquals(0, load(context, tbl, "select Code from T where 0"));
+            assertTrue(tbl.findColumn("Code").allowDbNull());
+            assertEquals(1, load(context, tbl, "select Name, Name as Label from T"));
+            var colName = tbl.findColumn("Name");
+            assertTrue(colName.allowDbNull());
+            assertTrue(tbl.findColumn("Label").allowDbNull());
+            assertEquals(1, load(context, tbl, "select Code from T"));
+            assertSame(colName, tbl.findColumn("Name"));
+            assertNull(tbl.rows().getFirst().get("Name"));
+            assertEquals("IT", tbl.rows().getFirst().get("Code"));
+        }
+    }
+    /** An outer join can return null even when JDBC reports a required source column. */
+    @Test
+    void acceptsMissingOuterJoinValues() throws SQLException {
+        try (var context = begin(); var tbl = new DataTable()) {
+            try (var command = context.activeConnection().createStatement()) {
+                command.executeUpdate("create table T(Id integer primary key, Name text not null)");
+                command.executeUpdate("insert into T values (1, 'Italy')");
+            }
+            String sql = "select L.Id, R.Name from T L left join T R on R.Id = ";
+            assertEquals(1, load(context, tbl, sql + "1"));
+            assertEquals("Italy", tbl.rows().getFirst().get("Name"));
+            assertEquals(1, load(context, tbl, sql + "0"));
+            assertNull(tbl.rows().getFirst().get("Name"));
+        }
+    }
+    /** A nullable source cannot relax an explicit constraint on the destination. */
+    @Test
+    void preservesRequiredDestinationColumn() throws SQLException {
+        try (var context = begin(); var tbl = new MemTable()) {
+            var colName = new DataColumn<>("Name", String.class);
+            colName.setAllowDbNull(false);
+            tbl.addColumn(colName);
+            assertThrows(NoNullAllowedException.class, () -> load(context, tbl, "select null as Name"));
+            assertFalse(colName.allowDbNull());
+            assertFalse(tbl.isLoadingData());
+            assertEquals(1, load(context, tbl, "select 'Italy' as Name"));
+            assertSame(colName, tbl.findColumn("Name"));
+        }
+    }
+
     //  ● SQLite metadata
     /** Empty and all-null results cannot erase a previously inferred type or replace a column. */
     @Test
