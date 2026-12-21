@@ -21,6 +21,7 @@ public final class DataColumn<T> {
     private T defaultValue;
     private int maxLength = -1;
     private boolean unique;
+    private boolean readOnly;
     private boolean registered;
     private DataTable tbl;
 
@@ -118,6 +119,14 @@ public final class DataColumn<T> {
         requireConfigurable();
         this.unique = unique;
     }
+    /** Reports whether edits are blocked once a row is added to its table. Defaults to false. */
+    public boolean readOnly() {
+        return readOnly;
+    }
+    /** Changes edit protection at any time. Initial values, loading and rejection remain available. */
+    public void setReadOnly(boolean readOnly) {
+        this.readOnly = readOnly;
+    }
 
     //  ● Caption and defaults
     /** Returns the caption, falling back to the column name. */
@@ -164,6 +173,7 @@ public final class DataColumn<T> {
     DataColumn<T> copy() {
         DataColumn<T> col = new DataColumn<>(name, type, caption, defaultValue, maxLength);
         col.setUnique(unique);
+        col.setReadOnly(readOnly);
         col.extendedProperties.putAll(extendedProperties);
         return col;
     }

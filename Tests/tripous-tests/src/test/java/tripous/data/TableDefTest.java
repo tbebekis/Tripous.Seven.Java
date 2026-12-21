@@ -1,0 +1,254 @@
+/*
+ * Tripous.Seven
+ * Copyright (c) 2026 Theodoros Bebekis
+ *
+ * SPDX-License-Identifier: MIT
+ * See LICENSE for details.
+ */
+
+package tripous.data;
+
+import org.junit.jupiter.api.Test;
+import tripous.Json;
+
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Exercises table descriptors independently of SQL generation. */
+class TableDefTest {
+    //  ● Fixtures
+    /** Creates a root table with a fixed key type. */
+    private static TableDef customer() {
+        var table = new TableDef();
+        table.setName("Customer");
+        table.addIntegerId();
+        return table;
+    }
+
+    //  ● Declaration
+    /** Key helpers preserve the configured default and protect only the UI. */
+    @Test
+    void addsKeys() {
+        var previous = DbConfig.defaultPrimaryKeyType();
+        try {
+            DbConfig.setDefaultPrimaryKeyType(DataFieldType.Int64);
+            var table = new TableDef();
+            table.setKeyField("Code");
+            var key = table.addId();
+            assertEquals("Code", key.name());
+            assertEquals(DataFieldType.Int64, key.dataType());
+            assertEquals(-1, key.maxLength());
+            assertEquals(EnumSet.of(FieldFlags.Required, FieldFlags.Hidden, FieldFlags.ReadOnlyUI), key.flags());
+            assertFalse(key.isReadOnly());
+            var flags = EnumSet.of(FieldFlags.Hidden);
+            var other = table.addId("Other", DataFieldType.String, flags, 24);
+            assertEquals(24, other.maxLength());
+            assertEquals("Other", table.keyField());
+            assertFalse(other.isRequired());
+            assertTrue(other.isReadOnlyUI());
+            assertEquals(EnumSet.of(FieldFlags.Hidden), flags);
+            assertThrows(IllegalArgumentException.class, () -> table.addId("Bad", DataFieldType.Boolean));
+            assertEquals("Other", table.keyField());
+            assertEquals(40, new TableDef().addStringId().maxLength());
+            assertEquals(DataFieldType.Int64, new TableDef().addInt64Id().dataType());
+        } finally {
+            DbConfig.setDefaultPrimaryKeyType(previous);
+        }
+    }
+    /** The complete overload keeps the C# parameter order. */
+    @Test
+    void addsFields() {
+        var table = customer();
+        var field = table.addField("Price", DataFieldType.Decimal, -1, EnumSet.of(FieldFlags.Required),
+                "Sales", "UnitPrice", "Amount", 3, "Prices", "PriceLocator");
+        assertSame(table, field.tableDef());
+        assertSame(field, table.getField("PRICE"));
+        assertTrue(field.isRequired());
+        assertEquals("Sales", field.group());
+        assertEquals("UnitPrice", field.titleKey());
+        assertEquals("Amount", field.alias());
+        assertEquals(3, field.decimals());
+        assertEquals("Prices", field.lookupSource());
+        assertEquals("PriceLocator", field.locator());
+        assertEquals(96, table.addString("Name").maxLength());
+        assertTrue(table.addBoolean("Active").flags().contains(FieldFlags.Boolean));
+        assertTrue(table.addTextBlob("Notes").isMemo());
+        assertEquals(2, table.addDouble("Ratio", "Sales", 2).decimals());
+        assertThrows(IllegalStateException.class, () -> table.addDate("name"));
+    }
+    /** Groups use the first spelling in the configured order. */
+    @Test
+    void ordersGroups() {
+        var table = customer();
+        table.addDate("Start", "Dates");
+        table.addDecimal("Price", " sales ");
+        table.addInteger("Count", "Sales");
+        table.addString("Name");
+        table.addBlob("Photo");
+        table.fieldGroups().addAll(List.of("Sales", "Missing"));
+        var groups = table.getBindableGroups();
+        assertEquals(List.of("General", "Sales", "Dates"), List.copyOf(groups.keySet()));
+        assertEquals(2, groups.get("Sales").size());
+        assertSame(groups.get("Sales"), groups.get("sales"));
+        assertEquals(4, table.getBindableFields().size());
+    }
+
+    //  ● Relationships
+    /** A nested join can use an implicit parent key. */
+    @Test
+    void resolvesJoins() {
+        var table = customer();
+        table.addInteger("CountryId");
+        var country = table.addJoin("CountryId", "Country", "C");
+        country.addIntegerId();
+        var name = country.addString("Name");
+        var region = country.addJoin("Id", "Region", "R");
+        var code = region.addString("Code").setAlias("RegionCode");
+        table.checkDescriptor();
+        assertSame(country, table.findAnyJoinTable("c"));
+        assertSame(region, table.findAnyJoinTableByMasterKeyField("ID"));
+        assertNull(table.findJoinTableByMasterKeyField("Id"));
+        assertSame(name, table.findColumnField("c__NAME"));
+        assertNull(table.findColumnField("C__Id"));
+        assertSame(region, table.findAnyField("regioncode").table());
+        assertSame(code, table.findColumnField("RegionCode"));
+        assertEquals("R__Code", table.findAnyFieldTitle("RegionCode"));
+        code.setTitleKey("Region");
+        assertEquals("Region", table.findAnyFieldTitle("RegionCode"));
+    }
+    /** Joined snapshot columns are not projected twice. All endpoints are checked before writing. */
+    @Test
+    void copiesSnapshots() {
+        var table = customer();
+        table.addInteger("CountryId");
+        table.addString("CountryName").setSnapshotOf("C.Name");
+        table.addString("CountryCode").setSnapshotOf("C.Code");
+        var join = table.addJoin("CountryId", "Country", "C");
+        join.addString("Name");
+        join.addString("Code");
+        table.checkDescriptor();
+        assertNull(table.findColumnField("C__Name"));
+        try (var tbl = new DataTable(); var tblSource = new DataTable()) {
+            tbl.addColumn(new DataColumn<>("CountryName", String.class));
+            var colCode = new DataColumn<>("CountryCode", String.class);
+            tbl.addColumn(colCode);
+            tblSource.addColumn(new DataColumn<>("Name", String.class));
+            tblSource.addColumn(new DataColumn<>("Code", String.class));
+            var row = tbl.addRow("Old", "XX");
+            var source = tblSource.addRow("Greece", "GR");
+            colCode.setReadOnly(true);
+            assertThrows(IllegalStateException.class, () -> table.assignLookupSnapshots(row, "C", source));
+            assertEquals("Old", row.get(0));
+            colCode.setReadOnly(false);
+            table.assignLookupSnapshots(row, "c", source);
+            assertEquals("Greece", row.get(0));
+            assertEquals("GR", row.get(1));
+            table.assignLookupSnapshots(row, "C", null);
+            assertNull(row.get(0));
+            assertNull(row.get(1));
+            table.setupFieldsDisplayLabelsFor(tbl, Map.of("countryname", "Country"));
+            assertEquals("Country", tbl.findColumn(0).caption());
+        }
+    }
+    /** Runtime references are rebuilt even with repeated foreign table names. */
+    @Test
+    void restoresReferences() {
+        var table = customer();
+        var detail = table.addDetail("Contact", "Id", "CustomerId");
+        detail.addIntegerId();
+        detail.addInteger("CustomerId");
+        detail.setOneToOne(true);
+        detail.setUiVisible(false);
+        for (String alias : List.of("Home", "Work")) {
+            table.addInteger(alias + "Id");
+            table.addJoin(alias + "Id", "Address", alias).addString("Street");
+        }
+        String json = Json.serialize(table);
+        assertFalse(json.contains("\"Owner\""));
+        assertFalse(json.contains("\"Master\""));
+        assertFalse(json.contains("\"TableDef\""));
+        var loaded = Json.deserialize(json, TableDef.class);
+        var populated = new TableDef();
+        Json.populateObject(populated, json);
+        for (var copy : List.of(loaded, populated, (TableDef) table.clone())) {
+            copy.checkDescriptor();
+            var child = copy.details().get("Contact");
+            assertSame(copy, child.master());
+            assertTrue(child.isOneToOne());
+            assertFalse(child.isUiVisible());
+            assertSame(child, child.getField("Id").tableDef());
+            var join = copy.findAnyJoinTable("Work");
+            assertSame(copy, join.owner());
+            assertSame(join, join.getField("Street").tableDef());
+            join.setAlias("Office");
+            assertEquals("Office__Street", join.getField("Street").titleKey());
+        }
+    }
+
+    //  ● Validation
+    /** Detail relations use storage types and require noncomputed fields. */
+    @Test
+    void checksRelations() {
+        var table = customer();
+        var detail = table.addDetail("Contact", null, null);
+        var key = detail.addInt64Id();
+        assertThrows(IllegalStateException.class, table::checkDescriptor);
+        key.setDataType(DataFieldType.Integer);
+        table.checkDescriptor();
+        detail.setDetailField("Active");
+        assertThrows(IllegalStateException.class, table::checkDescriptor);
+        var active = detail.addBoolean("Active");
+        table.checkDescriptor();
+        active.setExpression("1");
+        assertThrows(IllegalStateException.class, table::checkDescriptor);
+    }
+    /** Duplicate root and detail names and non-native keys are invalid. */
+    @Test
+    void checksKeysAndNames() {
+        var table = customer();
+        var key = table.getField("Id");
+        key.setFlags(FieldFlags.Extra);
+        assertThrows(IllegalStateException.class, table::checkDescriptor);
+        key.setFlags(FieldFlags.None).setSnapshotOf("C.Id");
+        assertThrows(IllegalStateException.class, table::checkDescriptor);
+        key.setSnapshotOf(null);
+        table.addDetail("CUSTOMER", null, null).addIntegerId();
+        assertThrows(IllegalStateException.class, table::checkDescriptor);
+    }
+    /** Aliases and output names are unique across the full join tree. */
+    @Test
+    void checksJoinNamespace() {
+        var table = customer();
+        var join = table.addJoin("Missing", "Country", "C");
+        assertThrows(IllegalStateException.class, table::checkDescriptor);
+        join.setMasterField("Id");
+        var nested = join.addJoin("Id", "City", "c");
+        assertThrows(IllegalStateException.class, table::checkDescriptor);
+        nested.setAlias("City");
+        var field = nested.addString("Name").setAlias("id");
+        assertThrows(IllegalStateException.class, table::checkDescriptor);
+        field.setAlias("CityName");
+        table.checkDescriptor();
+        nested.addDetail("Invalid", null, null);
+        assertThrows(IllegalStateException.class, table::checkDescriptor);
+    }
+    /** Direct list edits must not cause recursive lookup or relinking to overflow. */
+    @Test
+    void rejectsCyclesAndSharedInstances() {
+        var table = customer();
+        var join = table.addJoin("Id", "Country");
+        join.joins().add(table);
+        assertThrows(IllegalStateException.class, table::checkDescriptor);
+        assertThrows(IllegalStateException.class, table::updateReferences);
+        assertThrows(IllegalStateException.class, () -> table.findAnyField("Missing"));
+        join.joins().clear();
+        table.details().add(join);
+        assertThrows(IllegalStateException.class, table::checkDescriptor);
+        table.details().clear();
+        table.details().add(table);
+        assertThrows(IllegalStateException.class, table::checkDescriptor);
+    }
+}

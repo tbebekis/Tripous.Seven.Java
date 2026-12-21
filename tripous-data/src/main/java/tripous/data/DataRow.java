@@ -65,6 +65,12 @@ public final class DataRow {
             throw new IllegalStateException("Cannot edit a deleted row");
         }
     }
+    /** Allows initialization before attachment and protects even same-value assignments afterwards. */
+    private void requireWritable(DataColumn<?> col) {
+        if (state != DataRowState.Detached && col.readOnly()) {
+            throw new ReadOnlyException(col.name());
+        }
+    }
     /** Returns the schema that matches the row's stored values. */
     private List<DataColumn<?>> schema() {
         return detachedColumns == null ? tbl.columns() : detachedColumns;
@@ -194,7 +200,7 @@ public final class DataRow {
     public void fromObject(Map<String, ?> properties) {
         fromObject(properties, Set.of());
     }
-    /** Applies matching properties except for the named exclusions. */
+    /** Applies matching properties together. Exclude read-only columns when editing an attached row. */
     public void fromObject(Map<String, ?> properties, Set<String> excludedColumns) {
         requireEditable();
         Map<String, Object> namedValues = DataTable.indexProperties(properties);
@@ -207,6 +213,7 @@ public final class DataRow {
             DataColumn<?> col = schema.get(index);
             String name = col.name();
             if (namedValues.containsKey(name) && excludedColumns.stream().noneMatch(name::equalsIgnoreCase)) {
+                requireWritable(col);
                 updated[index] = col.validateValue(namedValues.get(name));
                 if (!Objects.equals(previous[index], updated[index])) {
                     changes.add(new DataTableEvent.ColumnChange(col, previous[index], updated[index]));
@@ -224,6 +231,9 @@ public final class DataRow {
                 throw new ConcurrentModificationException("Row or schema changed during ColumnChanging");
             }
             if (state != DataRowState.Detached) {
+                for (var change : changes) {
+                    requireWritable(change.column());
+                }
                 tbl.validateUniqueValues(this, updated);
             }
             values = updated;
@@ -296,6 +306,7 @@ public final class DataRow {
     public void set(int index, Object value) {
         requireEditable();
         DataColumn<?> col = detachedColumns == null ? tbl.columnAt(index) : detachedColumns.get(index);
+        requireWritable(col);
         Object checkedValue = col.validateValue(value);
         Object previous = values[index];
         if (!Objects.equals(previous, checkedValue)) {
@@ -304,6 +315,7 @@ public final class DataRow {
             }
             valuesChanging(col, previous, checkedValue);
             requireEditable();
+            requireWritable(col);
             if (columnIndex(col) != index || !Objects.equals(previous, values[index])) {
                 throw new ConcurrentModificationException("Cell or schema changed during ColumnChanging");
             }

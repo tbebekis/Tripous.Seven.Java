@@ -54,6 +54,15 @@ Fill existing nulls before setting `NOT NULL`. Unsupported operations throw
 `UnsupportedOperationException` without rebuilding the table. Standalone
 indexes are independent of the table alteration flags.
 
+## Protecting column values
+
+Call `column.setReadOnly(true)` to protect a column. You can still supply
+initial values on a detached row or load rows from SQL. Once the row belongs
+to the table, assigning even the current value throws `ReadOnlyException`.
+Exclude protected columns when calling `fromObject()` or `copyFromRow()`
+on an attached row. Loading mode keeps this check active for ordinary edits.
+`rejectChanges()` can still restore the original values.
+
 ## Working with data views
 
 Call `tbl.defaultView()` to share a view between controls. Call
@@ -81,6 +90,58 @@ For an explicit edit, call `adapter.parse(text)`, edit the returned
 standard names, keeps additional driver options and preserves opaque Oracle
 sources as `Data Source`. Null values are omitted and empty strings are kept.
 The output can contain credentials. Keep it out of logs.
+
+## Declaring a module field
+
+`FieldDef` describes a field used by a data module. Use `DataFieldDef` for
+the physical database schema.
+
+```java
+var field = new FieldDef();
+field.setName("CustomerName");
+field.setMaxLength(100)
+     .setGroup("Customer")
+     .addFlags(FieldFlags.Required, FieldFlags.ReadOnlyUI);
+field.checkDescriptor();
+```
+
+`ReadOnlyUI` controls editing in generated controls. Use `NoInsertUpdate`
+to omit a physical column from generated writes and `Extra` for a field
+that exists only in memory. An expression excludes a field from generated
+SQL and cannot coexist with a default. The descriptor stores the expression
+without evaluating it.
+
+Declare defaults as text using a decimal point, ISO dates or local date-times
+with seconds and up to seven fractional digits. Boolean defaults accept
+`true` and `false` and produce integer values 1 and 0. A snapshot such as
+`Product.Name` requires a writable physical field.
+
+## Declaring a table with details and joins
+
+`TableDef` groups the fields of a module table with its detail tables and
+lookup joins. Use `addId()` for the configured primary key type or choose
+a specific type when the database schema is fixed.
+
+```java
+var customer = new TableDef();
+customer.setName("Customer");
+customer.addIntegerId();
+customer.addField("Name", DataFieldType.String, 96, EnumSet.of(FieldFlags.Required));
+customer.addInteger("CountryId");
+customer.addJoin("CountryId", "Country", "C").addString("Name");
+
+var contact = customer.addDetail("Contact", "Id", "CustomerId");
+contact.addIntegerId();
+contact.addInteger("CustomerId");
+contact.addString("Phone", 32);
+customer.checkDescriptor();
+```
+
+The joined name is available through `customer.findColumnField("C__Name")`.
+Multiple joins may reference the same physical table with distinct aliases.
+Each join or detail needs its own descriptor instance. The add methods and
+JSON loader establish parent links. Call `updateReferences()` after directly
+editing the descriptor lists.
 
 ## Registering lookups and locators
 
