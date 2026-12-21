@@ -89,6 +89,7 @@ class SqlProviderMySqlTest {
         assertNotNull(store.getServerDateTime());
         DbSchemaTest.verifyCatalog(info, store);
         AlterTableTest.verifyServer(info, store);
+        SchemaExecutorTest.verifyServer(info, store);
         verifyColumnAttributes(store);
         store.createTable("CREATE TABLE Customer (Id @INT64 @AUTO_INC @NOT_NULL @PRIMARY_KEY, Qty integer) ENGINE=InnoDB");
         assertFalse(provider.createDatabase(info));

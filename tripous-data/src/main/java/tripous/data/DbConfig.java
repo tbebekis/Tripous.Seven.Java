@@ -17,6 +17,10 @@ public final class DbConfig {
     private static volatile IsolationLevel defaultTransactionIsolationLevel = IsolationLevel.Unspecified;
     private static volatile DataFieldType defaultPrimaryKeyType = DataFieldType.String;
     private static volatile int generatedIdentifierMaxLength = 63;
+    private static volatile String sysDbIniTableName = "SYS_INI";
+    private static volatile String sysDbIniEntryField = "EntryKey";
+    private static volatile String sysDbIniValueField = "EntryValue";
+    private static volatile String sysDbIniBlobField = "EntryData";
 
     //  ● Construction
     /** Prevents instantiation. */
@@ -69,5 +73,39 @@ public final class DbConfig {
     /** Sets the limit checked when generating an identifier. */
     public static void setGeneratedIdentifierMaxLength(int value) {
         generatedIdentifierMaxLength = value;
+    }
+
+    //  ● Database settings table
+    /** Returns the system settings table name for DbIni. */
+    public static String sysDbIniTableName() {
+        return sysDbIniTableName;
+    }
+    /** Sets the system settings table name for new DbIni instances. */
+    public static void setSysDbIniTableName(String value) {
+        sysDbIniTableName = Objects.requireNonNull(value, "value");
+    }
+    /** Returns the entry key column name for DbIni. */
+    public static String sysDbIniEntryField() {
+        return sysDbIniEntryField;
+    }
+    /** Sets the entry key column name for new DbIni instances. */
+    public static void setSysDbIniEntryField(String value) {
+        sysDbIniEntryField = Objects.requireNonNull(value, "value");
+    }
+    /** Returns the text value column name for DbIni. */
+    public static String sysDbIniValueField() {
+        return sysDbIniValueField;
+    }
+    /** Sets the text value column name for new DbIni instances. */
+    public static void setSysDbIniValueField(String value) {
+        sysDbIniValueField = Objects.requireNonNull(value, "value");
+    }
+    /** Returns the binary value column name for DbIni. */
+    public static String sysDbIniBlobField() {
+        return sysDbIniBlobField;
+    }
+    /** Sets the binary value column name for new DbIni instances. */
+    public static void setSysDbIniBlobField(String value) {
+        sysDbIniBlobField = Objects.requireNonNull(value, "value");
     }
 }
