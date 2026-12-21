@@ -10,6 +10,7 @@ package tripous.data;
 
 import org.junit.jupiter.api.Test;
 import tripous.Json;
+import tripous.TripousRuntimeException;
 
 import java.util.EnumSet;
 import java.util.List;
@@ -258,15 +259,80 @@ class TableDefTest {
         join.setAlias("Customer");
         assertThrows(IllegalStateException.class, table::createWorkingTable);
     }
-    /** Neither construction path silently produces an ordinary column for an expression. */
+
+    //  ● Expressions
+    /** Forward references and chained expressions bind independently in each table. */
     @Test
-    void rejectsUnsupportedExpressions() {
+    void bindsLocalExpressionsInBothTables() {
         var table = customer();
+        table.addInteger("Score").setExpression("NameLength + Id");
         table.addInteger("NameLength").setExpression("LEN(Name)");
-        table.addString("Name");
-        var error = assertThrows(UnsupportedOperationException.class, table::createDescriptorTable);
-        assertTrue(error.getMessage().contains("Customer.NameLength"));
-        assertThrows(UnsupportedOperationException.class, table::createWorkingTable);
+        table.addString("Name").setDefaultValue("Dana");
+        try (var tbl = table.createDescriptorTable(); var tblWorking = table.createWorkingTable()) {
+            var row = tbl.addNewRow();
+            var other = tblWorking.addNewRow();
+            assertEquals(3, row.get("Score"));
+            assertTrue(tblWorking.findColumn("Score").readOnly());
+            assertThrows(ReadOnlyException.class, () -> row.set("NameLength", 5));
+            other.set("Name", "Jo");
+            assertEquals(1, other.get("Score"));
+            assertEquals(3, row.get("Score"));
+            tbl.findColumn("NameLength").setExpression("10");
+            assertEquals(9, row.get("Score"));
+            assertEquals(1, other.get("Score"));
+            assertEquals("LEN(Name)", table.getField("NameLength").expression());
+        }
+    }
+    /** Expressions see the default join prefix and explicit projection aliases. */
+    @Test
+    void bindsProjectedNamesAndAliases() {
+        var table = customer();
+        table.addInteger("CountryId");
+        table.addInteger("Size").setExpression("LEN(C__Code) + LEN(CountryName)");
+        var join = table.addJoin("CountryId", "Country", "C");
+        join.addString("Code");
+        join.addString("Name").setAlias("CountryName");
+        try (var tbl = table.createDescriptorTable(); var tblWorking = table.createWorkingTable()) {
+            for (var tblCurrent : List.of(tbl, tblWorking)) {
+                tblCurrent.loadObjectList(List.of(Map.of("Id", 1, "C__Code", "GR", "CountryName", "Greece")));
+                var row = tblCurrent.rows().getFirst();
+                assertEquals(8, row.get("Size"));
+                row.set("CountryName", "Italy");
+                assertEquals(7, row.get("Size"));
+                row.set("C__Code", "ITA");
+                assertEquals(8, row.get("Size"));
+            }
+        }
+    }
+    /** Logical Boolean fields normalize numeric results even though both columns store integers. */
+    @Test
+    void preservesLogicalExpressionType() {
+        var table = customer();
+        table.addBoolean("Active").setExpression("Balance");
+        table.addInteger("Amount").setExpression("Balance");
+        table.addInteger("Balance");
+        try (var tbl = table.createDescriptorTable(); var tblWorking = table.createWorkingTable()) {
+            for (var tblCurrent : List.of(tbl, tblWorking)) {
+                var row = tblCurrent.addNewRow();
+                row.set("Balance", -7);
+                assertEquals(1, row.get("Active"));
+                assertEquals(-7, row.get("Amount"));
+                row.set("Balance", 0);
+                assertEquals(0, row.get("Active"));
+            }
+        }
+    }
+    /** Both creation paths reject malformed, unresolved and circular definitions before loading rows. */
+    @Test
+    void rejectsInvalidExpressionsDuringConstruction() {
+        var table = customer();
+        var field = table.addInteger("FirstValue");
+        table.addInteger("SecondValue").setExpression("FirstValue + 1");
+        for (String expression : List.of("Id +", "Missing", "SecondValue")) {
+            field.setExpression(expression);
+            assertThrows(TripousRuntimeException.class, table::createDescriptorTable, expression);
+            assertThrows(TripousRuntimeException.class, table::createWorkingTable, expression);
+        }
     }
 
     //  ● Validation

@@ -149,8 +149,37 @@ call `createWorkingTable()` without registering the server's lookups and
 locators locally. Both methods add local fields before projected columns
 and apply defaults only to local fields. Integer keys start at -1 and
 decrease for new rows. Attach detail tables and configure SQL separately.
-Both methods currently throw `UnsupportedOperationException` for a local
-field with an expression.
+Both methods bind local field expressions after all columns exist. A formula
+can reference a field declared later or a projected column by its output
+name, such as `C__Code` or an explicit alias like `CountryName`. Each table
+has independent bindings. Invalid syntax, unknown columns and circular
+dependencies prevent table creation.
+
+## Generating item SQL
+
+`TableDef.buildSql(mode)` validates the descriptor and returns a fresh
+`TableSqls` for one table. It prepares SQL text without opening a connection.
+For example, the customer definition above uses an integer key. With an
+auto-increment database, attach the statements to its working table as follows.
+
+```java
+try (var tblCustomers = customer.createDescriptorTable()) {
+    tblCustomers.sqls().assignFrom(customer.buildSql(OidMode.AutoInc));
+    String selectOne = tblCustomers.sqls().selectRowSql();
+    // Supply the :Id parameter when executing selectOne.
+}
+```
+
+`selectSql()` and `selectRowSql()` read native fields and required left joins.
+Joined columns use the same output names as the working table. A stored
+snapshot replaces its joined source. Extra and calculated fields stay in memory.
+`insertRowSql()` and `updateRowSql()` omit joined columns and fields marked
+`NoInsertUpdate`. An empty write list produces an empty SQL string.
+`updateRowSql()` and `deleteRowSql()` identify the row by its primary key.
+
+Use `OidMode.Generator` to supply a generated integer key before insertion or
+`OidMode.AutoInc` to let the database assign it. String keys are independent
+of the mode and accept `OidMode.None`. Generate detail statements separately.
 
 ## Expression semantics
 

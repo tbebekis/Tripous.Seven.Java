@@ -33,6 +33,12 @@ public class TableDef extends BaseDef {
     /** A field and the table that declares it. */
     public record FieldMatch(TableDef table, FieldDef field) {
     }
+    /** One joined column shared by the working schema and the SELECT list. */
+    private record JoinProjection(FieldDef field, String columnName, String sql) {
+    }
+    /** Collects projections and their required joins in declaration order. */
+    private record JoinPlan(List<JoinProjection> projections, List<String> clauses) {
+    }
 
     private final DefList<FieldDef> fields = new DefList<>(FieldDef.class);
     private final DefList<TableDef> details = new DefList<>(TableDef.class);
@@ -140,7 +146,7 @@ public class TableDef extends BaseDef {
         }
     }
     /** Collects output columns in declaration order, omitting keys and snapshot sources. */
-    private Map<String, FieldDef> joinProjections(boolean checkFields) {
+    private JoinPlan joinProjections(boolean checkFields) {
         var aliases = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         var columns = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         var snapshots = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
@@ -152,13 +158,13 @@ public class TableDef extends BaseDef {
                 snapshots.add(source.alias() + "." + source.column());
             }
         }
-        var result = new LinkedHashMap<String, FieldDef>();
+        var result = new JoinPlan(new ArrayList<>(), new ArrayList<>());
         collectJoins(this, aliases, columns, snapshots, result, checkFields);
         return result;
     }
     /** Validates each join against its immediate parent and the entire SELECT namespace. */
     private void collectJoins(TableDef parent, Set<String> aliases, Set<String> columns,
-                              Set<String> snapshots, Map<String, FieldDef> result, boolean checkFields) {
+                              Set<String> snapshots, JoinPlan result, boolean checkFields) {
         for (var join : parent.joins) {
             DataTableDef.validateIdentifier(join.name());
             DataTableDef.validateIdentifier(join.alias());
@@ -178,6 +184,8 @@ public class TableDef extends BaseDef {
             if (checkFields) {
                 join.checkFields();
             }
+            int firstProjection = result.projections().size();
+            int clauseIndex = result.clauses().size();
             for (var field : join.fields) {
                 String source = join.alias() + "." + field.name();
                 if (!field.isNativeField() || !blank(field.snapshotOf())) {
@@ -191,9 +199,16 @@ public class TableDef extends BaseDef {
                 if (!columns.add(column)) {
                     throw new IllegalStateException("Duplicate projected column: " + column);
                 }
-                result.put(column, field);
+                result.projections().add(new JoinProjection(field, column, source + " as " + column));
             }
             collectJoins(join, aliases, columns, snapshots, result, checkFields);
+            // A parent with no projected fields may still be needed to reach a nested join.
+            if (result.projections().size() > firstProjection) {
+                String parentAlias = parent == this ? name() : parent.alias();
+                String source = join.name().equals(join.alias()) ? join.name() : join.name() + " " + join.alias();
+                result.clauses().add(clauseIndex, "left join " + source + " on " + join.alias() + "."
+                        + join.keyField + " = " + parentAlias + "." + join.masterField);
+            }
         }
     }
     /** Uses the join alias as the default output prefix. */
@@ -276,13 +291,6 @@ public class TableDef extends BaseDef {
     /** Builds one table from a server-validated descriptor without requiring a local lookup or locator registry. */
     public MemTable createWorkingTable() {
         updateReferences();
-        for (var field : fields) {
-            if (!blank(field.expression())) {
-                // TODO: Bind expressions after all local and projected columns have been added.
-                throw new UnsupportedOperationException("Column expressions are not yet supported for '"
-                        + name() + "." + field.name() + "'.");
-            }
-        }
         var tbl = new MemTable(name());
         try {
             tbl.setKeyField(keyField);
@@ -295,13 +303,82 @@ public class TableDef extends BaseDef {
             for (var field : fields) {
                 tbl.addColumn(createColumn(field, field.name(), true));
             }
-            joinProjections(false).forEach((column, field) -> tbl.addColumn(createColumn(field, column, false)));
+            for (var projection : joinProjections(false).projections()) {
+                tbl.addColumn(createColumn(projection.field(), projection.columnName(), false));
+            }
+            // Local expressions can reference later fields and projected join columns.
+            for (var field : fields) {
+                if (!blank(field.expression())) {
+                    tbl.findColumn(field.name()).setExpression(field.expression(), field.dataType());
+                }
+            }
             tbl.initializeAutoInc();
             return tbl;
         } catch (RuntimeException | Error ex) {
             tbl.close();
             throw ex;
         }
+    }
+
+    //  ● SQL generation
+    /**
+     * Builds parameterized statements for this table without executing them.
+     * Integer keys require a generator or auto-increment mode. An insert or update
+     * with no writable fields has an empty statement.
+     */
+    public TableSqls buildSql(OidMode mode) {
+        Objects.requireNonNull(mode, "mode");
+        checkDescriptor();
+        var key = getField(keyField);
+        boolean integerKey = key.dataType() == DataFieldType.Integer || key.dataType() == DataFieldType.Int64;
+        if (integerKey && mode != OidMode.Generator && mode != OidMode.AutoInc) {
+            throw new IllegalStateException("Integer key field '" + keyField
+                    + "' requires a generator or auto-increment mode.");
+        }
+
+        var plan = joinProjections(false);
+        String qualifier = plan.clauses().isEmpty() ? "" : name() + ".";
+        var columns = new ArrayList<String>();
+        var insertFields = new ArrayList<String>();
+        var parameters = new ArrayList<String>();
+        var assignments = new ArrayList<String>();
+        for (var field : fields) {
+            if (!field.isNativeField()) {
+                continue;
+            }
+            columns.add(qualifier + field.name());
+            if (field.isNoInsertOrUpdate()) {
+                continue;
+            }
+            String parameter = SqlProvider.GlobalPrefix + field.name();
+            if (!(field == key && integerKey && mode == OidMode.AutoInc)) {
+                insertFields.add(field.name());
+                parameters.add(parameter);
+            }
+            if (field != key) {
+                assignments.add(field.name() + " = " + parameter);
+            }
+        }
+        plan.projections().forEach(projection -> columns.add(projection.sql()));
+        String select = "select " + String.join(", ", columns) + " from " + name();
+        if (!plan.clauses().isEmpty()) {
+            select += " " + String.join(" ", plan.clauses());
+        }
+        String where = key.name() + " = " + SqlProvider.GlobalPrefix + key.name();
+        // Match C# even when all declared joins were omitted as redundant.
+        String selectWhere = joins.isEmpty() ? where : name() + "." + where;
+        var sqls = new TableSqls();
+        sqls.setSelectSql(select);
+        sqls.setSelectRowSql(select + " where " + selectWhere);
+        if (!insertFields.isEmpty()) {
+            sqls.setInsertRowSql("insert into " + name() + " (" + String.join(", ", insertFields)
+                    + ") values (" + String.join(", ", parameters) + ")");
+        }
+        if (!assignments.isEmpty()) {
+            sqls.setUpdateRowSql("update " + name() + " set " + String.join(", ", assignments) + " where " + where);
+        }
+        sqls.setDeleteRowSql("delete from " + name() + " where " + where);
+        return sqls;
     }
 
     //  ● Lookup
@@ -358,9 +435,9 @@ public class TableDef extends BaseDef {
             return local;
         }
         checkTopology();
-        for (var entry : joinProjections(true).entrySet()) {
-            if (columnName.equalsIgnoreCase(entry.getKey())) {
-                return entry.getValue();
+        for (var projection : joinProjections(true).projections()) {
+            if (columnName.equalsIgnoreCase(projection.columnName())) {
+                return projection.field();
             }
         }
         return null;
