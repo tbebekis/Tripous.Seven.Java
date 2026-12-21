@@ -181,6 +181,40 @@ Use `OidMode.Generator` to supply a generated integer key before insertion or
 `OidMode.AutoInc` to let the database assign it. String keys are independent
 of the mode and accept `OidMode.None`. Generate detail statements separately.
 
+## Generating save statements from metadata
+
+For a simple list backed by one database table, call
+`SqlStatementBuilder.buildSaveSql(tbl, metadata)` with its `MemTable` and
+`DbMetaTable`. The table names must match and both must contain the single
+key configured on the memory table. The builder fills only missing
+`insertRowSql`, `updateRowSql` and `deleteRowSql` statements.
+
+Writes use shared columns in metadata order, excluding identity, computed
+and read-only columns. A writable non-identity key is included in the insert.
+Updates and deletes use the key in the WHERE clause. After a schema change,
+reload the metadata and clear the statements you want to regenerate.
+
+## Reusable SELECT statements
+
+`SelectSqlParser` splits an ordinary SELECT into its outer clauses. It skips
+quoted text, comments and subqueries in parentheses. Keep complex statements
+such as leading WITH queries and top-level UNIONs as handwritten SQL.
+
+```java
+var customers = new SelectSql("select Id, Name from Customer where Active = 1 order by Name");
+var filtered = customers.clone();
+filtered.setWhereUser("CountryId = :CountryId");
+String statement = filtered.text();
+```
+
+The resulting WHERE is `(Active = 1) AND (CountryId = :CountryId)`. Supply
+values through SQL parameters. The application defines the condition itself.
+Call `checkDescriptor()` to require both SELECT and FROM.
+
+`assign()` and `clone()` preserve the two conditions separately. JSON stores
+the composed statement as `Text` alongside the descriptor identity. Parsing
+that text restores the combined condition in `where()` and clears `whereUser()`.
+
 ## Expression semantics
 
 Use `col.setExpression("Quantity * UnitPrice")` to define a computed column.
