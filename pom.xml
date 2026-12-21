@@ -9,6 +9,7 @@
 
     <modules>
         <module>tripous</module>
+        <module>tripous-logging</module>
         <module>tripous-data</module>
         <module>tripous-desktop-fx</module>
         <module>Demos/tripous-desktop-demo</module>

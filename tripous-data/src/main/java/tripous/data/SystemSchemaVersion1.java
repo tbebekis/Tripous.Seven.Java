@@ -105,15 +105,15 @@ public class SystemSchemaVersion1 extends SchemaVersionDef {
         var table = createTable(DbConfig.sysLogTableName());
         table.addInteger("LogYear", true);
         table.addInteger("LogMonth", true);
-        table.addInteger("DayOfMonth", true);
+        table.addInteger("LogDayOfMonth", true);
         table.addString("LogTime", 23, true);
         table.addString("LogUser", 96);
-        table.addString("Host", 96);
+        table.addString("LogHost", 96);
         table.addString("LogLevel", 96, true);
-        table.addString("Source", 512);
-        table.addString("Scope", 512);
-        table.addString("EventId", 96);
-        table.addTextBlob("Message");
+        table.addString("LogSource", 512);
+        table.addString("LogScope", 512);
+        table.addString("LogEventId", 96);
+        table.addTextBlob("LogMessage");
         return table;
     }
 

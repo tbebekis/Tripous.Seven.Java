@@ -82,6 +82,149 @@ standard names, keeps additional driver options and preserves opaque Oracle
 sources as `Data Source`. Null values are omitted and empty strings are kept.
 The output can contain credentials. Keep it out of logs.
 
+## Log entries
+
+The optional Maven module `tripous-logging` exports `tripous.logging` and depends
+only on the core `tripous` module. It can format events without JDBC or JavaFX.
+
+```java
+var entry = new LogEntry("Orders", "Save", "1", LogLevel.Info, null,
+        "Saved order {Id}", Map.of("Id", 42));
+String json = entry.asJson();
+```
+
+`asJson()` serializes a `LogRecord` with the captured UTC timestamp and formatted
+diagnostics. The original throwable remains on the entry. Avoid putting secrets
+in message text or named properties, which appear even outside debug mode.
+
+### Asynchronous delivery
+
+Call `Logger.initialize()` once at startup to connect the logging callbacks in
+`Sys`. The application chooses its listeners separately.
+
+```java
+Logger.initialize();
+var console = new LogListener() {
+    @Override
+    public void processLog(LogEntry entry) {
+        System.out.println(entry.asLine());
+    }
+};
+try {
+    Sys.logInfo("Application started");
+} finally {
+    console.unregister();
+    Logger.flush();
+}
+```
+
+The default listener constructor registers immediately. A subclass with state
+should call `super(false)` and then `register()` after initializing its fields.
+Each submission captures the current listeners. A single daemon worker calls
+them in order, even if they unregister before delivery.
+
+Call `Logger.flush()` during controlled shutdown, outside the worker. It waits
+for earlier listener calls to return. A listener can fail or schedule further
+work, so completion alone does not guarantee durable storage.
+
+### Global log settings
+
+`Logger.settings()` returns a shared view of the logger. Subscribers receive
+notifications for effective changes through this view, including file loads.
+Direct calls to Logger setters are visible without raising notifications.
+
+```java
+var settings = Logger.settings();
+settings.load();
+settings.setMinLevel(LogLevel.Warning);
+settings.setRetainDays(21);
+settings.save();
+```
+
+The default file is `LogGlobalSettings.json` in the application folder.
+Use `load(Path)` and `save(Path)` for a specific file. The JSON stores
+`LogFolderPath` as plain path text and `MinLevel` as an enum name.
+A missing file leaves settings unchanged. An existing partial file resets
+omitted settings to their type defaults before applying the logger's limits.
+In particular, omitting `Active` or `MinLevel` disables logging through
+`false` or `None`, respectively.
+
+### Log sources and scopes
+
+Each `LogSource` has its own scope stack, shared by every thread using that
+instance. Create a separate source for each concurrent request that needs
+independent scopes.
+
+```java
+var source = Logger.createSource("Orders");
+try (var scope = source.beginScope("Save", Map.of("RequestId", "A17"))) {
+    source.log(LogLevel.Info, "Saved order {Id}", Map.of("Id", 42));
+}
+```
+
+Only the current scope contributes properties. Event parameters format the
+message first. Scope properties then override matching keys in the entry.
+Closing the handle removes its own scope, even when the block throws.
+For manual scope management, pair `enterScope()` with `exitScope()` in a
+`finally` block. The initial `Default Scope` always remains available.
+
+### Delivering entries on a UI thread
+
+Pass the application's dispatcher as a JDK `Executor`. For example, a JavaFX
+application can update a text area directly from the callback.
+
+```java
+var listener = new SyncedLogListener(Platform::runLater);
+Consumer<LogEntryArgs> append = args -> textArea.appendText(args.entry().asLine() + "\n");
+listener.addEntryListener(append);
+
+// When the view closes
+listener.removeEntryListener(append);
+listener.unregister();
+```
+
+The executor controls callback timing and order. Each task calls
+`processLogSynced(entry)` before notifying current subscribers.
+`Logger.flush()` waits for submission. The UI may still have pending tasks.
+Unregistering stops new events. Already queued tasks can still run, so
+remove the subscriber when disposing its view.
+
+### Rotating log files
+
+`FileLogListener` registers itself after construction. Keep the listener for
+the lifetime of the application and unregister it during shutdown.
+
+```java
+Logger.initialize();
+var files = new FileLogListener(Logger.logFolderPath(), "Orders.log");
+try {
+    Sys.logInfo("Orders started");
+} finally {
+    files.unregister();
+    Logger.flush();
+}
+```
+
+`WriteLineFile` creates a timestamped UTF-8 file on the first nonblank line.
+The default threshold is 512 KiB, including the header and line separators.
+When a line pushes the size over the threshold, the next line starts a new
+file. Periodic cleanup uses local calendar days and file creation times.
+It skips the current file and only considers regular files matching the
+timestamp and base name for this writer.
+
+## System log table
+
+The first version of the system schema defines the following column order for `SYS_LOG`.
+
+```text
+Id, LogYear, LogMonth, LogDayOfMonth, LogTime, LogUser, LogHost,
+LogLevel, LogSource, LogScope, LogEventId, LogMessage
+```
+
+The `Log` prefix reduces the risk of conflicts with reserved SQL words across
+providers. `LogTime` stores a UTC timestamp in `yyyy-MM-dd HH:mm:ss.SSS` format.
+Creating the table does not enable database logging.
+
 ## Reading database metadata
 
 For a named `DbConnectionInfo`, `schema()` returns a shared `DbSchema` without

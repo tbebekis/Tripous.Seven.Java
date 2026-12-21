@@ -10,11 +10,36 @@ package tripous;
 
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.function.Consumer;
 
-/** Central access to application files and shared display settings. */
+/** Central access to application files, shared settings and optional logging callbacks. */
 public final class Sys {
     private static final SysGlobalSettings settings = new SysGlobalSettings();
     private static volatile String sysGlobalSettingsFileName = "SysGlobalSettings.json";
+    private static volatile Consumer<String> uiLogProc;
+    private static volatile Consumer<Throwable> logExceptionProc;
+    private static volatile Consumer<String> logErrorProc;
+    private static volatile Consumer<String> logWarnProc;
+    private static volatile Consumer<String> logInfoProc;
+
+    //  ● Private methods
+    /** Isolates callback failures so logging cannot replace the original exception. */
+    private static <T> void invoke(Consumer<T> callback, T value) {
+        if (callback != null) {
+            try {
+                callback.accept(value);
+            } catch (RuntimeException ignored) {
+                // Reporting this failure through Sys would call the same callback again.
+            }
+        }
+    }
+    /** Sends nonblank text to the UI first and then to the selected log callback. */
+    private static void logText(String text, Consumer<String> callback) {
+        if (text != null && !text.isBlank()) {
+            invoke(uiLogProc, text);
+            invoke(callback, text);
+        }
+    }
 
     //  ● Construction
     /** Prevents instantiation. */
@@ -28,6 +53,80 @@ public final class Sys {
             throw new IllegalArgumentException("An application file name is required.");
         }
         return SysConfig.appFolderPath().resolve(fileName);
+    }
+
+    //  ● Logging
+    /** Sends nonblank text only to the UI callback on the calling thread. */
+    public static void uiLog(String text) {
+        logText(text, null);
+    }
+    /** Shows a message or debug diagnostics and forwards the original throwable unchanged. */
+    public static void logError(Throwable error) {
+        Objects.requireNonNull(error, "error");
+        if (uiLogProc != null) {
+            String text;
+            try {
+                text = debugMode() ? Exceptions.getErrorTextFull(error) : error.getMessage();
+            } catch (RuntimeException ignored) {
+                text = error.getClass().getName();
+            }
+            uiLog(text);
+        }
+        invoke(logExceptionProc, error);
+    }
+    /** Sends nonblank error text to the UI and error callbacks. */
+    public static void logErrorText(String text) {
+        logText(text, logErrorProc);
+    }
+    /** Sends nonblank warning text to the UI and warning callbacks. */
+    public static void logWarn(String text) {
+        logText(text, logWarnProc);
+    }
+    /** Sends nonblank information text to the UI and information callbacks. */
+    public static void logInfo(String text) {
+        logText(text, logInfoProc);
+    }
+
+    //  ● Logging callbacks
+    /** Returns the optional UI text callback. */
+    public static Consumer<String> uiLogProc() {
+        return uiLogProc;
+    }
+    /** Installs the UI text callback or clears it with null. */
+    public static void setUiLogProc(Consumer<String> value) {
+        uiLogProc = value;
+    }
+    /** Returns the optional exception callback. */
+    public static Consumer<Throwable> logExceptionProc() {
+        return logExceptionProc;
+    }
+    /** Installs the exception callback or clears it with null. */
+    public static void setLogExceptionProc(Consumer<Throwable> value) {
+        logExceptionProc = value;
+    }
+    /** Returns the optional error text callback. */
+    public static Consumer<String> logErrorProc() {
+        return logErrorProc;
+    }
+    /** Installs the error text callback or clears it with null. */
+    public static void setLogErrorProc(Consumer<String> value) {
+        logErrorProc = value;
+    }
+    /** Returns the optional warning callback. */
+    public static Consumer<String> logWarnProc() {
+        return logWarnProc;
+    }
+    /** Installs the warning callback or clears it with null. */
+    public static void setLogWarnProc(Consumer<String> value) {
+        logWarnProc = value;
+    }
+    /** Returns the optional information callback. */
+    public static Consumer<String> logInfoProc() {
+        return logInfoProc;
+    }
+    /** Installs the information callback or clears it with null. */
+    public static void setLogInfoProc(Consumer<String> value) {
+        logInfoProc = value;
     }
 
     //  ● Properties

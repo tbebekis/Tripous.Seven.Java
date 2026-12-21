@@ -54,11 +54,12 @@ class SystemSchemaTest {
         store.execSql("INSERT INTO SYS_STR_RES (Id, LanguageId, ResKey, ResValue) VALUES (:id, 'lang-el', 'City', 'City')",
                 new SqlParams().add("id", id));
         assertEquals(id, store.selectResult("SELECT Id FROM SYS_STR_RES WHERE LanguageId = 'lang-el'"));
-        verifyConfigAndLogColumns(store);
+        verifyConfigColumns(store);
+        verifyLogColumns(store);
         ConfigIntegration.verify(store);
     }
     /** Exercises the shared column names without identifier quoting, including on Firebird. */
-    private static void verifyConfigAndLogColumns(SqlStore store) throws SQLException {
+    private static void verifyConfigColumns(SqlStore store) throws SQLException {
         store.execSql("INSERT INTO SYS_CONFIG (Id, ScopeId, OwnerKey, Name, ConfigValue, TextValue) "
                 + "VALUES ('cfg', 0, 'SYSTEM', 'Language', 'EL', NULL)");
         assertEquals("EL", store.selectResult("SELECT ConfigValue FROM SYS_CONFIG WHERE Id = 'cfg'"));
@@ -68,16 +69,44 @@ class SystemSchemaTest {
         store.execSql("UPDATE SYS_CONFIG SET ConfigValue = NULL, TextValue = :content WHERE Id = 'cfg'",
                 new SqlParams().add("content", text));
         assertEquals(text, store.stringResult("SELECT TextValue FROM SYS_CONFIG WHERE Id = 'cfg'"));
-
-        store.execSql("INSERT INTO SYS_LOG (Id, LogYear, LogMonth, DayOfMonth, LogTime, LogLevel) "
-                + "VALUES ('log', 2025, 12, 15, '2025-12-15 10:00:00.000', 'Info')");
-        assertEquals(2025, store.integerResult("SELECT LogYear FROM SYS_LOG WHERE Id = 'log'", -1));
-        assertEquals(12, store.integerResult("SELECT LogMonth FROM SYS_LOG WHERE Id = 'log'", -1));
-        store.execSql("UPDATE SYS_LOG SET LogYear = 2026, LogMonth = 1, LogTime = '2026-01-15 10:00:00.000' "
-                + "WHERE Id = 'log'");
-        assertEquals(2026, store.integerResult("SELECT LogYear FROM SYS_LOG WHERE Id = 'log'", -1));
-        assertEquals(1, store.integerResult("SELECT LogMonth FROM SYS_LOG WHERE Id = 'log'", -1));
-        assertEquals(15, store.integerResult("SELECT DayOfMonth FROM SYS_LOG WHERE Id = 'log'", -1));
+    }
+    /** Exercises every unquoted system log column on each supported database. */
+    private static void verifyLogColumns(SqlStore store) throws SQLException {
+        String message = "Συμβάν εφαρμογής\n".repeat(512);
+        store.execSql("""
+                INSERT INTO SYS_LOG (Id, LogYear, LogMonth, LogDayOfMonth, LogTime, LogUser, LogHost,
+                                     LogLevel, LogSource, LogScope, LogEventId, LogMessage)
+                VALUES ('log', 2025, 12, 15, '2025-12-15 10:00:00.123', 'tester', 'localhost',
+                        'Info', 'Customer', 'Save', '42', :message)
+                """, new SqlParams().add("message", message));
+        var row = store.selectResults("""
+                SELECT Id, LogYear, LogMonth, LogDayOfMonth, LogTime, LogUser, LogHost,
+                       LogLevel, LogSource, LogScope, LogEventId
+                FROM SYS_LOG WHERE Id = 'log'
+                """);
+        assertNotNull(row);
+        assertEquals("log", row.get("Id"));
+        assertEquals(2025, ((Number) row.get("LogYear")).intValue());
+        assertEquals(12, ((Number) row.get("LogMonth")).intValue());
+        assertEquals(15, ((Number) row.get("LogDayOfMonth")).intValue());
+        assertEquals("2025-12-15 10:00:00.123", row.get("LogTime"));
+        assertEquals("tester", row.get("LogUser"));
+        assertEquals("localhost", row.get("LogHost"));
+        assertEquals("Info", row.get("LogLevel"));
+        assertEquals("Customer", row.get("LogSource"));
+        assertEquals("Save", row.get("LogScope"));
+        assertEquals("42", row.get("LogEventId"));
+        assertEquals(message, store.stringResult("SELECT LogMessage FROM SYS_LOG WHERE Id = 'log'"));
+        assertEquals(1, store.execSql("""
+                UPDATE SYS_LOG SET LogYear = 2026, LogMonth = 1, LogDayOfMonth = 16,
+                    LogTime = '2026-01-16 10:00:00.000', LogHost = 'server', LogSource = 'Orders',
+                    LogScope = 'Load', LogEventId = '43', LogMessage = 'Updated' WHERE Id = 'log'
+                """));
+        assertEquals("Updated", store.stringResult("""
+                SELECT LogMessage FROM SYS_LOG WHERE Id = 'log' AND LogYear = 2026 AND LogMonth = 1
+                    AND LogDayOfMonth = 16 AND LogTime = '2026-01-16 10:00:00.000' AND LogHost = 'server'
+                    AND LogSource = 'Orders' AND LogScope = 'Load' AND LogEventId = '43'
+                """));
     }
 
     //  ● Server integration
@@ -111,6 +140,23 @@ class SystemSchemaTest {
     }
 
     //  ● Registration
+    /** Keeps the system log column order, names, types, lengths and required fields stable. */
+    @Test
+    void definesPortableLogColumns() {
+        var fields = SystemSchemaVersion1.createLogTable().fields();
+        assertEquals(List.of("Id", "LogYear", "LogMonth", "LogDayOfMonth", "LogTime", "LogUser",
+                "LogHost", "LogLevel", "LogSource", "LogScope", "LogEventId", "LogMessage"),
+                fields.stream().map(DataFieldDef::name).toList());
+        assertTrue(fields.getFirst().isPrimaryKey());
+        assertEquals(List.of("LogYear", "LogMonth", "LogDayOfMonth", "LogTime", "LogLevel"),
+                fields.stream().filter(DataFieldDef::required).map(DataFieldDef::name).toList());
+        assertEquals(List.of(40, 23, 96, 96, 96, 512, 512, 96), fields.stream()
+                .filter(field -> field.dataType() == DataFieldType.String).map(DataFieldDef::length).toList());
+        for (var field : fields.subList(1, 4)) {
+            assertEquals(DataFieldType.Integer, field.dataType());
+        }
+        assertEquals(DataFieldType.TextBlob, fields.getLast().dataType());
+    }
     /** All system keys are fixed while application keys still follow the default. */
     @Test
     void fixesSystemKeyTypesOnly() {
