@@ -184,6 +184,10 @@ public final class SqlStore {
     DbSchema schema() {
         return connectionInfo.schema();
     }
+    /** Applies the same provider conversions when importing a query result into a declared column. */
+    Object convertColumnValue(Object value, Class<?> type) {
+        return provider.convertColumnValue(value, type);
+    }
     /** Delegates field type inference to the provider for this store. */
     DataFieldType getMetadataFieldType(DbMetaColumn column) {
         return provider.getMetadataFieldType(column);

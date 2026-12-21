@@ -8,19 +8,25 @@
 
 package tripous.data;
 
+import tripous.ExecTime;
 import tripous.Sys;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 
 /**
  * Coordinates a list table and a separate item tree. The caller owns the store and tables.
  * Memory operations leave database contents unchanged.
  */
 public class TableSet {
+    private static final int detailBatchSize = 100;
     private final SqlStore store;
     private final MemTable tblList;
     private final MemTable tblItem;
@@ -97,10 +103,55 @@ public class TableSet {
             }
         }
     }
+    /** Validates each table and only the statements required by its pending rows. */
+    private void checkItemSaveTables(List<MemTable> tables) {
+        tblItem.checkTopTableErrors();
+        for (var tbl : tables) {
+            String description = "Table '" + tbl.name() + "'";
+            if (tbl.keyFields().size() != 1) {
+                throw new IllegalStateException(description + " requires a single key field.");
+            }
+            if (tbl.master() != null) {
+                tbl.relationMasterColumn();
+                tbl.relationDetailColumn();
+            }
+            var colKey = tbl.keyFieldColumn();
+            var type = colKey.type();
+            if (type != String.class && type != Integer.class && type != Long.class) {
+                throw new UnsupportedOperationException(description + " requires a String, Integer or Long key.");
+            }
+            var sqls = tbl.sqls();
+            if (!tbl.deletedRows().isEmpty() && missing(sqls.deleteRowSql())) {
+                throw new IllegalStateException(description + " has no delete statement.");
+            }
+            for (var row : tbl.rows()) {
+                if (row.state() == DataRowState.Modified) {
+                    if (missing(sqls.updateRowSql())) {
+                        throw new IllegalStateException(description + " has no update statement.");
+                    }
+                    if (!Objects.equals(row.getOriginal(colKey), row.get(colKey))) {
+                        throw new IllegalStateException(description + " cannot change a primary key.");
+                    }
+                } else if (row.state() == DataRowState.Added) {
+                    if (missing(sqls.insertRowSql())) {
+                        throw new IllegalStateException(description + " has no insert statement.");
+                    }
+                    if (type != String.class && store.oidMode() == OidMode.None) {
+                        throw new UnsupportedOperationException("The provider has no integer identifier generation mode.");
+                    }
+                }
+            }
+        }
+    }
+    /** Orders levels without changing the order of tables within a level. */
+    private List<MemTable> getDeleteOrder(List<MemTable> tables) {
+        var order = Comparator.comparingInt(MemTable::level);
+        return tables.stream().sorted(flags.contains(TableSetFlags.NoCascadeDeletes) ? order : order.reversed()).toList();
+    }
 
     //  ● Posting
-    /** Remembers one key assignment for reversal after a confirmed rollback. */
-    private record PreviousId(DataRow row, DataColumn<?> colKey, Object value) {}
+    /** Remembers a key or version assignment for reversal after a confirmed rollback. */
+    private record PreviousValue(DataRow row, DataColumn<?> col, Object value) {}
     /** Binds stored fields using the original version for deleted rows. */
     private static SqlParams createRowParams(DataRow row) {
         var params = new SqlParams();
@@ -118,6 +169,37 @@ public class TableSet {
             throw new IllegalStateException(operation + " did not affect a row in table '" + tbl.name() + "'.");
         }
     }
+    /** Posts the original values of deleted rows in the caller's transaction. */
+    private void postDeletes(SqlTransactionContext context, MemTable tbl, List<DataRow> deleted) throws SQLException {
+        for (var row : deleted) {
+            postRow(context, tbl, tbl.sqls().deleteRowSql(), createRowParams(row), "Delete");
+        }
+    }
+    /** Posts current values for the supplied modified rows. */
+    private void postUpdates(SqlTransactionContext context, MemTable tbl, List<DataRow> modified) throws SQLException {
+        for (var row : modified) {
+            postRow(context, tbl, tbl.sqls().updateRowSql(), createRowParams(row), "Update");
+        }
+    }
+    /** Replaces matching temporary references only in direct details linked to this primary key. */
+    private static void updateDetailKeys(MemTable tblMaster, Object previousId, Object id,
+                                         List<PreviousValue> previousValues) {
+        if (previousId == null || Objects.equals(previousId, id)) {
+            return;
+        }
+        for (var tblDetail : tblMaster.details().tables()) {
+            if (tblDetail.relationMasterColumn() != tblMaster.keyFieldColumn()) {
+                continue;
+            }
+            var col = tblDetail.relationDetailColumn();
+            for (var row : tblDetail.rows()) {
+                if (previousId.equals(row.get(col))) {
+                    previousValues.add(new PreviousValue(row, col, previousId));
+                    row.set(col.name(), id);
+                }
+            }
+        }
+    }
     /** Preserves the declared key type and fails on a narrowing overflow. */
     private static void setGeneratedId(DataRow row, DataColumn<?> colKey, long id) {
         if (colKey.type() == Integer.class) {
@@ -128,13 +210,14 @@ public class TableSet {
     }
     /** Assigns generator values before inserting and retrieves identity values in the same transaction. */
     private void postInserts(SqlTransactionContext context, MemTable tbl, List<DataRow> added,
-                             List<PreviousId> previousIds) throws SQLException {
+                             List<PreviousValue> previousValues, boolean updateDetails) throws SQLException {
         var colKey = tbl.keyFieldColumn();
         var mode = colKey.type() == String.class ? OidMode.None : store.oidMode();
         String sql = tbl.sqls().insertRowSql();
         for (var row : added) {
+            Object previousId = row.get(colKey);
             if (mode != OidMode.None) {
-                previousIds.add(new PreviousId(row, colKey, row.get(colKey)));
+                previousValues.add(new PreviousValue(row, colKey, previousId));
             }
             if (mode == OidMode.Generator) {
                 setGeneratedId(row, colKey, store.nextId(context, tbl.name()));
@@ -146,19 +229,254 @@ public class TableSet {
             } else {
                 postRow(context, tbl, sql, params, "Insert");
             }
+            if (updateDetails && mode != OidMode.None) {
+                updateDetailKeys(tbl, previousId, row.get(colKey), previousValues);
+            }
         }
     }
     /** Restores temporary keys in reverse order only after rollback succeeds. */
-    private static void rollbackAndRestore(SqlTransactionContext context, List<PreviousId> previousIds) {
+    private static void rollbackAndRestore(SqlTransactionContext context, List<PreviousValue> previousValues) {
         if (context.isActive()) {
             try {
                 context.rollback();
-                for (var previous : previousIds.reversed()) {
-                    previous.row().set(previous.colKey().name(), previous.value());
+                for (var previous : previousValues.reversed()) {
+                    previous.row().set(previous.col().name(), previous.value());
                 }
             } catch (Exception ex) {
                 Sys.logError(ex);
             }
+        }
+    }
+
+    //  ● Item posting
+    /** Records assignments made by posting so a rollback can retain the caller's edits. */
+    private static final class ItemChanges {
+        private final List<PreviousValue> previousValues = new ArrayList<>();
+        private final List<DataRow> restoreUnchanged = new ArrayList<>();
+
+        /** Restores one baseline only when the version assignment was the sole change. */
+        private static void restoreUnchangedRow(DataRow row) {
+            if (row.state() == DataRowState.Modified) {
+                for (var col : row.table().columns()) {
+                    if (!Objects.equals(row.get(col), row.getOriginal(col))) {
+                        return;
+                    }
+                }
+                row.acceptChanges();
+            }
+        }
+        /** Attempts each restoration independently after the database confirms rollback. */
+        private void restore() {
+            for (var previous : previousValues.reversed()) {
+                try {
+                    previous.row().set(previous.col().name(), previous.value());
+                } catch (Exception ex) {
+                    Sys.logError(ex);
+                }
+            }
+            for (var row : restoreUnchanged) {
+                try {
+                    restoreUnchangedRow(row);
+                } catch (Exception ex) {
+                    Sys.logError(ex);
+                }
+            }
+        }
+    }
+    /** Checks the UUID format written by Tripous without changing the value used in the predicate. */
+    private static boolean validRowVersion(String value) {
+        if (value == null || value.length() != 36) {
+            return false;
+        }
+        try {
+            return UUID.fromString(value).toString().equalsIgnoreCase(value);
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+    /** Reserves a new version even for detail-only edits and reports a version-only master change. */
+    private boolean prepareRowVersion(SqlTransactionContext context, DataRow row, ItemChanges changes)
+            throws SQLException {
+        if (missing(rowVersionFieldName)) {
+            return false;
+        }
+        var colVersion = tblItem.findColumn(rowVersionFieldName);
+        if (colVersion == null || colVersion.type() != String.class) {
+            throw new IllegalStateException("Row version field '" + rowVersionFieldName + "' must exist and be a String.");
+        }
+        String previous = (String) row.get(colVersion);
+        String version = UUID.randomUUID().toString();
+        boolean unchanged = row.state() == DataRowState.Unchanged;
+        if (row.state() != DataRowState.Added) {
+            if (!validRowVersion(previous)) {
+                throw new IllegalStateException("The existing item must have a valid row version.");
+            }
+            String table = tblItem.name();
+            String key = tblItem.keyField();
+            String field = colVersion.name();
+            DataTableDef.validateIdentifier(table);
+            DataTableDef.validateIdentifier(key);
+            DataTableDef.validateIdentifier(field);
+            char prefix = SqlProvider.GlobalPrefix;
+            String sql = "update " + table + " set " + field + " = " + prefix + "NewVersion where "
+                    + key + " = " + prefix + "RowId and " + field + " = " + prefix + "OldVersion";
+            var params = new SqlParams().add("NewVersion", version).add("RowId", row.get(key))
+                    .add("OldVersion", previous);
+            if (store.execSql(context, sql, params) != 1) {
+                throw new RowVersionConflictException(table);
+            }
+        }
+        changes.previousValues.add(new PreviousValue(row, colVersion, previous));
+        if (unchanged) {
+            changes.restoreUnchanged.add(row);
+        }
+        row.set(colVersion.name(), version);
+        return unchanged;
+    }
+    /** Posts one item tree within a caller-owned transaction, leaving acceptance until commit. */
+    private void postItem(SqlTransactionContext context, ItemChanges changes) throws SQLException {
+        var tables = tblItem.getTreeAsFlatList();
+        checkItemSaveTables(tables);
+        var item = tblItem.rows().getFirst();
+        boolean versionOnly = prepareRowVersion(context, item, changes);
+        for (var tbl : getDeleteOrder(tables)) {
+            postDeletes(context, tbl, tbl.deletedRows());
+        }
+        tables.sort(Comparator.comparingInt(MemTable::level));
+        for (var tbl : tables) {
+            var modified = tbl.rows().stream().filter(row -> row.state() == DataRowState.Modified
+                    && !(versionOnly && row == item)).toList();
+            postUpdates(context, tbl, modified);
+        }
+        for (var tbl : tables) {
+            var added = tbl.rows().stream().filter(row -> row.state() == DataRowState.Added).toList();
+            postInserts(context, tbl, added, changes.previousValues, true);
+        }
+    }
+
+    //  ● Transaction notifications
+    /** Dispatches a synchronous stage to a snapshot so callbacks may change subscriptions. */
+    private void notifyStage(List<ITransactionListener> listeners, SqlTransactionContext context,
+                             TransactionStage stage, ExecTime time, Object rowId) throws SQLException {
+        var args = new TransactionEventArgs(store, context, stage, time, rowId);
+        for (var listener : List.copyOf(listeners)) {
+            listener.handle(args);
+        }
+    }
+    /** Preserves the posting error even if a rollback listener fails. */
+    private void notifyRollback(List<ITransactionListener> listeners, SqlTransactionContext context,
+                                ExecTime time, Object rowId) {
+        try {
+            notifyStage(listeners, context, TransactionStage.Rollback, time, rowId);
+        } catch (Exception ex) {
+            Sys.logError(ex);
+        }
+    }
+    /** Reports rollback completion only after a successful rollback. */
+    private void rollbackItem(List<ITransactionListener> listeners, SqlTransactionContext context, Object rowId,
+                              ItemChanges changes) {
+        if (context.isActive()) {
+            notifyRollback(listeners, context, ExecTime.Before, rowId);
+            try {
+                context.rollback();
+            } catch (Exception ex) {
+                Sys.logError(ex);
+                return;
+            }
+            if (changes != null) {
+                changes.restore();
+            }
+            notifyRollback(listeners, context, ExecTime.After, rowId);
+        }
+    }
+
+    //  ● Item loading
+    /** Maps the result by name and lets the destination calculate its own expressions. */
+    private void importDetails(MemTable tblDetail, DataTable tblSource, Set<Object> importedKeys) {
+        var colKey = tblDetail.keyFieldColumn();
+        var colSourceKey = tblSource.findColumn(colKey.name());
+        if (colSourceKey == null) {
+            throw new IllegalStateException("Select for table '" + tblDetail.name()
+                    + "' does not return key '" + colKey.name() + "'.");
+        }
+        var columns = tblDetail.columns();
+        int[] sourceIndexes = new int[columns.size()];
+        for (int i = 0; i < columns.size(); i++) {
+            var col = columns.get(i);
+            sourceIndexes[i] = col.isComputed() ? -1 : tblSource.indexOfColumn(col.name());
+        }
+        for (var row : tblSource.rows()) {
+            Object key = store.convertColumnValue(row.get(colSourceKey), colKey.type());
+            if (key == null) {
+                throw new IllegalStateException("Select for table '" + tblDetail.name() + "' returned a null key.");
+            }
+            if (importedKeys.add(key)) {
+                Object[] values = new Object[columns.size()];
+                for (int i = 0; i < columns.size(); i++) {
+                    if (sourceIndexes[i] >= 0) {
+                        var col = columns.get(i);
+                        values[i] = col == colKey ? key
+                                : store.convertColumnValue(row.get(sourceIndexes[i]), col.type());
+                    }
+                }
+                tblDetail.loadRow(values);
+            }
+        }
+    }
+    /** Loads every batch of a detail table before descending into its own details. */
+    private void loadDetails(SqlTransactionContext context, MemTable tblMaster) throws SQLException {
+        var details = tblMaster.details().tables();
+        if (tblMaster.rowCount() == 0 || details.isEmpty()) {
+            return;
+        }
+        var masterRows = tblMaster.rows();
+        for (var tblDetail : details) {
+            if (tblDetail.keyFields().size() != 1) {
+                throw new IllegalStateException("Table '" + tblDetail.name() + "' requires a single key field.");
+            }
+            String text = tblDetail.sqls().selectSql();
+            if (missing(text)) {
+                throw new IllegalStateException("Table '" + tblDetail.name() + "' has no select statement.");
+            }
+            var colMaster = tblDetail.relationMasterColumn();
+            var colDetail = tblDetail.relationDetailColumn();
+            var keys = masterRows.stream().map(row -> row.get(colMaster))
+                    .filter(Objects::nonNull).distinct().toList();
+            if (keys.isEmpty()) {
+                continue;
+            }
+            var importedKeys = new HashSet<Object>();
+            var sql = new SelectSql(text);
+            for (int offset = 0; offset < keys.size(); offset += detailBatchSize) {
+                var params = new SqlParams();
+                var names = new ArrayList<String>();
+                int count = Math.min(detailBatchSize, keys.size() - offset);
+                for (int i = 0; i < count; i++) {
+                    String name = "MasterKey" + i;
+                    names.add(SqlProvider.GlobalPrefix + name);
+                    params.add(name, keys.get(offset + i));
+                }
+                sql.setWhereUser(tblDetail.name() + "." + colDetail.name()
+                        + " in (" + String.join(", ", names) + ")");
+                try (var tblSource = store.select(context, sql.text(), params)) {
+                    importDetails(tblDetail, tblSource, importedKeys);
+                }
+            }
+            loadDetails(context, tblDetail);
+        }
+    }
+    /** Uses one load scope for the tree and checks deferred constraints before committing. */
+    private boolean loadItem(SqlTransactionContext context, Object rowId) throws Exception {
+        tblItem.beginDataLoad();
+        try (AutoCloseable load = tblItem::endDataLoad) {
+            int count = store.selectTo(context, tblItem, tblItem.sqls().selectRowSql(),
+                    new SqlParams().add(tblItem.keyField(), rowId));
+            if (count > 1) {
+                throw new IllegalStateException("Select for item table '" + tblItem.name()
+                        + "' returned more than one row.");
+            }
+            loadDetails(context, tblItem);
+            return count == 1;
         }
     }
 
@@ -228,20 +546,16 @@ public class TableSet {
             }
             checkListKey(modified, !added.isEmpty());
             prepareListSaveSql(!deleted.isEmpty(), !modified.isEmpty(), !added.isEmpty());
-            var previousIds = new ArrayList<PreviousId>();
+            var previousValues = new ArrayList<PreviousValue>();
             try (var context = store.beginTransactionContext()) {
                 try {
-                    for (var row : deleted) {
-                        postRow(context, tblList, tblList.sqls().deleteRowSql(), createRowParams(row), "Delete");
-                    }
-                    for (var row : modified) {
-                        postRow(context, tblList, tblList.sqls().updateRowSql(), createRowParams(row), "Update");
-                    }
-                    postInserts(context, tblList, added, previousIds);
+                    postDeletes(context, tblList, deleted);
+                    postUpdates(context, tblList, modified);
+                    postInserts(context, tblList, added, previousValues, false);
                     context.commit();
                     committed = true;
                 } catch (Exception ex) {
-                    rollbackAndRestore(context, previousIds);
+                    rollbackAndRestore(context, previousValues);
                     throw ex;
                 }
             }
@@ -255,6 +569,159 @@ public class TableSet {
     /** Rejects pending changes to the list table alone. */
     public void listCancel() {
         tblList.rejectChanges();
+    }
+
+    //  ● Item database operations
+    /**
+     * Discards the previous item, then loads one row and its detail tree in one transaction.
+     * An invalid or missing identifier leaves the tree empty. Failures trigger a cleanup attempt.
+     */
+    public TableSetResult load(Object rowId) {
+        try {
+            processEmpty();
+            if (rowId == null || rowId instanceof String text && text.isBlank()) {
+                return new TableSetResult(TableSetResultStatus.InvalidId, rowId, null);
+            }
+            tblItem.checkTopTableErrors();
+            if (tblItem.keyFields().size() != 1) {
+                throw new IllegalStateException("The item table requires a single key field.");
+            }
+            if (missing(tblItem.sqls().selectRowSql())) {
+                throw new IllegalStateException("Table '" + tblItem.name() + "' has no select-row statement.");
+            }
+            boolean found;
+            tblItem.setEventsDisabled(true);
+            try {
+                try (var context = store.beginTransactionContext()) {
+                    found = loadItem(context, rowId);
+                    context.commit();
+                }
+                tblItem.acceptChangesAll();
+            } finally {
+                tblItem.setEventsDisabled(false);
+            }
+            tblItem.refreshDetails();
+            return new TableSetResult(found ? TableSetResultStatus.Success : TableSetResultStatus.NotFound,
+                    rowId, null);
+        } catch (Exception ex) {
+            try {
+                processEmpty();
+            } catch (Exception cleanup) {
+                if (cleanup != ex) {
+                    ex.addSuppressed(cleanup);
+                }
+            }
+            return new TableSetResult(TableSetResultStatus.LoadFailed, rowId, ex);
+        }
+    }
+    /**
+     * Reloads the item, then deletes the loaded tree in a separate transaction without a row version check.
+     * AfterCommitFailed means the deletion committed and must not be retried as a failed write.
+     */
+    public TableSetResult delete(Object rowId) {
+        var loaded = load(rowId);
+        if (loaded.status() != TableSetResultStatus.Success) {
+            return loaded;
+        }
+        boolean committed = false;
+        try {
+            tblItem.setEventsDisabled(true);
+            try {
+                tblItem.deleteAll(false);
+                notifyStage(deleteListeners, null, TransactionStage.Start, ExecTime.Before, rowId);
+                try (var context = store.beginTransactionContext()) {
+                    try {
+                        notifyStage(deleteListeners, context, TransactionStage.Start, ExecTime.After, rowId);
+                        notifyStage(deleteListeners, context, TransactionStage.Post, ExecTime.Before, rowId);
+                        var tables = tblItem.getTreeAsFlatList();
+                        checkItemSaveTables(tables);
+                        for (var tbl : getDeleteOrder(tables)) {
+                            postDeletes(context, tbl, tbl.deletedRows());
+                        }
+                        notifyStage(deleteListeners, context, TransactionStage.Post, ExecTime.After, rowId);
+                        notifyStage(deleteListeners, context, TransactionStage.Commit, ExecTime.Before, rowId);
+                        context.commit();
+                        committed = true;
+                        tblItem.acceptChangesAll();
+                        notifyStage(deleteListeners, context, TransactionStage.Commit, ExecTime.After, rowId);
+                    } catch (Exception ex) {
+                        rollbackItem(deleteListeners, context, rowId, null);
+                        throw ex;
+                    }
+                }
+            } catch (Exception ex) {
+                if (!committed) {
+                    try {
+                        tblItem.rejectChangesAll();
+                        tblItem.refreshDetails();
+                    } catch (Exception cleanup) {
+                        Sys.logError(cleanup);
+                    }
+                }
+                throw ex;
+            } finally {
+                tblItem.setEventsDisabled(false);
+            }
+            tblItem.updateCurrentRow();
+            return new TableSetResult(TableSetResultStatus.Success, rowId, null);
+        } catch (Exception ex) {
+            var status = committed ? TableSetResultStatus.AfterCommitFailed : TableSetResultStatus.DeleteFailed;
+            return new TableSetResult(status, rowId, ex);
+        }
+    }
+    /**
+     * Saves one item and its details in one transaction, optionally reloading after commit.
+     * With a version field, every existing item advances its version even without edits.
+     * AfterCommitFailed retains the committed key, including when reloading fails.
+     */
+    public TableSetResult commit(boolean reselect) {
+        boolean committed = false;
+        Object rowId = null;
+        try {
+            if (tblItem.rowCount() != 1 || !tblItem.deletedRows().isEmpty()) {
+                throw new IllegalStateException("The item table must contain one active row to commit.");
+            }
+            var changes = new ItemChanges();
+            tblItem.setEventsDisabled(true);
+            try {
+                notifyStage(commitListeners, null, TransactionStage.Start, ExecTime.Before, null);
+                try (var context = store.beginTransactionContext()) {
+                    try {
+                        notifyStage(commitListeners, context, TransactionStage.Start, ExecTime.After, null);
+                        notifyStage(commitListeners, context, TransactionStage.Post, ExecTime.Before, null);
+                        postItem(context, changes);
+                        notifyStage(commitListeners, context, TransactionStage.Post, ExecTime.After, null);
+                        notifyStage(commitListeners, context, TransactionStage.Commit, ExecTime.Before, null);
+                        context.commit();
+                        committed = true;
+                        rowId = tblItem.rows().getFirst().get(tblItem.keyField());
+                        tblItem.acceptChangesAll();
+                        notifyStage(commitListeners, context, TransactionStage.Commit, ExecTime.After, null);
+                    } catch (Exception ex) {
+                        rollbackItem(commitListeners, context, null, changes);
+                        throw ex;
+                    }
+                }
+            } finally {
+                tblItem.setEventsDisabled(false);
+            }
+            if (reselect) {
+                var result = load(rowId);
+                if (result.status() == TableSetResultStatus.LoadFailed) {
+                    throw result.exception();
+                }
+                if (result.status() != TableSetResultStatus.Success) {
+                    throw new IllegalStateException("The committed item could not be reloaded.");
+                }
+            }
+            tblItem.updateCurrentRow();
+            return new TableSetResult(TableSetResultStatus.Success, rowId, null);
+        } catch (Exception ex) {
+            var status = committed ? TableSetResultStatus.AfterCommitFailed
+                    : ex instanceof RowVersionConflictException ? TableSetResultStatus.RowVersionConflict
+                    : TableSetResultStatus.CommitFailed;
+            return new TableSetResult(status, rowId, ex);
+        }
     }
 
     //  ● Item editing

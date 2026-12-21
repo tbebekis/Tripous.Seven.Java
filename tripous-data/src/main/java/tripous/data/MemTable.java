@@ -290,6 +290,20 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         return type == String.class || type == Byte.class || type == Short.class
                 || type == Integer.class || type == Long.class;
     }
+    /** Returns the actual master column registered for a single-field detail relation. */
+    DataColumn<?> relationMasterColumn() {
+        if (masterKeys.size() != 1) {
+            throw new IllegalStateException("Table '" + name() + "' requires a single master-detail field pair.");
+        }
+        return masterKeys.getFirst();
+    }
+    /** Returns the actual detail column registered for a single-field detail relation. */
+    DataColumn<?> relationDetailColumn() {
+        if (detailKeys.size() != 1) {
+            throw new IllegalStateException("Table '" + name() + "' requires a single master-detail field pair.");
+        }
+        return detailKeys.getFirst();
+    }
     /** Checks this detail's registered column mapping and throws if it is invalid. */
     public void checkRelationSchema() {
         if (master == null) {

@@ -183,6 +183,49 @@ state if the transaction outcome is uncertain. `AfterCommitFailed`
 means the write committed. Reload the list before further edits in
 that case to avoid posting the same changes again.
 
+`load(rowId)` clears the current item and all its details, including pending
+edits, before checking the identifier. The list is independent. A null or
+blank identifier returns `InvalidId`. A missing row returns `NotFound`.
+On `LoadFailed`, the method attempts to clear the entire item tree again.
+
+The item uses `selectRowSql()` with the key field as its parameter name.
+Each detail uses `selectSql()` and a single registered master-detail column
+pair. Keep the table name available for the qualified detail restriction.
+The loader uses one transaction and batches up to 100 distinct non-null
+parent values per query. It combines the restriction with an existing
+WHERE using `SelectSql.setWhereUser()`. Detail queries must return their
+key and relation fields. Duplicate keys are imported once per detail table.
+Successful loads leave rows unchanged and synchronize the work views.
+
+`delete(rowId)` reloads the item first, discarding pending item edits. It
+then deletes the loaded tree in a separate transaction. There is no row
+version check between loading and deleting. Each table with rows to delete
+needs a `deleteRowSql()` statement. Deletes use original row values and
+start at the deepest level. `TableSetFlags.NoCascadeDeletes` starts with
+the master so foreign key constraints can reject the deletion.
+
+Delete listeners can execute SQL through the supplied store and active
+transaction. The context is null at Start/Before and completed at
+Commit/After or Rollback/After. A failed write triggers an attempt to
+roll back and restore the loaded tree. `AfterCommitFailed` means the
+delete committed despite a subsequent failure.
+
+`commit(reselect)` saves one active item and its detail tree in a single
+transaction. It posts deletes first, followed by updates and inserts from
+master to detail. Generated integer keys replace temporary values in the
+matching child rows. A confirmed rollback restores these keys, references
+and version values while retaining user edits for a retry.
+
+An optional string version field on the item enables optimistic concurrency.
+Use the standard 36-character UUID format. Every commit of an existing
+item checks and advances its version, including detail-only changes and
+saves without edits. A stale or deleted item returns `RowVersionConflict`.
+
+On success the result contains the item key. With `commit(true)`, the
+item is reloaded after commit to pick up server changes. A failed reload
+can leave the tree empty. `AfterCommitFailed` retains the committed key
+so the caller can reload without repeating the write.
+
 `processEmpty()` discards all item rows and pending deletions while retaining
 the schema, relations and SQL. `processInsert()` clears the tree and adds
 one new top-level row with defaults, its key and calculated values.
