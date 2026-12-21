@@ -8,6 +8,8 @@
 
 package tripous.data;
 
+import tripous.Sys;
+
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Objects;
@@ -29,13 +31,6 @@ public final class SqlTransactionContext implements AutoCloseable {
     interface ITransactionStarter {
         /** Configures the owned connection and disables auto-commit. */
         void begin(Connection connection) throws SQLException;
-    }
-
-    //  ● Private methods
-    /** Reports cleanup failures without replacing the original operation's exception. */
-    private static void logError(String message, Exception error) {
-        // TODO: Route cleanup failures through Sys.logError when available.
-        System.getLogger(SqlTransactionContext.class.getName()).log(System.Logger.Level.ERROR, message, error);
     }
 
     //  ● Construction
@@ -100,12 +95,12 @@ public final class SqlTransactionContext implements AutoCloseable {
                 connection.rollback();
             }
         } catch (Exception ex) {
-            logError("Transaction cleanup rollback failed.", ex);
+            Sys.logError(ex);
         } finally {
             try {
                 connection.close();
             } catch (Exception ex) {
-                logError("Transaction connection cleanup failed.", ex);
+                Sys.logError(ex);
             }
         }
     }

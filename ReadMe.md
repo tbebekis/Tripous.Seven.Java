@@ -97,6 +97,40 @@ String json = entry.asJson();
 diagnostics. The original throwable remains on the entry. Avoid putting secrets
 in message text or named properties, which appear even outside debug mode.
 
+### SQL diagnostics
+
+`SqlStore` sends prepared statements through `Sys.logInfo()` when
+`Db.settings().logSqlStatements()` is enabled. Enabling
+`logSqlParameterValues()` as well includes values in JDBC binding order.
+These values may contain sensitive data and reach the UI callback too.
+Statement logging and capture skip commands containing the configured
+`DbIni` table name anywhere in the text, ignoring case.
+
+```java
+var statements = new ArrayList<String>();
+var customers = SqlStore.captureSqlStatements(
+        () -> store.select("select * from Customer"), statements::add);
+```
+
+Capture requires statement logging and receives prepared SQL before
+execution, without appended bindings. SQL literals remain visible.
+Nested captures temporarily replace the consumer. The JDK 25 scoped
+binding does not propagate to ordinary executor tasks.
+
+`SqlStore` forwards execution errors and `SqlTransactionContext` forwards
+cleanup errors through `Sys.logError()` regardless of those switches.
+Applications can install their own `Sys` callbacks or use the optional logger.
+Without callbacks, these diagnostics have no output.
+
+At the command boundary the store logs and throws the same
+`TripousSqlException` or `TripousRuntimeException`. The original exception
+remains available as the cause, including driver-specific details.
+The SQL wrapper preserves the SQL state and vendor code. Catch the wrapper
+when inspecting diagnostic data or checking the original exception subtype.
+The `SQL Statement` entry contains the original SQL even when statement
+logging is off. Only `logSqlParameterValues()` enables `Parameter: Name`
+entries in exception data. Binary values there appear as `byte[n]`.
+
 ### Asynchronous delivery
 
 Call `Logger.initialize()` once at startup to connect the logging callbacks in

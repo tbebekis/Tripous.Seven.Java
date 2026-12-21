@@ -8,6 +8,10 @@
 
 package tripous.data;
 
+import tripous.IExceptionData;
+import tripous.Sys;
+import tripous.TripousRuntimeException;
+
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
@@ -19,13 +23,14 @@ import java.time.format.DateTimeFormatter;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 /**
  * Executes SQL using the selected provider and current connection settings.
  * Operations without a supplied context own and complete their transaction.
  */
 public final class SqlStore {
-    private static final System.Logger logger = System.getLogger(SqlStore.class.getName());
+    private static final ScopedValue<Consumer<String>> statementSink = ScopedValue.newInstance();
     private final DbConnectionInfo connectionInfo;
     private final SqlProvider provider;
 
@@ -45,9 +50,10 @@ public final class SqlStore {
             try (var rows = command.statement().executeQuery()) {
                 return rows.next() ? reader.read(rows) : null;
             }
-        } catch (SQLException | RuntimeException ex) {
-            log(ex, sqlText);
-            throw ex;
+        } catch (SQLException ex) {
+            throw logFailure(TripousSqlException.wrap(ex), sqlText, params);
+        } catch (RuntimeException ex) {
+            throw logFailure(TripousRuntimeException.wrap(ex), sqlText, params);
         }
     }
     /** Materializes text, including national character LOBs, before closing JDBC resources. */
@@ -85,14 +91,52 @@ public final class SqlStore {
             default -> value.toString();
         };
     }
+    /** Adds diagnostics before reporting the same exception that the caller receives. */
+    private static <E extends Exception & IExceptionData> E logFailure(E error, String sqlText, SqlParams params) {
+        try {
+            var data = error.data();
+            data.put("SQL Statement", Objects.requireNonNullElse(sqlText, ""));
+            if (Db.settings().logSqlParameterValues() && params != null) {
+                for (var param : params) {
+                    var value = param.value();
+                    data.put("Parameter: " + param.name(), value instanceof byte[] bytes
+                            ? "byte[" + bytes.length + "]" : value);
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Diagnostics must not replace the operation failure.
+        }
+        Sys.logError(error);
+        return error;
+    }
+    /** Matches the configured DbIni table substring independently of the default locale. */
+    private static boolean containsIgnoreCase(String text, String value) {
+        for (int i = 0; i <= text.length() - value.length(); i++) {
+            if (text.regionMatches(true, i, value, 0, value.length())) {
+                return true;
+            }
+        }
+        return false;
+    }
     /** Logs the complete prepared SQL and optionally every binding in JDBC order. */
     private static void logSql(SqlCommand command) {
-        // TODO: Route statement logging through Sys when available.
         if (!Db.settings().logSqlStatements()) {
             return;
         }
+        String sql = command.commandText();
+        String iniTable = DbConfig.sysDbIniTableName();
+        if (sql.isBlank() || (!iniTable.isBlank() && containsIgnoreCase(sql, iniTable))) {
+            return;
+        }
+        if (statementSink.isBound()) {
+            try {
+                statementSink.get().accept(sql);
+            } catch (RuntimeException ignored) {
+                // Capture failures must not suppress normal logging or SQL execution.
+            }
+        }
         try {
-            var text = new StringBuilder(command.commandText());
+            var text = new StringBuilder(sql);
             if (Db.settings().logSqlParameterValues()) {
                 int index = 0;
                 for (var param : command.parameters()) {
@@ -100,19 +144,9 @@ public final class SqlStore {
                             .append(param.name()).append(" = ").append(formatValue(param.value()));
                 }
             }
-            logger.log(System.Logger.Level.INFO, text.toString());
+            Sys.logInfo(text.toString());
         } catch (RuntimeException ignored) {
             // Diagnostics must not interrupt execution.
-        }
-    }
-    /** Preserves the original error without adding parameter values to the exception. */
-    private static void log(Exception error, String sqlText) {
-        // TODO: Route execution failures through Sys.logError when available.
-        try {
-            String message = Db.settings().logSqlStatements() ? "SQL failed: " + sqlText : "SQL execution failed.";
-            logger.log(System.Logger.Level.ERROR, message, error);
-        } catch (RuntimeException ignored) {
-            // Logging must not replace the original database error.
         }
     }
 
@@ -130,6 +164,19 @@ public final class SqlStore {
     public SqlStore(DbConnectionInfo connectionInfo) {
         this.connectionInfo = Objects.requireNonNull(connectionInfo, "connectionInfo");
         provider = connectionInfo.getSqlProvider();
+    }
+
+    //  ● SQL diagnostics
+    /**
+     * Runs an operation and sends eligible prepared statements to the consumer before execution.
+     * Requires SQL logging. Bindings are never appended. Nested calls temporarily replace the
+     * consumer. Work submitted to an ordinary executor does not inherit this binding.
+     */
+    public static <T, X extends Throwable> T captureSqlStatements(ScopedValue.CallableOp<T, X> execute,
+                                                                 Consumer<String> addStatement) throws X {
+        Objects.requireNonNull(execute, "execute");
+        Objects.requireNonNull(addStatement, "addStatement");
+        return ScopedValue.where(statementSink, addStatement).call(execute);
     }
 
     //  ● Database metadata
@@ -260,9 +307,10 @@ public final class SqlStore {
         try (var command = provider.createCommand(context, sqlText, params, commandTimeout)) {
             logSql(command);
             return provider.executeUpdate(command);
-        } catch (SQLException | RuntimeException ex) {
-            log(ex, sqlText);
-            throw ex;
+        } catch (SQLException ex) {
+            throw logFailure(TripousSqlException.wrap(ex), sqlText, params);
+        } catch (RuntimeException ex) {
+            throw logFailure(TripousRuntimeException.wrap(ex), sqlText, params);
         }
     }
     /** Executes SQL with map entries using the specified timeout in seconds. */
@@ -367,9 +415,10 @@ public final class SqlStore {
             try (var rows = command.statement().executeQuery()) {
                 return SqlTableLoader.load(provider, tbl, rows);
             }
-        } catch (SQLException | RuntimeException ex) {
-            log(ex, sqlText);
-            throw ex;
+        } catch (SQLException ex) {
+            throw logFailure(TripousSqlException.wrap(ex), sqlText, params);
+        } catch (RuntimeException ex) {
+            throw logFailure(TripousRuntimeException.wrap(ex), sqlText, params);
         }
     }
     /** Replaces rows with map entries using a timeout in seconds. */
@@ -545,9 +594,10 @@ public final class SqlStore {
                 hasRows = statement.getMoreResults();
             }
             return value;
-        } catch (SQLException | RuntimeException ex) {
-            log(ex, sqlText);
-            throw ex;
+        } catch (SQLException ex) {
+            throw logFailure(TripousSqlException.wrap(ex), sqlText, params);
+        } catch (RuntimeException ex) {
+            throw logFailure(TripousRuntimeException.wrap(ex), sqlText, params);
         }
     }
     /** Returns the first value, or null for an empty result or SQL NULL. */

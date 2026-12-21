@@ -10,6 +10,7 @@ package tripous.data;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tripous.Sys;
 
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
@@ -17,9 +18,6 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.logging.Handler;
-import java.util.logging.LogRecord;
-import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -169,11 +167,12 @@ class SqlTransactionContextTest {
         var context = probe.beginTransactionContext(info);
         probe.failures.addAll(List.of("rollback", "close"));
         var error = new SQLException("operation");
-        var logger = Logger.getLogger(SqlTransactionContext.class.getName());
-        var handler = new CleanupLog();
-        boolean propagate = logger.getUseParentHandlers();
-        logger.addHandler(handler);
-        logger.setUseParentHandlers(false);
+        var previous = Sys.logExceptionProc();
+        var failures = new ArrayList<String>();
+        Sys.setLogExceptionProc(failure -> {
+            failures.add(failure.getMessage());
+            throw new IllegalStateException("exception callback");
+        });
         try {
             assertSame(error, assertThrows(SQLException.class, () -> {
                 try (context) {
@@ -181,32 +180,11 @@ class SqlTransactionContextTest {
                 }
             }));
             context.close();
-            assertEquals(List.of("rollback", "close"), handler.failures);
+            assertEquals(List.of("rollback", "close"), failures);
         } finally {
-            logger.removeHandler(handler);
-            logger.setUseParentHandlers(propagate);
+            Sys.setLogExceptionProc(previous);
         }
         assertEquals(List.of("autoCommit=false", "rollback", "close"), probe.calls);
-    }
-
-    //  ● Cleanup logging
-    /** Collects expected errors from the JDK logger during the cleanup test. */
-    private static final class CleanupLog extends Handler {
-        private final List<String> failures = new ArrayList<>();
-
-        /** Records the failed JDBC operation. */
-        @Override
-        public void publish(LogRecord record) {
-            failures.add(record.getThrown().getMessage());
-        }
-        /** No buffering is required. */
-        @Override
-        public void flush() {
-        }
-        /** No external resources are held. */
-        @Override
-        public void close() {
-        }
     }
 
     //  ● Test provider

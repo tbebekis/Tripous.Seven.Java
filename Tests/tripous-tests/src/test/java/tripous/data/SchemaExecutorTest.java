@@ -225,6 +225,8 @@ class SchemaExecutorTest {
         assertEquals("Subsequent structural statements", error.data().get("Schema.Phase"));
         assertEquals("Statement after", error.data().get("Schema.Operation"));
         assertEquals("INVALID SQL", error.data().get("Schema.SqlText"));
+        assertEquals("INVALID SQL", error.data().get("SQL Statement"));
+        assertFalse(cause instanceof TripousSqlException);
         assertNotNull(error.data().get("Schema.Recovery"));
         var ini = new DbIni(info);
         assertEquals(-1, ini.readInteger(entry, -1));

@@ -14,24 +14,28 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tripous.Json;
 import tripous.PropertyChangedArgs;
+import tripous.Sys;
+import tripous.TripousRuntimeException;
 
 import java.io.IOException;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
-import java.util.logging.Handler;
-import java.util.logging.LogRecord;
-import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Verifies the two SQL diagnostic switches and cleanup after execution errors. */
 class SqlStoreLoggingTest {
-    private final Logger logger = Logger.getLogger(SqlStore.class.getName());
-    private final boolean propagate = logger.getUseParentHandlers();
-    private final Capture capture = new Capture();
+    private final Consumer<String> previousInfo = Sys.logInfoProc();
+    private final Consumer<Throwable> previousException = Sys.logExceptionProc();
+    private final Consumer<String> previousUi = Sys.uiLogProc();
+    private final List<String> statements = new ArrayList<>();
+    private final List<Throwable> errors = new ArrayList<>();
     private final DbGlobalSettings settings = Db.settings();
     private final String previous = Json.serialize(settings);
     private final DbConnectionInfo info = new DbConnectionInfo();
@@ -41,15 +45,17 @@ class SqlStoreLoggingTest {
     /** Collects records without emitting test values to the console. */
     @BeforeEach
     void startCapture() {
-        logger.addHandler(capture);
-        logger.setUseParentHandlers(false);
+        Sys.setUiLogProc(null);
+        Sys.setLogInfoProc(statements::add);
+        Sys.setLogExceptionProc(errors::add);
         info.setConnectionString("Database=:memory:");
     }
     /** Restores the global settings and log handlers. */
     @AfterEach
     void restore() {
-        logger.removeHandler(capture);
-        logger.setUseParentHandlers(propagate);
+        Sys.setUiLogProc(previousUi);
+        Sys.setLogInfoProc(previousInfo);
+        Sys.setLogExceptionProc(previousException);
         Json.populateObject(settings, previous);
     }
 
@@ -63,19 +69,19 @@ class SqlStoreLoggingTest {
         String sql = "select :Name, :Notes, :Name, :Data";
         settings.setLogSqlParameterValues(true);
         store.selectResult(sql, null, params);
-        assertTrue(capture.records.isEmpty());
+        assertTrue(statements.isEmpty());
         settings.setLogSqlParameterValues(false);
         settings.setLogSqlStatements(true);
         store.selectResult(sql, null, params);
-        assertEquals("select ?, ?, ?, ?", capture.records.getFirst().getMessage());
+        assertEquals("select ?, ?, ?, ?", statements.getFirst());
         settings.setLogSqlParameterValues(true);
         store.selectResult(sql, null, params);
         assertEquals(List.of("select ?, ?, ?, ?", "1. Name = 'O''Brien'", "2. Notes = NULL",
                 "3. Name = 'O''Brien'", "4. Data = 0x0102ff"),
-                capture.records.getLast().getMessage().lines().toList());
+                statements.getLast().lines().toList());
         settings.setLogSqlStatements(false);
         store.selectResult(sql, null, params);
-        assertEquals(2, capture.records.size());
+        assertEquals(2, statements.size());
     }
     /** Older settings reset the new option and actual changes notify subscribers once. */
     @Test
@@ -105,7 +111,7 @@ class SqlStoreLoggingTest {
         store.execSql("create table sample(id integer primary key)");
         var error = assertThrows(SQLException.class, () -> store.execSql(List.of(
                 "insert into sample values(1)", "insert into sample values(1)")));
-        assertSame(error, capture.records.getLast().getThrown());
+        assertSame(error, errors.getLast());
         assertEquals(0, store.integerResult("select count(*) from sample", -1));
     }
 
@@ -116,17 +122,20 @@ class SqlStoreLoggingTest {
             var col = new DataColumn<>("Id", Long.class);
             col.setUnique(true);
             tbl.addColumn(col);
-            var error = assertThrows(IllegalArgumentException.class,
+            var error = assertThrows(TripousRuntimeException.class,
                     () -> store.selectTo(context, tbl, "select 1 as Id union all select 1"));
-            assertSame(error, capture.records.getLast().getThrown());
+            assertSame(error, errors.getLast());
+            assertInstanceOf(IllegalArgumentException.class, error.getCause());
+            assertEquals("select 1 as Id union all select 1", error.data().get("SQL Statement"));
             assertFalse(tbl.isLoadingData());
             assertFalse(tbl.eventsDisabled());
             assertTrue(context.isActive());
             assertEquals(1, store.selectTo(context, tbl, "select 2 as Id"));
             assertEquals(2L, tbl.rows().getFirst().get(col));
             context.rollback();
-            var inactive = assertThrows(IllegalStateException.class, () -> store.select(context, "select 1"));
-            assertSame(inactive, capture.records.getLast().getThrown());
+            var inactive = assertThrows(TripousRuntimeException.class, () -> store.select(context, "select 1"));
+            assertInstanceOf(IllegalStateException.class, inactive.getCause());
+            assertSame(inactive, errors.getLast());
         }
     }
 
@@ -145,7 +154,7 @@ class SqlStoreLoggingTest {
             var conflict = assertThrows(SQLException.class,
                     () -> provider.selectIncrementLocked(store, second, "Counter", "Id", 1, "NextNumber"));
             assertEquals(5, conflict.getErrorCode()); // SQLITE_BUSY
-            assertSame(conflict, capture.records.getLast().getThrown());
+            assertSame(conflict, errors.getLast());
             second.rollback();
             first.commit();
         }
@@ -156,24 +165,116 @@ class SqlStoreLoggingTest {
         }
         assertEquals(44, store.integerResult("SELECT NextNumber FROM Counter", -1));
     }
+    /** Failing callbacks cannot interrupt a query or hide its original JDBC error. */
+    @Test
+    void isolatesBrokenCallbacks() throws SQLException {
+        settings.setLogSqlStatements(true);
+        Sys.setLogInfoProc(text -> {
+            statements.add(text);
+            throw new IllegalStateException("info callback");
+        });
+        Sys.setLogExceptionProc(error -> {
+            errors.add(error);
+            throw new IllegalStateException("exception callback");
+        });
+        assertEquals(42, store.integerResult("select 42", -1));
+        assertEquals(List.of("select 42"), statements);
+        var failure = assertThrows(SQLException.class, () -> store.selectResult("select * from MissingTable"));
+        assertEquals(1, errors.size());
+        assertSame(failure, errors.getFirst());
+    }
+    /** Diagnostic bindings require explicit consent even when preparing the SQL fails. */
+    @Test
+    void wrapsJdbcErrorsAndLimitsParameterData() {
+        String sql = "select :Name, :Notes, :Photo from MissingTable";
+        var params = new SqlParams().add("Name", "customer").add("Notes", null).add("Photo", new byte[3]);
+        var failure = assertThrows(TripousSqlException.class, () -> store.selectResult(sql, null, params));
+        assertSame(failure, errors.getFirst());
+        var cause = assertInstanceOf(SQLException.class, failure.getCause());
+        assertEquals(cause.getSQLState(), failure.getSQLState());
+        assertEquals(cause.getErrorCode(), failure.getErrorCode());
+        assertEquals(1, failure.data().size());
+        assertEquals(sql, failure.data().get("SQL Statement"));
+        settings.setLogSqlParameterValues(true);
+        var detailed = assertThrows(TripousSqlException.class, () -> store.selectResult(sql, null, params));
+        assertEquals("customer", detailed.data().get("Parameter: Name"));
+        assertTrue(detailed.data().containsKey("Parameter: Notes"));
+        assertNull(detailed.data().get("Parameter: Notes"));
+        assertEquals("byte[3]", detailed.data().get("Parameter: Photo"));
+        assertTrue(statements.isEmpty());
+    }
 
-    //  ● Test logger
-    /** Keeps log records inside the test. */
-    private static final class Capture extends Handler {
-        private final List<LogRecord> records = new ArrayList<>();
-
-        /** Appends the diagnostic record. */
-        @Override
-        public void publish(LogRecord record) {
-            records.add(record);
+    //  ● Scoped capture
+    /** Capture follows the logging switch and DbIni exclusion, without appending values. */
+    @Test
+    void capturesOnlyEligiblePreparedStatements() throws SQLException {
+        var captured = new ArrayList<String>();
+        String previousTable = DbConfig.sysDbIniTableName();
+        try {
+            DbConfig.setSysDbIniTableName("CustomIni");
+            int result = SqlStore.captureSqlStatements(() -> {
+                store.selectResult("select 1");
+                settings.setLogSqlStatements(true);
+                settings.setLogSqlParameterValues(true);
+                store.selectResult("select 2 as CUSTOMINI");
+                return store.integerResult("select :Id", -1, new SqlParams().add("Id", 42));
+            }, captured::add);
+            assertEquals(42, result);
+            assertEquals(List.of("select ?"), captured);
+            assertEquals(1, statements.size());
+            assertTrue(statements.getFirst().contains("Id = 42"));
+        } finally {
+            DbConfig.setSysDbIniTableName(previousTable);
         }
-        /** No buffering is required. */
-        @Override
-        public void flush() {
+    }
+    /** The outer consumer resumes after a failed nested operation and expires on return. */
+    @Test
+    void restoresNestedCaptureAfterFailure() throws SQLException {
+        settings.setLogSqlStatements(true);
+        var outer = new ArrayList<String>();
+        var inner = new ArrayList<String>();
+        SqlStore.captureSqlStatements(() -> {
+            store.selectResult("select 1");
+            assertThrows(TripousSqlException.class, () -> SqlStore.captureSqlStatements(() -> {
+                store.selectResult("select 2");
+                return store.selectResult("invalid SQL");
+            }, inner::add));
+            return store.selectResult("select 3");
+        }, outer::add);
+        store.selectResult("select 4");
+        assertEquals(List.of("select 1", "select 3"), outer);
+        assertEquals(List.of("select 2"), inner);
+    }
+    /** A capture consumer cannot prevent execution or regular logging. */
+    @Test
+    void isolatesBrokenCapture() throws SQLException {
+        settings.setLogSqlStatements(true);
+        int result = SqlStore.captureSqlStatements(() -> store.integerResult("select 7", -1), sql -> {
+            throw new IllegalStateException("capture failed");
+        });
+        assertEquals(7, result);
+        assertEquals(List.of("select 7"), statements);
+    }
+    /** Overlapping operations on separate threads cannot collect each other's commands. */
+    @Test
+    void isolatesConcurrentCaptures() throws Exception {
+        settings.setLogSqlStatements(true);
+        Sys.setLogInfoProc(null);
+        var barrier = new CyclicBarrier(2);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(() -> captureAfterBarrier(barrier, "select 1"));
+            var second = pool.submit(() -> captureAfterBarrier(barrier, "select 2"));
+            assertEquals(List.of("select 1"), first.get(10, TimeUnit.SECONDS));
+            assertEquals(List.of("select 2"), second.get(10, TimeUnit.SECONDS));
         }
-        /** No external resources are held. */
-        @Override
-        public void close() {
-        }
+    }
+    /** Waits until both consumers are bound before executing a query. */
+    private List<String> captureAfterBarrier(CyclicBarrier barrier, String sql) throws Exception {
+        var captured = new ArrayList<String>();
+        SqlStore.captureSqlStatements(() -> {
+            barrier.await(5, TimeUnit.SECONDS);
+            return store.selectResult(sql);
+        }, captured::add);
+        return captured;
     }
 }
