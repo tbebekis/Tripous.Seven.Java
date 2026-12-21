@@ -1334,6 +1334,93 @@ class MemTableTest {
     }
 
     //  ● Tree event suspension
+    /** Edits, navigation and removals update the active branch without publishing intermediate changes. */
+    @Test
+    void keepsWorkViewsCurrentDuringSuspendedEdits() {
+        try (var tblMaster = new MemTable("Orders"); var tblDetail = new MemTable("Lines")) {
+            var colId = new DataColumn<>("Id", Long.class);
+            var colParent = new DataColumn<>("OrderId", Long.class);
+            tblMaster.addColumn(colId);
+            tblDetail.addColumn(colParent);
+            tblMaster.details().add(tblDetail, colId, colParent);
+            var first = tblMaster.loadRow(1L);
+            var second = tblMaster.loadRow(2L);
+            var firstLine = tblDetail.loadRow(1L);
+            var secondLine = tblDetail.loadRow(2L);
+            var independent = tblMaster.defaultView();
+            var events = new ArrayList<String>();
+            tblMaster.dataView().addChangeListener(() -> events.add("master"));
+            tblDetail.dataView().addChangeListener(() -> events.add("detail"));
+            tblMaster.setEventsDisabled(true);
+            try {
+                first.set(colId, 3L);
+                assertNull(tblDetail.currentRow());
+                firstLine.set(colParent, 3L);
+                assertSame(firstLine, tblDetail.currentRow());
+                tblMaster.setCurrentRow(second);
+                assertSame(secondLine, tblDetail.currentRow());
+                assertSame(first, independent.current());
+                second.remove();
+                assertSame(first, tblMaster.currentRow());
+                assertSame(firstLine, tblDetail.currentRow());
+                assertEquals(List.of(first), tblMaster.dataView().rows());
+                assertTrue(events.isEmpty());
+            } finally {
+                tblMaster.setEventsDisabled(false);
+            }
+            assertEquals(List.of("master", "detail"), events);
+        }
+    }
+    /** A separately linked view receives only the final master selection. */
+    @Test
+    void defersIndependentDetailViewNotifications() {
+        try (var tblMaster = new MemTable("Orders"); var tblDetail = new MemTable("Lines");
+             var view = tblDetail.createDataView()) {
+            var colId = new DataColumn<>("Id", Long.class);
+            var colParent = new DataColumn<>("OrderId", Long.class);
+            tblMaster.addColumn(colId);
+            tblDetail.addColumn(colParent);
+            tblMaster.loadRow(1L);
+            var second = tblMaster.loadRow(2L);
+            var firstLine = tblDetail.loadRow(1L);
+            var secondLine = tblDetail.loadRow(2L);
+            view.setMasterSource(tblMaster.dataView(), colId, colParent);
+            var changes = new ArrayList<DataRow>();
+            view.addChangeListener(() -> changes.add(view.current()));
+            tblMaster.setEventsDisabled(true);
+            try {
+                tblMaster.setCurrentRow(second);
+                assertSame(second, tblMaster.currentRow());
+                assertSame(firstLine, view.current());
+                assertTrue(changes.isEmpty());
+            } finally {
+                tblMaster.setEventsDisabled(false);
+            }
+            assertEquals(List.of(secondLine), changes);
+        }
+    }
+    /** A filtered-out addition must not select an unrelated row when notifications resume. */
+    @Test
+    void preservesEmptyWorkSelectionAfterSuspendedHiddenAddition() {
+        try (var tbl = new MemTable()) {
+            tbl.addColumn(new DataColumn<>("Name", String.class));
+            var first = tbl.loadRow("Visible");
+            tbl.dataView().filter(row -> row == first);
+            var changes = new ArrayList<DataRow>();
+            tbl.addCurrentRowChangedListener(event -> changes.add(event.row()));
+            tbl.setEventsDisabled(true);
+            try {
+                tbl.addNewRow();
+                assertNull(tbl.currentRow());
+                assertTrue(changes.isEmpty());
+            } finally {
+                tbl.setEventsDisabled(false);
+            }
+            assertNull(tbl.currentRow());
+            assertEquals(1, changes.size());
+            assertNull(changes.getFirst());
+        }
+    }
     /** Releases nested suspensions from the master without closing the child's own batch. */
     @Test
     void suspendsTheWholeTreeAcrossNestedLevels() {

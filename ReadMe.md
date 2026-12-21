@@ -70,6 +70,14 @@ Call `tbl.defaultView()` to share a view between controls. Call
 or sort order. Callers can close independent views early. Closing the table closes all
 of its views, and accessing a closed view throws `IllegalStateException`.
 
+During `MemTable.setEventsDisabled(true)`, the work view returned by
+`dataView()` keeps the current row and registered master-detail relations
+in sync. You can add a master and its details before resuming notifications.
+Always pair the call with `setEventsDisabled(false)` in a `finally` block.
+Nested suspensions publish the final changes when the outer suspension ends.
+For bulk loading, use `beginDataLoad()` and `endDataLoad()` to defer work
+view synchronization until the rows are ready.
+
 The project uses JDK 25, Maven, and JavaFX.
 
 ## Building a connection string
@@ -234,6 +242,39 @@ By default, `MemTable` assigns an uppercase GUID to a new row with a blank
 single string key of unlimited length or a maximum length of at least 40.
 Use `setAutoGenerateGuidKeys(false)` for manually assigned keys. Loading
 existing rows preserves the supplied keys.
+
+### Saving items in groups
+
+`commitBatch(args)` posts one prepared item tree per iteration. The first
+callback prepares an item and returns true to post it or false to skip it.
+A null first callback always requests a post. The second callback runs
+after each iteration and returns true to continue. Both receive the same
+arguments object, including its optional caller-supplied `tag()`.
+
+```java
+var args = new BatchCommitArgs(a -> {
+    tableSet.processInsert();
+    tblItem.currentRow().set("Name", "Customer " + a.counter());
+    return true;
+}, (a, lastPostedId) -> a.counter() < 999);
+
+BatchCommitResult result = tableSet.commitBatch(args);
+```
+
+The default transaction limit is 300 posts. This example commits groups
+of 300, 300, 300 and 100. Pass a positive third constructor argument to
+change the limit. A full group commits before the continuation callback.
+A partial group commits after the callback returns false. The callback
+receives the last posted ID even on skipped iterations, or null until
+the first post. The ID can still be provisional.
+
+`counter()` is the zero-based iteration index including skips.
+`postCounter()` counts successful posts even if a later rollback undoes
+them. Both reset on each call. Check `result.committedCount()` and
+`result.lastCommittedIteration()` for confirmed progress. The latter is
+-1 until a group commits. Keep source data for retries because continuing
+after a post clears the working tree. Verify the database state before
+retrying a group reported as `TransactionOutcomeUnknown`.
 
 ## Generating item SQL
 

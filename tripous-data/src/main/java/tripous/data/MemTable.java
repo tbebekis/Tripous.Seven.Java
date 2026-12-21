@@ -763,7 +763,10 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
     public boolean eventsDisabled() {
         return eventsDisableCount > 0;
     }
-    /** Acquires or releases one local level of event suspension throughout the subtree. */
+    /**
+     * Acquires or releases one local level of event suspension throughout the subtree.
+     * Work views track edits during suspension. Bulk loads reconcile them at endDataLoad.
+     */
     public void setEventsDisabled(boolean disabled) {
         if (disabled) {
             adjustEventSuspension(1);
@@ -774,6 +777,14 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
     /** Returns the number of suspension levels inherited by newly attached details. */
     int eventsDisableCount() {
         return eventsDisableCount;
+    }
+    /** Keep the work selection available to subsequent edits while ordinary listeners are deferred. */
+    @Override
+    void changed(DataTableEvent event) {
+        super.changed(event);
+        if (eventsDisabled() && !isLoadingData()) {
+            dataView.refresh();
+        }
     }
     /** Adjusts the suspension levels contributed by this table or an ancestor. */
     void adjustEventSuspension(int levels) {

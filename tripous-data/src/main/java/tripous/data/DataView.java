@@ -115,7 +115,9 @@ public final class DataView implements AutoCloseable {
         }
         var visible = visibleRows(rowFilter);
         var added = lastVisibleNewRow(visible);
-        boolean keepEmptySelection = !newRowsToSelect.isEmpty() && current == null;
+        // A final batch refresh must not undo an empty selection established by a hidden addition.
+        boolean keepEmptySelection = current == null && (!newRowsToSelect.isEmpty()
+                || pendingViewChange != null && rows.equals(visible));
         newRowsToSelect.clear();
         if (added != null) {
             boolean allowed = allowPositionChange(added, visible.indexOf(added));
@@ -238,7 +240,12 @@ public final class DataView implements AutoCloseable {
             if (pendingViewChange == null) {
                 pendingViewChange = change;
             }
-            List.copyOf(detailViews).forEach(DataView::refreshFromMaster);
+            // Independent views receive the final master change through their normal subscription.
+            for (var detail : List.copyOf(detailViews)) {
+                if (detail.notificationsDeferred()) {
+                    detail.refreshFromMaster();
+                }
+            }
             return;
         }
         publishViewChange(change, forcePositionNotification);

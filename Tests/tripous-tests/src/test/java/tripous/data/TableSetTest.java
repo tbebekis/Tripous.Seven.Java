@@ -210,6 +210,55 @@ class TableSetTest {
             assertSame(tblItem.rows().getFirst(), tblItem.currentRow());
         }
     }
+    /** Repeated item preparation exposes each new parent to the next level before events resume. */
+    @Test
+    void preparesSuccessiveTreesDuringOuterSuspension() {
+        try (var tblList = new MemTable(); var tblItem = table("Customer", null);
+             var tblDetail = table("Contact", tblItem); var tblLeaf = table("Phone", tblDetail)) {
+            var tables = new TableSet(store, tblList, tblItem);
+            var events = new ArrayList<String>();
+            var positions = new ArrayList<DataView.PositionChangedArgs>();
+            for (var tbl : List.of(tblItem, tblDetail, tblLeaf)) {
+                tbl.addTableListener(event -> events.add(tbl.name() + ":" + event.kind()));
+                tbl.dataView().addChangeListener(() -> events.add(tbl.name()));
+                tbl.addCurrentRowChangedListener(positions::add);
+            }
+            tblItem.setEventsDisabled(true);
+            try {
+                for (String name : List.of("First", "Second")) {
+                    tables.processInsert();
+                    var item = tblItem.currentRow();
+                    assertSame(tblItem.rows().getFirst(), item);
+                    item.set("Name", name);
+                    assertNull(tblDetail.currentRow());
+                    assertNull(tblLeaf.currentRow());
+                    var detail = tblDetail.addNewRow();
+                    assertSame(detail, tblDetail.currentRow());
+                    assertEquals(item.get("Id"), detail.get("ParentId"));
+                    var leaf = tblLeaf.addNewRow();
+                    assertSame(leaf, tblLeaf.currentRow());
+                    assertEquals(detail.get("Id"), leaf.get("ParentId"));
+                    assertTrue(events.isEmpty());
+                    assertTrue(positions.isEmpty());
+                    if (name.equals("First")) {
+                        tables.processEmpty();
+                        assertNull(tblItem.currentRow());
+                        assertNull(tblDetail.currentRow());
+                        assertNull(tblLeaf.currentRow());
+                    }
+                }
+            } finally {
+                tblItem.setEventsDisabled(false);
+            }
+            assertEquals("Second", tblItem.currentRow().get("Name"));
+            assertEquals(6, events.size());
+            assertEquals(3, positions.size());
+            for (var change : positions) {
+                assertNull(change.previousRow());
+                assertEquals(DataRowState.Added, change.row().state());
+            }
+        }
+    }
     /** A failed calculation restores event delivery and permits another attempt. */
     @Test
     void restoresEventsAfterFailedInsert() {

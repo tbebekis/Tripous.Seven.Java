@@ -268,6 +268,9 @@ public class TableSet {
         /** Attempts each restoration independently after the database confirms rollback. */
         private void restore() {
             for (var previous : previousValues.reversed()) {
+                if (previous.row().state() == DataRowState.Detached) {
+                    continue;
+                }
                 try {
                     previous.row().set(previous.col().name(), previous.value());
                 } catch (Exception ex) {
@@ -332,6 +335,12 @@ public class TableSet {
         }
         row.set(colVersion.name(), version);
         return unchanged;
+    }
+    /** Requires exactly one active master before opening a posting transaction. */
+    private void checkItemForCommit() {
+        if (tblItem.rowCount() != 1 || !tblItem.deletedRows().isEmpty()) {
+            throw new IllegalStateException("The item table must contain one active row to commit.");
+        }
     }
     /** Posts one item tree within a caller-owned transaction, leaving acceptance until commit. */
     private void postItem(SqlTransactionContext context, ItemChanges changes) throws SQLException {
@@ -477,6 +486,116 @@ public class TableSet {
             }
             loadDetails(context, tblItem);
             return count == 1;
+        }
+    }
+
+    //  ● Batch posting
+    /** Keeps unconfirmed work separate from the progress of earlier committed groups. */
+    private final class BatchCommitContext {
+        private final BatchCommitArgs args;
+        private SqlTransactionContext context;
+        private ItemChanges changes;
+        private DataRow lastPostedRow;
+        private Object lastPostedId;
+        private int groupCount;
+        private int groupLastIteration = -1;
+        private int committedCount;
+        private int lastCommittedIteration = -1;
+        private BatchCommitStatus failureStatus = BatchCommitStatus.Failed;
+
+        //  ● Private methods
+        /** Opens a transaction only for the first actual post in a group. */
+        private void post() throws SQLException {
+            checkItemForCommit();
+            if (context == null) {
+                notifyStage(commitListeners, null, TransactionStage.Start, ExecTime.Before, null);
+                context = store.beginTransactionContext();
+                changes = new ItemChanges();
+                notifyStage(commitListeners, context, TransactionStage.Start, ExecTime.After, null);
+            }
+            notifyStage(commitListeners, context, TransactionStage.Post, ExecTime.Before, null);
+            var item = tblItem.rows().getFirst();
+            postItem(context, changes);
+            notifyStage(commitListeners, context, TransactionStage.Post, ExecTime.After, null);
+            lastPostedRow = item;
+            lastPostedId = item.get(tblItem.keyField());
+            args.setPostCounter(args.postCounter() + 1);
+            groupLastIteration = args.counter();
+            groupCount++;
+        }
+        /** Confirms progress before running any code that can fail after commit. */
+        private void commitGroup() throws SQLException {
+            if (context == null) {
+                return;
+            }
+            notifyStage(commitListeners, context, TransactionStage.Commit, ExecTime.Before, null);
+            failureStatus = BatchCommitStatus.TransactionOutcomeUnknown;
+            context.commit();
+            failureStatus = BatchCommitStatus.AfterCommitFailed;
+            committedCount += groupCount;
+            lastCommittedIteration = groupLastIteration;
+            if (tblItem.rows().contains(lastPostedRow)) {
+                tblItem.acceptChangesAll();
+            }
+            notifyStage(commitListeners, context, TransactionStage.Commit, ExecTime.After, null);
+            context.close();
+            context = null;
+            changes = null;
+            lastPostedRow = null;
+            groupCount = 0;
+        }
+        /** Processes skips and posts, committing full groups before the continuation callback. */
+        private void runIterations() throws SQLException {
+            while (true) {
+                boolean posted = args.beforeFunc().execute(args);
+                if (posted) {
+                    post();
+                    if (groupCount == args.transLimit()) {
+                        commitGroup();
+                    }
+                }
+                boolean more = args.afterFunc().execute(args, lastPostedId);
+                failureStatus = BatchCommitStatus.Failed;
+                if (!more) {
+                    break;
+                }
+                if (posted) {
+                    processEmpty();
+                }
+                args.setCounter(args.counter() + 1);
+            }
+            commitGroup();
+        }
+
+        //  ● Construction
+        /** Creates fresh transaction state for this invocation. */
+        private BatchCommitContext(BatchCommitArgs args) {
+            this.args = args;
+        }
+
+        //  ● Execution
+        /** Returns only confirmed progress even if a later commit or rollback fails. */
+        private BatchCommitResult execute() {
+            args.setCounter(0);
+            args.setPostCounter(0);
+            tblItem.setEventsDisabled(true);
+            try {
+                runIterations();
+                return new BatchCommitResult(BatchCommitStatus.Success, committedCount, lastCommittedIteration, null);
+            } catch (Exception ex) {
+                if (context != null && context.isActive()) {
+                    rollbackItem(commitListeners, context, null, changes);
+                    if (context.isActive()) {
+                        failureStatus = BatchCommitStatus.TransactionOutcomeUnknown;
+                    }
+                }
+                return new BatchCommitResult(failureStatus, committedCount, lastCommittedIteration, ex);
+            } finally {
+                if (context != null) {
+                    context.close();
+                }
+                tblItem.setEventsDisabled(false);
+            }
         }
     }
 
@@ -678,9 +797,7 @@ public class TableSet {
         boolean committed = false;
         Object rowId = null;
         try {
-            if (tblItem.rowCount() != 1 || !tblItem.deletedRows().isEmpty()) {
-                throw new IllegalStateException("The item table must contain one active row to commit.");
-            }
+            checkItemForCommit();
             var changes = new ItemChanges();
             tblItem.setEventsDisabled(true);
             try {
@@ -722,6 +839,16 @@ public class TableSet {
                     : TableSetResultStatus.CommitFailed;
             return new TableSetResult(status, rowId, ex);
         }
+    }
+
+    //  ● Batch database operations
+    /**
+     * Posts callback-prepared items in groups. A continued post clears the working tree before
+     * the next iteration, so callers must retain their source data for retry. The result counts
+     * only confirmed posts. The ID passed to the continuation callback may still be provisional.
+     */
+    public BatchCommitResult commitBatch(BatchCommitArgs args) {
+        return new BatchCommitContext(Objects.requireNonNull(args, "args")).execute();
     }
 
     //  ● Item editing
