@@ -48,12 +48,21 @@ public enum DataFieldType {
     public boolean isDateTime() {
         return this == Date || this == DateTime;
     }
+    /** Returns whether the logical type is a 32-bit or 64-bit integer. */
+    public boolean isInteger() {
+        return this == Integer || this == Int64;
+    }
+    /** Includes both floating-point and decimal types, as in C# FieldDef. */
+    public boolean isFloat() {
+        return this == Double || this == Decimal || this == Decimal_;
+    }
     /** Returns whether the logical type represents a number. */
     public boolean isNumeric() {
-        return switch (this) {
-            case Integer, Int64, Double, Decimal, Decimal_ -> true;
-            default -> false;
-        };
+        return isInteger() || isFloat();
+    }
+    /** Returns whether the field stores a binary or text blob. */
+    public boolean isBlob() {
+        return this == Blob || this == TextBlob;
     }
 
     //  ● Java types

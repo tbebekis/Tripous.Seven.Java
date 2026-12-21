@@ -82,6 +82,87 @@ standard names, keeps additional driver options and preserves opaque Oracle
 sources as `Data Source`. Null values are omitted and empty strings are kept.
 The output can contain credentials. Keep it out of logs.
 
+## Registering lookups and locators
+
+Register shared definitions during application startup. Lookups and locators
+have separate name collections, so both can use the same name.
+
+```java
+DataRegistry.addLookup("Country").setTableName("Country");
+var locator = DataRegistry.addLocator("Country");
+locator.addFields("Id", "Code", "Name");
+locator.addResultFields("Id", "Code", "Name");
+locator.checkDescriptor();
+
+var source = DataRegistry.lookups().get("Country").create();
+var definition = DataRegistry.locators().get("Country");
+```
+
+Registration rejects duplicate names regardless of case. To extend an
+existing definition, use `addOrUpdateLookup(name)` or `addOrUpdateLocator(name)`.
+These methods preserve the original spelling, instance and settings, creating
+a new definition only when the name is absent.
+
+## Lookup choices
+
+Each call to `LookupDef.create()` produces an independent source. The first
+`getList()` loads its choices. The default value and display columns are
+`Id` and `Name`.
+
+```java
+var countries = new LookupDef();
+countries.setName("Country");
+countries.setSqlText("select Id, Name, Code from Country order by Name");
+countries.setUseNullItem(true);
+var source = countries.create();
+var choices = source.getList();
+var selected = source.findItem(15);
+if (selected != null) {
+    System.out.println(selected.row().get("Code"));
+}
+```
+
+The source checks the table name, trusted SQL text and registered enum type
+in that order. With none specified, it checks for a table matching the lookup
+name on the configured connection. Use SQL text for quoted identifiers.
+You can also call `loadFrom(tbl)` or `loadFrom(UserLevel.class)` directly.
+Enums use a public instance method `int value()` when available and otherwise
+use their ordinal. Prefer explicit codes for persisted values.
+
+`clearList()` leaves the mutable list empty. `reload()` reads the configured
+source again and updates the same list. For custom loading, override
+`reload()` in a public `LookupSource` subclass with a public no-argument
+constructor, register the class with `TypeStore` and set `className` on
+the definition. Register named enum types with `TypeStore` as well.
+
+## Locator definitions
+
+A locator definition describes a table or a SELECT, the fields to search,
+the columns to return and the subset to display. Validation runs in memory.
+
+```java
+var locator = new LocatorDef();
+locator.setName("Product");
+locator.setOrderBy("Name").setMaximumResultCount(50);
+locator.add("Id", DataFieldType.Int64);
+locator.addFields("Code", "Name");
+locator.addSearchFields("Code", "Name");
+locator.addResultFields("Id", "Name");
+locator.addListVisibleFields("Name");
+locator.setAllowedActions(EnumSet.of(LocatorActions.ShowList, LocatorActions.View));
+locator.checkDescriptor();
+```
+
+Here users can search by code even though the results omit it. Every visible
+field must appear in the results. Without explicit search fields, the locator
+uses string fields other than the key. Multi-row searches inherit the single-row
+selection unless explicitly configured.
+
+The collection accessors such as `resultFields()` return live declarations.
+Methods such as `getSearchFields(true)` and `getListVisibleFields()` return
+independent copies after applying defaults. The locator execution engine is
+scheduled for a later step.
+
 ## Log entries
 
 The optional Maven module `tripous-logging` exports `tripous.logging` and depends

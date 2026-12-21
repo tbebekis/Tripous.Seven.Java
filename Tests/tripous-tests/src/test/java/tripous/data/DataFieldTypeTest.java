@@ -49,11 +49,17 @@ class DataFieldTypeTest {
         var numeric = EnumSet.of(DataFieldType.Integer, DataFieldType.Int64, DataFieldType.Double,
                 DataFieldType.Decimal, DataFieldType.Decimal_);
         var dates = EnumSet.of(DataFieldType.Date, DataFieldType.DateTime);
+        var integers = EnumSet.of(DataFieldType.Integer, DataFieldType.Int64);
+        var floats = EnumSet.of(DataFieldType.Double, DataFieldType.Decimal, DataFieldType.Decimal_);
+        var blobs = EnumSet.of(DataFieldType.Blob, DataFieldType.TextBlob);
         String[] names = "None String Integer Double Decimal Decimal_ Date DateTime Boolean Blob TextBlob Int64".split(" ");
         assertEquals(names.length, DataFieldType.values().length);
         for (int i = 0; i < names.length; i++) {
             var type = DataFieldType.valueOf(names[i]);
             assertEquals(i == 0 ? 0 : 1 << (i - 1), type.value());
+            assertEquals(integers.contains(type), type.isInteger(), type.name());
+            assertEquals(floats.contains(type), type.isFloat(), type.name());
+            assertEquals(blobs.contains(type), type.isBlob(), type.name());
             assertEquals(numeric.contains(type), type.isNumeric());
             assertEquals(dates.contains(type), type.isDateTime());
             assertEquals("\"" + names[i] + "\"", Json.serialize(type));

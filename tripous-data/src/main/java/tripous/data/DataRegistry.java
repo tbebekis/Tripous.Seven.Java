@@ -13,6 +13,16 @@ import tripous.DefList;
 /** Application-wide registry of declarative data definitions. */
 public final class DataRegistry {
     private static final DefList<ConfigPropertyDef> configProperties = new DefList<>(ConfigPropertyDef.class);
+    private static final DefList<LookupDef> lookups = new DefList<>(LookupDef.class);
+    private static final DefList<LocatorDef> locators = new DefList<>(LocatorDef.class);
+
+    //  ● Private methods
+    /** Requires an explicit registration name before applying descriptor defaults. */
+    private static void checkName(String name, String kind) {
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("A " + kind + " name is required.");
+        }
+    }
 
     //  ● Construction
     /** Prevents construction of this utility class. */
@@ -26,12 +36,48 @@ public final class DataRegistry {
     }
     /** Registers and returns a new property with its default metadata. */
     public static ConfigPropertyDef addConfigProperty(String name) {
-        if (name == null || name.isBlank()) {
-            throw new IllegalArgumentException("A configuration property name is required.");
-        }
+        checkName(name, "configuration property");
         var definition = new ConfigPropertyDef();
         definition.setName(name);
         configProperties.add(definition);
         return definition;
+    }
+
+    //  ● Lookups
+    /** Returns the live collection of lookup definitions. */
+    public static DefList<LookupDef> lookups() {
+        return lookups;
+    }
+    /** Registers a new lookup for configuration by the caller. Duplicate names are rejected. */
+    public static LookupDef addLookup(String name) {
+        checkName(name, "lookup");
+        var definition = new LookupDef();
+        definition.setName(name);
+        lookups.add(definition);
+        return definition;
+    }
+    /** Returns the existing lookup unchanged or registers a new one. */
+    public static LookupDef addOrUpdateLookup(String name) {
+        checkName(name, "lookup");
+        return lookups.findOrAdd(name);
+    }
+
+    //  ● Locators
+    /** Returns the live collection of locator definitions. */
+    public static DefList<LocatorDef> locators() {
+        return locators;
+    }
+    /** Registers a new locator for configuration by the caller. Duplicate names are rejected. */
+    public static LocatorDef addLocator(String name) {
+        checkName(name, "locator");
+        var definition = new LocatorDef();
+        definition.setName(name);
+        locators.add(definition);
+        return definition;
+    }
+    /** Returns the existing locator unchanged or registers a new one. */
+    public static LocatorDef addOrUpdateLocator(String name) {
+        checkName(name, "locator");
+        return locators.findOrAdd(name);
     }
 }
