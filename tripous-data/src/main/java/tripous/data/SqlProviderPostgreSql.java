@@ -65,11 +65,35 @@ public final class SqlProviderPostgreSql extends SqlProvider {
     public SqlProviderPostgreSql() {
     }
 
+    //  ● Database metadata
+    /** Infers the logical type of a missing field definition from a physical column. */
+    @Override
+    DataFieldType getMetadataFieldType(DbMetaColumn column) {
+        String type = column.dataType();
+        return switch (type) {
+            case "int2", "int4" -> DataFieldType.Integer;
+            case "int8" -> DataFieldType.Int64;
+            case "varchar", "bpchar", "name" -> DataFieldType.String;
+            case "text" -> DataFieldType.TextBlob;
+            case "numeric" -> DataFieldType.Decimal;
+            case "float4", "float8" -> DataFieldType.Double;
+            case "date" -> DataFieldType.Date;
+            case "timestamp" -> DataFieldType.DateTime;
+            case "bytea" -> DataFieldType.Blob;
+            default -> super.getMetadataFieldType(column);
+        };
+    }
+
     //  ● Properties
     /** Selects PostgreSQL syntax during SQL scanning. */
     @Override
     public DbServerType serverType() {
         return DbServerType.PostgreSql;
+    }
+    /** Returns the conventional administrator name. */
+    @Override
+    public String superUser() {
+        return "postgres";
     }
     /** Uses generated identity columns for integer keys. */
     @Override

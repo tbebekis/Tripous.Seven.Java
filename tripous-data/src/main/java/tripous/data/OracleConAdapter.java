@@ -71,6 +71,30 @@ public final class OracleConAdapter extends DbConAdapter {
         super.readOption(props, type, key, value);
     }
 
+    //  ● Tripous output
+    /** Accepts a host and service or a complete Oracle source in the server argument. */
+    @Override
+    protected DbConProps createProperties(String server, String database, String userName, String password) {
+        if (server == null || server.isBlank()) {
+            return super.createProperties(null, database, userName, password);
+        }
+        String source = server;
+        if (database != null && !database.isBlank()) {
+            source = server + "/" + database;
+            if (!EASY_CONNECT.matcher(source).matches()) {
+                return super.createProperties(server, database, userName, password);
+            }
+        }
+        var props = super.createProperties(null, source, userName, password);
+        props.get(Database).setKeyword("Data Source");
+        return props;
+    }
+    /** Retains the distinction between an opaque source and a service name on the next parse. */
+    @Override
+    protected String outputKey(DbConProp prop) {
+        return prop.propType() == Database && isOpaque(prop) ? "Data Source" : super.outputKey(prop);
+    }
+
     //  ● JDBC output
     /** Builds a Thin URL and rejects unverifiable overlaps with a native source. */
     @Override

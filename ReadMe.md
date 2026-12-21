@@ -21,6 +21,25 @@ of its views, and accessing a closed view throws `IllegalStateException`.
 
 The project uses JDK 25, Maven, and JavaFX.
 
+## Building a connection string
+
+Use the provider to create Tripous text for a new connection. The adapter
+quotes values and handles server-specific options.
+
+```java
+var provider = SqlProviders.postgreSql();
+var info = new DbConnectionInfo();
+info.setName("Sales");
+info.setDbServerType(provider.serverType());
+info.setConnectionString(provider.createConnectionString("localhost", "Sales", userName, password));
+```
+
+For an explicit edit, call `adapter.parse(text)`, edit the returned
+`DbConProps`, then call `adapter.toConnectionString(props)`. This writes
+standard names, keeps additional driver options and preserves opaque Oracle
+sources as `Data Source`. Null values are omitted and empty strings are kept.
+The output can contain credentials. Keep it out of logs.
+
 ## Reading database metadata
 
 For a named `DbConnectionInfo`, `schema()` returns a shared `DbSchema` without

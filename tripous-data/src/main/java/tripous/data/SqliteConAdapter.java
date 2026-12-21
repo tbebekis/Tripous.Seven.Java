@@ -29,6 +29,16 @@ public final class SqliteConAdapter extends DbConAdapter {
         return DbServerType.Sqlite;
     }
 
+    //  ● Tripous output
+    /** Uses only the required database path and optional password. */
+    @Override
+    protected DbConProps createProperties(String server, String database, String userName, String password) {
+        if (database == null || database.isBlank()) {
+            throw new IllegalArgumentException("A SQLite database path is required.");
+        }
+        return super.createProperties(null, database, null, password);
+    }
+
     //  ● JDBC output
     /** Leaves an absent or empty database name empty without adding a default path. */
     @Override

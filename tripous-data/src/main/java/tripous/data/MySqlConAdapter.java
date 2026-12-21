@@ -36,6 +36,15 @@ public final class MySqlConAdapter extends DbConAdapter {
         return DbServerType.MySql;
     }
 
+    //  ● Tripous output
+    /** Uses utf8mb4 for new MySQL connections. */
+    @Override
+    protected DbConProps createProperties(String server, String database, String userName, String password) {
+        var props = super.createProperties(server, database, userName, password);
+        props.add(new DbConProp(Charset, null, "utf8mb4"));
+        return props;
+    }
+
     //  ● JDBC output
     /** Builds the Connector/J URL without embedding credentials. */
     @Override

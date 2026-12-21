@@ -10,8 +10,11 @@ package tripous.tests;
 
 import org.junit.jupiter.api.Test;
 import tripous.data.DbConAdapters;
+import tripous.data.DbConProp;
 import tripous.data.DbConPropType;
+import tripous.data.DbConProps;
 import tripous.data.DbServerType;
+import tripous.data.SqlProviders;
 
 import java.util.List;
 import java.util.Map;
@@ -29,6 +32,10 @@ class DbConAdaptersTest {
             var settings = adapter.toJdbcConnectionSettings(input);
             assertEquals(url, settings.url());
             assertEquals(properties, settings.properties());
+            String standard = adapter.toConnectionString(adapter.parse(input));
+            var restored = adapter.toJdbcConnectionSettings(standard);
+            assertEquals(url, restored.url());
+            assertEquals(properties, restored.properties());
         }
     }
     /** Verifies that neither input order allows a conflicting component to override another. */
@@ -52,6 +59,92 @@ class DbConAdaptersTest {
             assertTrue(all.contains(adapter));
         }
         assertThrows(UnsupportedOperationException.class, all::clear);
+    }
+
+    //  ● Tripous output
+    /** Checks public provider delegation, creation defaults and the actual JDBC credentials. */
+    @Test
+    void createsTripousConnections() {
+        var users = Map.of(Sqlite, "", PostgreSql, "postgres", MySql, "root", MsSql, "sa", Firebird, "SYSDBA", Oracle, "");
+        for (var type : DbServerType.values()) {
+            var provider = SqlProviders.getSqlProvider(type);
+            assertEquals(users.get(type), provider.superUser());
+            String text = provider.createConnectionString("db", "Catalog", "tester", "a;b=c");
+            String expected = type == Sqlite ? "Database=Catalog;" : "Server=db;Database=Catalog;UserId=tester;";
+            expected += "Password=\"a;b=c\";";
+            if (type == Firebird) {
+                expected += "Charset=UTF8;";
+            } else if (type == MySql) {
+                expected += "Charset=utf8mb4;";
+            }
+            assertEquals(expected, text, type.name());
+            var settings = provider.connectionStringAdapter().toJdbcConnectionSettings(text);
+            assertEquals("a;b=c", settings.properties().getProperty("password"));
+            assertFalse(settings.url().contains("a;b=c"));
+        }
+    }
+    /** Omits absent values while retaining empty credentials and quoted Unicode paths. */
+    @Test
+    void createsSqliteConnections() {
+        var adapter = DbConAdapters.get(Sqlite);
+        String path = " Δεδομένα;\"α\".db ";
+        var text = adapter.createConnectionString(null, path, null, "");
+        assertEquals("jdbc:sqlite:" + path, adapter.toJdbcConnectionSettings(text).url());
+        assertEquals("", adapter.parse(text).getValue(DbConPropType.Password));
+        assertEquals("Database=:memory:;", adapter.createConnectionString(null, ":memory:", null, null));
+        assertThrows(IllegalArgumentException.class, () -> adapter.createConnectionString(null, " ", null, null));
+    }
+    /** Preserves significant characters, escaped keywords and explicit empty values without mutating the source. */
+    @Test
+    void writesEditedOptions() {
+        var adapter = DbConAdapters.get(PostgreSql);
+        var props = adapter.parse("Host=db;UID=test;Pwd=old;A==B=;extra=One");
+        String password = "\u00a0'π\";=x\nServer=other\u0085";
+        props.setValue(DbConPropType.Password, password);
+        props.add(new DbConProp(DbConPropType.Other, "EXTRA", "One"));
+        props.add(new DbConProp(DbConPropType.Port, null, null));
+        var text = adapter.toConnectionString(props);
+        assertTrue(text.startsWith("Server=db;UserId=test;Password="));
+        assertTrue(text.endsWith(";A==B=;extra=One;"));
+        assertEquals("Host", props.get(DbConPropType.Server).keyword());
+        assertEquals(7, props.size());
+        var result = adapter.toJdbcConnectionSettings(text);
+        assertEquals(password, result.properties().getProperty("password"));
+        assertEquals("", result.properties().getProperty("A=B"));
+        assertEquals(text, adapter.toConnectionString(adapter.parse(text)));
+    }
+    /** Rejects conflicting options and malformed input without disclosing values. */
+    @Test
+    void rejectsInvalidOutput() {
+        var adapter = DbConAdapters.get(PostgreSql);
+        for (var type : List.of(DbConPropType.Password, DbConPropType.Other)) {
+            var props = new DbConProps();
+            props.add(new DbConProp(type, "Extra", "secret1"));
+            props.add(new DbConProp(type, "EXTRA", "secret2"));
+            var error = assertThrows(IllegalArgumentException.class, () -> adapter.toConnectionString(props));
+            assertFalse(error.getMessage().contains("secret"));
+        }
+        for (String key : new String[]{null, "", " leading", "trailing ", "A;B", "A\tB"}) {
+            var props = new DbConProps();
+            props.add(new DbConProp(DbConPropType.Other, key, "private"));
+            assertThrows(IllegalArgumentException.class, () -> adapter.toConnectionString(props));
+        }
+        assertThrows(IllegalArgumentException.class, () -> adapter.createConnectionString("db", "test", "u", "a\0b"));
+    }
+    /** Expands simple addresses and preserves the semantics of Oracle aliases and descriptors. */
+    @Test
+    void writesCompositeAddresses() {
+        var ms = DbConAdapters.get(MsSql);
+        String text = ms.createConnectionString("tcp:db,1433", "test", null, null);
+        assertEquals("jdbc:sqlserver://db:1433", ms.toJdbcConnectionSettings(text).url());
+        var oracle = DbConAdapters.get(Oracle);
+        assertEquals("Server=db;Port=1521;Database=test;", oracle.createConnectionString("db:1521", "test", null, null));
+        for (String source : List.of("SALES_ALIAS", "(DESCRIPTION=(ADDRESS=(HOST=db)))")) {
+            var output = oracle.createConnectionString(source, null, "u", null);
+            assertTrue(output.startsWith("Data Source="));
+            assertEquals("jdbc:oracle:thin:@" + source, oracle.toJdbcConnectionSettings(output).url());
+            assertThrows(IllegalArgumentException.class, () -> oracle.toJdbcConnectionSettings(output + "Port=1521"));
+        }
     }
 
     //  ● Server adapters

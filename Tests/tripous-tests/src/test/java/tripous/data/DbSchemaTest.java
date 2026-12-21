@@ -115,7 +115,10 @@ class DbSchemaTest {
             assertFalse(schema.isLoaded());
             schema.load();
             assertTrue(schema.isLoaded());
-            store.execSql("CREATE TABLE " + parent + " (A INTEGER NOT NULL, B INTEGER NOT NULL, PRIMARY KEY (B,A))");
+            String numbers = info.dbServerType() == DbServerType.Oracle
+                    ? "Qty NUMBER(9,0), WideNumber NUMBER(38,0)" : "Qty INTEGER";
+            store.execSql("CREATE TABLE " + parent + " (A INTEGER NOT NULL, B INTEGER NOT NULL, "
+                    + numbers + ", Code VARCHAR(30), PRIMARY KEY (B,A))");
             try {
                 store.execSql("CREATE TABLE " + child + " (X INTEGER, Y INTEGER, "
                         + "FOREIGN KEY (Y,X) REFERENCES " + parent + "(B,A))");
@@ -123,7 +126,7 @@ class DbSchemaTest {
                     store.execSql("CREATE UNIQUE INDEX " + index + " ON " + child + " (X,Y)");
                     store.execSql("CREATE VIEW " + view + " AS SELECT X,Y FROM " + child);
                     try {
-                        verifyObjects(info, schema, parent, child, view, index, sequence);
+                        verifyObjects(store, schema, parent, child, view, index, sequence);
                     } finally {
                         store.execSql("DROP VIEW " + view);
                     }
@@ -142,8 +145,9 @@ class DbSchemaTest {
         }
     }
     /** Verifies ordered key columns, optional sequences and the explicit refresh boundary. */
-    private static void verifyObjects(DbConnectionInfo info, DbSchema schema, String parent, String child,
+    private static void verifyObjects(SqlStore store, DbSchema schema, String parent, String child,
                                       String view, String index, String sequence) throws SQLException {
+        var info = schema.connectionInfo();
         var provider = info.getSqlProvider();
         if (provider.supportsGenerators()) {
             provider.createGenerator(info, sequence);
@@ -153,7 +157,17 @@ class DbSchemaTest {
             assertFalse(schema.tables().stream().anyMatch(table -> table.name().equalsIgnoreCase(parent)));
             schema.reload();
             var parentTable = item(schema.tables(), parent);
-            assertEquals(2, parentTable.columns().size());
+            assertEquals(info.dbServerType() == DbServerType.Oracle ? 5 : 4, parentTable.columns().size());
+            var expected = info.dbServerType() == DbServerType.Sqlite ? DataFieldType.Int64 : DataFieldType.Integer;
+            assertEquals(expected, store.getMetadataFieldType(item(parentTable.columns(), "Qty")));
+            assertEquals(DataFieldType.String, store.getMetadataFieldType(item(parentTable.columns(), "Code")));
+            if (info.dbServerType() == DbServerType.Oracle) {
+                var keyColumn = item(parentTable.columns(), "A");
+                assertThrows(UnsupportedOperationException.class, () -> store.getMetadataFieldType(keyColumn));
+                var wide = item(parentTable.columns(), "WideNumber");
+                assertEquals(38, wide.precision());
+                assertThrows(UnsupportedOperationException.class, () -> store.getMetadataFieldType(wide));
+            }
             assertFalse(item(parentTable.columns(), "A").isNullable());
             assertTrue(parentTable.constraints().stream().anyMatch(key -> key.constraintType() == ConstraintType.PrimaryKey
                     && key.columns().equalsIgnoreCase("B;A")));
@@ -172,7 +186,7 @@ class DbSchemaTest {
             }
         } finally {
             if (provider.supportsGenerators()) {
-                new SqlStore(info).execSql("DROP SEQUENCE " + sequence);
+                store.execSql("DROP SEQUENCE " + sequence);
             }
         }
     }

@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.Locale;
 
 /** MySQL database access through Connector/J and the standard JDBC API. */
 public final class SqlProviderMySql extends SqlProvider {
@@ -36,11 +37,39 @@ public final class SqlProviderMySql extends SqlProvider {
     public SqlProviderMySql() {
     }
 
+    //  ● Database metadata
+    /** Infers the logical type of a missing field definition from a physical column. */
+    @Override
+    DataFieldType getMetadataFieldType(DbMetaColumn column) {
+        String declaration = column.dataType().strip().toLowerCase(Locale.ROOT);
+        String type = declaration.split("[( ]", 2)[0];
+        boolean unsigned = declaration.contains(" unsigned");
+        return switch (type) {
+            case "tinyint", "smallint", "mediumint" -> DataFieldType.Integer;
+            case "int", "integer" -> unsigned ? DataFieldType.Int64 : DataFieldType.Integer;
+            case "bigint" -> unsigned ? super.getMetadataFieldType(column) : DataFieldType.Int64;
+            case "char", "varchar" -> DataFieldType.String;
+            case "float", "double", "real" -> DataFieldType.Double;
+            case "decimal", "numeric" -> column.precision() <= 28
+                    ? DataFieldType.Decimal : super.getMetadataFieldType(column);
+            case "date" -> DataFieldType.Date;
+            case "datetime", "timestamp" -> DataFieldType.DateTime;
+            case "binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob" -> DataFieldType.Blob;
+            case "tinytext", "text", "mediumtext", "longtext" -> DataFieldType.TextBlob;
+            default -> super.getMetadataFieldType(column);
+        };
+    }
+
     //  ● Properties
     /** Selects MySQL syntax during SQL scanning. */
     @Override
     public DbServerType serverType() {
         return DbServerType.MySql;
+    }
+    /** Returns the conventional administrator name. */
+    @Override
+    public String superUser() {
+        return "root";
     }
     /** Returns the Tripous strategy for integer keys. */
     @Override

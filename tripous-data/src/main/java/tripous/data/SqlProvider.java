@@ -18,8 +18,10 @@ import java.sql.SQLException;
 import java.sql.Types;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
@@ -29,6 +31,8 @@ import java.util.regex.Pattern;
 public abstract class SqlProvider {
     /** Prefix used by named parameters in Tripous SQL. */
     public static final char GlobalPrefix = ':';
+    private static final DateTimeFormatter dateFormat = DateTimeFormatter.ofPattern("uuuu-MM-dd", Locale.ROOT);
+    private static final DateTimeFormatter dateTimeFormat = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss", Locale.ROOT);
     private static final Pattern identifier = Pattern.compile("[\\p{L}_][\\p{L}\\p{Nd}_$]*");
 
     /** Driver SQL and the ordered occurrences to bind before execution. */
@@ -95,6 +99,13 @@ public abstract class SqlProvider {
     protected SqlProvider() {
     }
 
+    //  ● Database metadata
+    /** Infers the logical type of a missing field definition from a physical column. */
+    DataFieldType getMetadataFieldType(DbMetaColumn column) {
+        throw new UnsupportedOperationException("Column '" + column.name() + "' uses unsupported " + description()
+                + " type '" + column.dataType() + "' (precision " + column.precision() + ", scale " + column.scale() + ").");
+    }
+
     //  ● Properties
     /** Returns the database server type handled by this provider. */
     public abstract DbServerType serverType();
@@ -109,6 +120,16 @@ public abstract class SqlProvider {
     /** Returns the shared connection string adapter for this provider. */
     public DbConAdapter connectionStringAdapter() {
         return DbConAdapters.get(serverType());
+    }
+    /** Returns the conventional administrator name, or an empty string when unspecified. */
+    public String superUser() {
+        return "";
+    }
+
+    //  ● Connection strings
+    /** Builds Tripous text suitable for DbConnectionInfo without opening a connection. */
+    public String createConnectionString(String server, String database, String userName, String password) {
+        return connectionStringAdapter().createConnectionString(server, database, userName, password);
     }
 
     //  ● Key generation capabilities
@@ -172,6 +193,18 @@ public abstract class SqlProvider {
         }
         String end = objectEndDelimiter();
         return objectStartDelimiter() + name.replace(end, end + end) + end;
+    }
+    /** Formats a date as a quoted SQL literal independently of the current locale. */
+    public String qsDate(LocalDate value) {
+        return "'" + dateFormat.format(value) + "'";
+    }
+    /** Formats only the date using the provider's date literal syntax. */
+    public String qsDate(LocalDateTime value) {
+        return qsDate(value.toLocalDate());
+    }
+    /** Preserves the supplied clock time and discards fractional seconds without rounding. */
+    public String qsDateTime(LocalDateTime value) {
+        return "'" + dateTimeFormat.format(value) + "'";
     }
     /** Applies a positive limit to a list query without its own outer limit. */
     public String applyRowLimit(String sqlText, int rowLimit) {

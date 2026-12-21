@@ -78,6 +78,35 @@ public final class SqlProviderSqlite extends SqlProvider {
     public SqlProviderSqlite() {
     }
 
+    //  ● Database metadata
+    /** Infers the logical type of a missing field definition from a physical column. */
+    @Override
+    DataFieldType getMetadataFieldType(DbMetaColumn column) {
+        String type = column.dataType().split("\\(", 2)[0].strip().toUpperCase(Locale.ROOT);
+        if (type.contains("INT")) {
+            return DataFieldType.Int64;
+        }
+        if (type.contains("CHAR") || type.contains("CLOB") || type.contains("TEXT")) {
+            return DataFieldType.String;
+        }
+        if (type.isEmpty()) {
+            throw new UnsupportedOperationException("Column '" + column.name()
+                    + "' has no declared SQLite type. Specify its FieldDef explicitly.");
+        }
+        if (type.contains("BLOB")) {
+            return DataFieldType.Blob;
+        }
+        if (type.contains("REAL") || type.contains("FLOA") || type.contains("DOUB")) {
+            return DataFieldType.Double;
+        }
+        return switch (type) {
+            case "DATE" -> DataFieldType.Date;
+            case "DATETIME", "TIMESTAMP" -> DataFieldType.DateTime;
+            case "BOOL", "BOOLEAN" -> DataFieldType.Boolean;
+            default -> DataFieldType.Decimal;
+        };
+    }
+
     //  ● Properties
     /** Returns the SQLite server type. */
     @Override

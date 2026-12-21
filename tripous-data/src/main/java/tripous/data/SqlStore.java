@@ -111,6 +111,10 @@ public final class SqlStore {
     DbSchema schema() {
         return connectionInfo.schema();
     }
+    /** Delegates field type inference to the provider for this store. */
+    DataFieldType getMetadataFieldType(DbMetaColumn column) {
+        return provider.getMetadataFieldType(column);
+    }
 
     //  ● Transactions
     /** Opens an active transaction owned by the caller. */

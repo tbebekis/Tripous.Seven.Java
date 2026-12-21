@@ -9,6 +9,7 @@
 package tripous.data;
 
 import java.sql.SQLException;
+import java.util.Locale;
 
 /** Microsoft SQL Server database access through the standard JDBC API. */
 public final class SqlProviderMsSql extends SqlProvider {
@@ -26,11 +27,39 @@ public final class SqlProviderMsSql extends SqlProvider {
     public SqlProviderMsSql() {
     }
 
+    //  ● Database metadata
+    /** Infers the logical type of a missing field definition from a physical column. */
+    @Override
+    DataFieldType getMetadataFieldType(DbMetaColumn column) {
+        String type = column.dataType().strip().toLowerCase(Locale.ROOT);
+        return switch (type) {
+            case "tinyint", "smallint", "int", "integer" -> DataFieldType.Integer;
+            case "bigint" -> DataFieldType.Int64;
+            case "bit" -> DataFieldType.Boolean;
+            case "char", "nchar" -> DataFieldType.String;
+            case "varchar", "nvarchar" -> column.sizeInChars() < 0 ? DataFieldType.TextBlob : DataFieldType.String;
+            case "text", "ntext" -> DataFieldType.TextBlob;
+            case "float", "real" -> DataFieldType.Double;
+            case "decimal", "numeric" -> column.precision() <= 28
+                    ? DataFieldType.Decimal : super.getMetadataFieldType(column);
+            case "money", "smallmoney" -> DataFieldType.Decimal;
+            case "date" -> DataFieldType.Date;
+            case "datetime", "datetime2", "smalldatetime" -> DataFieldType.DateTime;
+            case "binary", "varbinary", "image", "timestamp", "rowversion" -> DataFieldType.Blob;
+            default -> super.getMetadataFieldType(column);
+        };
+    }
+
     //  ● Properties
     /** Selects SQL Server syntax during SQL scanning. */
     @Override
     public DbServerType serverType() {
         return DbServerType.MsSql;
+    }
+    /** Returns the conventional administrator name. */
+    @Override
+    public String superUser() {
+        return "sa";
     }
     /** Returns the product name for display. */
     @Override

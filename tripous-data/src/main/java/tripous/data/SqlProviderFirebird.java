@@ -61,11 +61,39 @@ public final class SqlProviderFirebird extends SqlProvider {
     public SqlProviderFirebird() {
     }
 
+    //  ● Database metadata
+    /** Infers the logical type of a missing field definition from a physical column. */
+    @Override
+    DataFieldType getMetadataFieldType(DbMetaColumn column) {
+        String type = column.dataType();
+        return switch (type) {
+            case "SMALLINT", "INTEGER" -> DataFieldType.Integer;
+            case "INT64", "BIGINT" -> DataFieldType.Int64;
+            case "CHAR", "VARCHAR" -> DataFieldType.String;
+            case "FLOAT", "DOUBLE", "D_FLOAT" -> DataFieldType.Double;
+            case "NUMERIC", "DECIMAL" -> column.precision() <= 28
+                    ? DataFieldType.Decimal : super.getMetadataFieldType(column);
+            case "DATE" -> DataFieldType.Date;
+            case "TIMESTAMP" -> DataFieldType.DateTime;
+            case "BLOB" -> switch (column.dataSubType()) {
+                case "TEXT" -> DataFieldType.TextBlob;
+                case "BINARY" -> DataFieldType.Blob;
+                default -> super.getMetadataFieldType(column);
+            };
+            default -> super.getMetadataFieldType(column);
+        };
+    }
+
     //  ● Properties
     /** Selects Firebird syntax during SQL scanning. */
     @Override
     public DbServerType serverType() {
         return DbServerType.Firebird;
+    }
+    /** Returns the conventional administrator name. */
+    @Override
+    public String superUser() {
+        return "SYSDBA";
     }
     /** Uses generated identity columns for integer keys. */
     @Override

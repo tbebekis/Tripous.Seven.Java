@@ -34,6 +34,19 @@ public abstract class DbConAdapter {
         }
     }
 
+    //  ● Text encoding
+    /** Quotes significant whitespace, syntax characters and control characters without exposing values in errors. */
+    private static String encodeValue(String value) {
+        if (value.indexOf(0) >= 0) {
+            throw new IllegalArgumentException("Invalid connection option syntax.");
+        }
+        if (value.chars().anyMatch(ch -> ch == ';' || ch == '=' || ch == '"' || ch == '\''
+                || Character.isISOControl(ch) || OptionReader.isSpace(ch))) {
+            return "\"" + value.replace("\"", "\"\"") + "\"";
+        }
+        return value;
+    }
+
     //  ● Construction
     /** Takes an immutable snapshot of the definitions and indexes their accepted names. */
     protected DbConAdapter(List<DbConPropDef> definitions) {
@@ -88,6 +101,50 @@ public abstract class DbConAdapter {
             return;
         }
         props.add(new DbConProp(type, key, value));
+    }
+
+    //  ● Tripous output
+    /** Builds the basic logical options for a new connection without applying editor defaults. */
+    protected DbConProps createProperties(String server, String database, String userName, String password) {
+        var props = new DbConProps();
+        props.add(new DbConProp(DbConPropType.Server, null, server));
+        props.add(new DbConProp(DbConPropType.Database, null, database));
+        props.add(new DbConProp(DbConPropType.UserId, null, userName));
+        props.add(new DbConProp(DbConPropType.Password, null, password));
+        return props;
+    }
+    /** Creates a Tripous connection string. Null options are omitted and empty values are retained. */
+    public final String createConnectionString(String server, String database, String userName, String password) {
+        return toConnectionString(createProperties(server, database, userName, password));
+    }
+    /** Uses standard names for logical options and preserves the spelling of additional driver keys. */
+    protected String outputKey(DbConProp prop) {
+        if (prop.propType() != DbConPropType.Other) {
+            return prop.propType().name();
+        }
+        String key = prop.keyword();
+        if (key == null || key.isEmpty() || OptionReader.isSpace(key.charAt(0))
+                || OptionReader.isSpace(key.charAt(key.length() - 1)) || key.indexOf(';') >= 0
+                || key.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("Invalid additional connection keyword.");
+        }
+        return key;
+    }
+    /** Writes ordered Tripous text without mutating the source. Applies the same conflict rules as parsing. */
+    public final String toConnectionString(DbConProps props) {
+        var options = new DbConProps();
+        for (var prop : props) {
+            if (prop.value() != null) {
+                String key = outputKey(prop);
+                readOption(options, keys.getOrDefault(key, DbConPropType.Other), key, prop.value());
+            }
+        }
+        var result = new StringBuilder();
+        for (var option : options) {
+            result.append(outputKey(option).replace("=", "==")).append('=')
+                    .append(encodeValue(option.value())).append(';');
+        }
+        return result.toString();
     }
 
     //  ● JDBC output

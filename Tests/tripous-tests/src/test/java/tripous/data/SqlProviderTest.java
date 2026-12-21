@@ -10,6 +10,8 @@ package tripous.data;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import tripous.SysConfig;
 
 import java.nio.file.Files;
@@ -17,6 +19,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardWatchEventKinds;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.time.LocalDateTime;
+import java.util.Locale;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -42,6 +46,36 @@ class SqlProviderTest {
         assertSame(info.getConnectionStringAdapter(), provider.connectionStringAdapter());
         assertEquals("Sqlite", provider.name());
         assertEquals("SQLite3", provider.description());
+    }
+
+    //  ● SQL literals
+    /** Verifies both date overloads and whole seconds under a Thai formatting locale. */
+    @Test
+    @ResourceLock(Resources.LOCALE)
+    void sqlDateLiteralsUseInvariantFormatting() {
+        var previous = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag("th-TH"));
+            var value = LocalDateTime.of(2026, 11, 27, 14, 5, 6, 987_000_000);
+            for (var type : DbServerType.values()) {
+                var provider = SqlProviders.getSqlProvider(type);
+                boolean oracle = type == DbServerType.Oracle;
+                String date = oracle ? "TO_DATE('2026-11-27', 'YYYY-MM-DD')" : "'2026-11-27'";
+                String dateTime = oracle ? "TO_DATE('2026-11-27 14:05:06', 'YYYY-MM-DD HH24:MI:SS')"
+                        : "'2026-11-27 14:05:06'";
+                assertEquals(date, provider.qsDate(value.toLocalDate()), type.name());
+                assertEquals(date, provider.qsDate(value), type.name());
+                assertEquals(dateTime, provider.qsDateTime(value), type.name());
+            }
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, previous);
+        }
+    }
+    /** Keeps zero seconds and the calendar year at the week-based year boundary. */
+    @Test
+    void midnightLiteral() {
+        var value = LocalDateTime.of(2021, 1, 1, 0, 0);
+        assertEquals("'2021-01-01 00:00:00'", SqlProviders.sqlite().qsDateTime(value));
     }
 
     //  ● Connections

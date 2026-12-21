@@ -12,6 +12,7 @@ import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Locale;
 
@@ -57,6 +58,38 @@ public final class SqlProviderOracle extends SqlProvider {
     public SqlProviderOracle() {
     }
 
+    //  ● Database metadata
+    /** Infers the logical type of a missing field definition from a physical column. */
+    @Override
+    DataFieldType getMetadataFieldType(DbMetaColumn column) {
+        String type = column.dataType().strip().toUpperCase(Locale.ROOT);
+        if (type.startsWith("TIMESTAMP(") && type.endsWith(")")) {
+            type = "TIMESTAMP";
+        }
+        return switch (type) {
+            case "NUMBER" -> {
+                int precision = column.precision();
+                int scale = column.scale();
+                if (scale == 0 && precision >= 1 && precision <= 9) {
+                    yield DataFieldType.Integer;
+                }
+                if (scale == 0 && precision >= 10 && precision <= 19) {
+                    yield DataFieldType.Int64;
+                }
+                if (precision >= 1 && precision <= 28 && scale >= 0 && scale <= 28) {
+                    yield DataFieldType.Decimal;
+                }
+                yield super.getMetadataFieldType(column);
+            }
+            case "BINARY_FLOAT", "BINARY_DOUBLE" -> DataFieldType.Double;
+            case "CHAR", "NCHAR", "VARCHAR2", "NVARCHAR2" -> DataFieldType.String;
+            case "CLOB", "NCLOB" -> DataFieldType.TextBlob;
+            case "RAW", "BLOB" -> DataFieldType.Blob;
+            case "DATE", "TIMESTAMP" -> DataFieldType.DateTime;
+            default -> super.getMetadataFieldType(column);
+        };
+    }
+
     //  ● Properties
     /** Selects Oracle syntax during SQL scanning. */
     @Override
@@ -87,6 +120,16 @@ public final class SqlProviderOracle extends SqlProvider {
             throw new IllegalArgumentException("An object name is required.");
         }
         return super.quoteName(name.toUpperCase(Locale.ROOT));
+    }
+    /** Uses an explicit Oracle date mask independent of the session date format. */
+    @Override
+    public String qsDate(LocalDate value) {
+        return "TO_DATE(" + super.qsDate(value) + ", 'YYYY-MM-DD')";
+    }
+    /** Uses an explicit Oracle date and time mask with a 24-hour clock. */
+    @Override
+    public String qsDateTime(LocalDateTime value) {
+        return "TO_DATE(" + super.qsDateTime(value) + ", 'YYYY-MM-DD HH24:MI:SS')";
     }
     /** Reads the UTC server timestamp without a session time zone conversion. */
     @Override

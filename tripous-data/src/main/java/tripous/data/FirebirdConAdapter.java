@@ -35,6 +35,15 @@ public final class FirebirdConAdapter extends DbConAdapter {
         return DbServerType.Firebird;
     }
 
+    //  ● Tripous output
+    /** Uses UTF8 for new Firebird connections. */
+    @Override
+    protected DbConProps createProperties(String server, String database, String userName, String password) {
+        var props = super.createProperties(server, database, userName, password);
+        props.add(new DbConProp(Charset, null, "UTF8"));
+        return props;
+    }
+
     //  ● JDBC output
     /** Preserves the leading slash of an absolute server-side database path. */
     @Override
