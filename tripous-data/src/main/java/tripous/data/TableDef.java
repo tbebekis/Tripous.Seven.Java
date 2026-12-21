@@ -125,7 +125,7 @@ public class TableDef extends BaseDef {
             throw new IllegalStateException("Key '" + name() + "." + keyField
                     + "' must be a native string or integer field without a snapshot.");
         }
-        joinProjections();
+        joinProjections(true);
         for (var detail : details) {
             detail.checkTable(names);
             String parentName = blank(detail.masterField) ? "Id" : detail.masterField;
@@ -140,7 +140,7 @@ public class TableDef extends BaseDef {
         }
     }
     /** Collects output columns in declaration order, omitting keys and snapshot sources. */
-    private Map<String, FieldDef> joinProjections() {
+    private Map<String, FieldDef> joinProjections(boolean checkFields) {
         var aliases = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         var columns = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         var snapshots = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
@@ -153,12 +153,12 @@ public class TableDef extends BaseDef {
             }
         }
         var result = new LinkedHashMap<String, FieldDef>();
-        collectJoins(this, aliases, columns, snapshots, result);
+        collectJoins(this, aliases, columns, snapshots, result, checkFields);
         return result;
     }
     /** Validates each join against its immediate parent and the entire SELECT namespace. */
     private void collectJoins(TableDef parent, Set<String> aliases, Set<String> columns,
-                              Set<String> snapshots, Map<String, FieldDef> result) {
+                              Set<String> snapshots, Map<String, FieldDef> result, boolean checkFields) {
         for (var join : parent.joins) {
             DataTableDef.validateIdentifier(join.name());
             DataTableDef.validateIdentifier(join.alias());
@@ -175,7 +175,9 @@ public class TableDef extends BaseDef {
                     && !(parent != this && join.masterField.equalsIgnoreCase(parent.keyField))) {
                 throw new IllegalStateException("Missing native join field: " + parent.alias() + "." + join.masterField);
             }
-            join.checkFields();
+            if (checkFields) {
+                join.checkFields();
+            }
             for (var field : join.fields) {
                 String source = join.alias() + "." + field.name();
                 if (!field.isNativeField() || !blank(field.snapshotOf())) {
@@ -191,7 +193,7 @@ public class TableDef extends BaseDef {
                 }
                 result.put(column, field);
             }
-            collectJoins(join, aliases, columns, snapshots, result);
+            collectJoins(join, aliases, columns, snapshots, result, checkFields);
         }
     }
     /** Uses the join alias as the default output prefix. */
@@ -230,6 +232,21 @@ public class TableDef extends BaseDef {
         return null;
     }
 
+    /** Resolves the storage class even when local descriptor validation was skipped. */
+    private static DataColumn<?> createColumn(FieldDef field, String name, boolean useDefault) {
+        var type = field.dataType() == null ? null : field.dataType().getJavaType();
+        if (type == null) {
+            throw new IllegalStateException("Unsupported data type for field '" + field.name() + "'.");
+        }
+        return createTypedColumn(field, name, type, useDefault);
+    }
+    /** Captures the column type for the optional default without an unchecked cast. */
+    private static <T> DataColumn<T> createTypedColumn(FieldDef field, String name, Class<T> type, boolean useDefault) {
+        int length = type == String.class ? field.maxLength() : -1;
+        T value = useDefault ? type.cast(field.parseDefaultValue()) : null;
+        return new DataColumn<>(name, type, field.title(), value, length);
+    }
+
     //  ● Construction
     /** Allows the same foreign table to be joined under different aliases. */
     public TableDef() {
@@ -248,6 +265,43 @@ public class TableDef extends BaseDef {
     public void updateReferences() {
         checkTopology();
         linkChildren();
+    }
+
+    //  ● Table creation
+    /** Validates the descriptor tree and builds this table. SQL and detail attachment are separate steps. */
+    public MemTable createDescriptorTable() {
+        checkDescriptor();
+        return createWorkingTable();
+    }
+    /** Builds one table from a server-validated descriptor without requiring a local lookup or locator registry. */
+    public MemTable createWorkingTable() {
+        updateReferences();
+        for (var field : fields) {
+            if (!blank(field.expression())) {
+                // TODO: Bind expressions after all local and projected columns have been added.
+                throw new UnsupportedOperationException("Column expressions are not yet supported for '"
+                        + name() + "." + field.name() + "'.");
+            }
+        }
+        var tbl = new MemTable(name());
+        try {
+            tbl.setKeyField(keyField);
+            if (!blank(masterField)) {
+                tbl.setMasterField(masterField);
+            }
+            if (!blank(detailField())) {
+                tbl.setDetailField(detailField());
+            }
+            for (var field : fields) {
+                tbl.addColumn(createColumn(field, field.name(), true));
+            }
+            joinProjections(false).forEach((column, field) -> tbl.addColumn(createColumn(field, column, false)));
+            tbl.initializeAutoInc();
+            return tbl;
+        } catch (RuntimeException | Error ex) {
+            tbl.close();
+            throw ex;
+        }
     }
 
     //  ● Lookup
@@ -304,7 +358,7 @@ public class TableDef extends BaseDef {
             return local;
         }
         checkTopology();
-        for (var entry : joinProjections().entrySet()) {
+        for (var entry : joinProjections(true).entrySet()) {
             if (columnName.equalsIgnoreCase(entry.getKey())) {
                 return entry.getValue();
             }

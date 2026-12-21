@@ -188,6 +188,87 @@ class TableDefTest {
         }
     }
 
+    //  ● Table creation
+    /** A descriptor builds one independent table with typed defaults and temporary integer keys. */
+    @Test
+    void createsDescriptorTable() {
+        var table = customer();
+        var name = table.addString("Name", 32).setDefaultValue("New").addFlags(FieldFlags.ReadOnly);
+        name.setTitleKey("CustomerName");
+        table.addBoolean("Active").setDefaultValue("true");
+        table.addDecimal("Balance").setDefaultValue("12.50");
+        table.addInteger("ExtraValue").setMaxLength(20).addFlags(FieldFlags.Extra);
+        var detail = table.addDetail("Contact", "Id", "CustomerId");
+        detail.addInt64Id("ContactId");
+        detail.addInteger("CustomerId");
+        try (var tbl = table.createDescriptorTable(); var tblDetail = detail.createDescriptorTable()) {
+            assertEquals("Customer", tbl.name());
+            assertEquals(5, tbl.columnCount());
+            assertTrue(tbl.details().tables().isEmpty());
+            assertEquals("", tbl.sqls().selectSql());
+            var colName = tbl.findColumn("Name");
+            assertEquals("CustomerName", colName.caption());
+            assertEquals(32, colName.maxLength());
+            assertFalse(colName.readOnly());
+            assertEquals(-1, tbl.findColumn("ExtraValue").maxLength());
+            var row = tbl.addNewRow();
+            assertEquals(-1, row.get("Id"));
+            assertEquals("New", row.get("Name"));
+            assertEquals(1, row.get("Active"));
+            assertEquals(new java.math.BigDecimal("12.50"), row.get("Balance"));
+            assertEquals(-2, tbl.addNewRow().get("Id"));
+            assertEquals("ContactId", tblDetail.keyField());
+            assertEquals("Id", tblDetail.masterField());
+            assertEquals("CustomerId", tblDetail.detailField());
+            assertEquals(-1L, tblDetail.addNewRow().get("ContactId"));
+        }
+    }
+    /** Projected columns follow local columns and omit foreign defaults, keys and snapshot sources. */
+    @Test
+    void buildsProjectedColumns() {
+        var table = customer();
+        table.addInteger("CountryId");
+        table.addString("Code").setSnapshotOf("C.Code");
+        var join = table.addJoin("CountryId", "Country", "C");
+        join.addIntegerId();
+        join.addString("Code");
+        join.addString("Name", 20).setAlias("CountryName").setDefaultValue("Foreign");
+        join.addJoin("Id", "Region").addString("Name");
+        try (var tbl = table.createDescriptorTable()) {
+            assertEquals(List.of("Id", "CountryId", "Code", "CountryName", "Region__Name"),
+                    tbl.columns().stream().map(DataColumn::name).toList());
+            var col = tbl.findColumn("CountryName");
+            assertEquals("C__Name", col.caption());
+            assertEquals(20, col.maxLength());
+            assertNull(col.defaultValue());
+        }
+    }
+    /** A remote client needs no local registry, even for nested join fields. */
+    @Test
+    void skipsRegistryChecksOnlyForWorkingTables() {
+        var table = customer();
+        var join = table.addJoin("Id", "Country");
+        join.addString("Name").setLookupSource("ServerOnlyCountryLookup");
+        assertThrows(IllegalStateException.class, table::createDescriptorTable);
+        table.addInteger("Code").setLocator("ServerOnlyLocator");
+        try (var tbl = table.createWorkingTable()) {
+            assertTrue(tbl.containsColumn("Country__Name"));
+            assertTrue(tbl.containsColumn("Code"));
+        }
+        join.setAlias("Customer");
+        assertThrows(IllegalStateException.class, table::createWorkingTable);
+    }
+    /** Neither construction path silently produces an ordinary column for an expression. */
+    @Test
+    void rejectsUnsupportedExpressions() {
+        var table = customer();
+        table.addInteger("NameLength").setExpression("LEN(Name)");
+        table.addString("Name");
+        var error = assertThrows(UnsupportedOperationException.class, table::createDescriptorTable);
+        assertTrue(error.getMessage().contains("Customer.NameLength"));
+        assertThrows(UnsupportedOperationException.class, table::createWorkingTable);
+    }
+
     //  ● Validation
     /** Detail relations use storage types and require noncomputed fields. */
     @Test

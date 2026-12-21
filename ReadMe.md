@@ -143,6 +143,57 @@ Each join or detail needs its own descriptor instance. The add methods and
 JSON loader establish parent links. Call `updateReferences()` after directly
 editing the descriptor lists.
 
+Call `createDescriptorTable()` to validate the definition and create a
+single `MemTable`. A client that receives a server-validated definition can
+call `createWorkingTable()` without registering the server's lookups and
+locators locally. Both methods add local fields before projected columns
+and apply defaults only to local fields. Integer keys start at -1 and
+decrease for new rows. Attach detail tables and configure SQL separately.
+Both methods currently throw `UnsupportedOperationException` for a local
+field with an expression.
+
+## Expression semantics
+
+The internal evaluator currently runs independently of table construction.
+An internal binding step resolves all column names against a table, even
+in branches that may never run. Each binding keeps its own column references
+and can share the immutable syntax tree with a different table. A failed
+attempt to bind another schema preserves the previous binding.
+
+The internal expression manager orders calculations by dependency.
+Changing a formula builds a separate plan and rejects cycles before the
+caller replaces the old plan. Each evaluation returns temporary results
+for all computed columns or just those affected by changed inputs.
+For example, given `A = X`, `B = X + 1` and `Ratio = 1.0 / (B - A)`,
+both A and B are recalculated before Ratio. No intermediate value is
+written to the row.
+
+The evaluator supports arithmetic, comparisons, SQL three-valued logic, `IS NULL`,
+`IS NOT NULL`, `LEN`, `TRIM`, `SUBSTRING`, `IIF` and `ISNULL`.
+`SUBSTRING` uses one-based positions. Text comparisons ignore case.
+
+Numeric promotion follows `Integer`, `Long`, `BigDecimal`, then `Double`.
+Integer division produces a `Double`. Remainder requires integer operands.
+Conversion to integral columns rounds ties to the nearest even integer and
+checks the range. Integer overflow and non-finite floating-point results
+raise evaluation errors. In a condition, zero is false and any other
+integer is true. Boolean fields store 0, 1 or null.
+
+The following choices differ from .NET DataColumn expressions.
+
+- Decimal addition, subtraction and multiplication are exact. Decimal
+  division uses DECIMAL128 (34 significant digits, HALF_EVEN).
+- `FALSE AND NULL` is false and `FALSE OR NULL` is null in either order.
+  `NOT NULL` is null. Use `IS NULL` to test for a missing value.
+- Division or remainder by zero fails for non-null numeric operands.
+  A null operand propagates null.
+- `IIF` evaluates only the selected branch. A null condition selects the
+  false branch. `ISNULL` evaluates its fallback only if needed. Syntax is
+  checked throughout the expression, including branches that are skipped.
+
+For example, `IIF(Quantity <> 0, Amount / Quantity, 0)` returns zero for
+zero or null quantity without attempting division.
+
 ## Registering lookups and locators
 
 Register shared definitions during application startup. Lookups and locators
