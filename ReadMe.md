@@ -573,6 +573,17 @@ can edit a God account, which must stay active and retain its level.
 Profile saves reject unknown bits in `UserLevelId`. Zero and combinations
 of declared flags remain valid subject to the God restrictions.
 
+The `SysAppUsers` list displays all 64 current masks in ascending flag
+order. For example, 6 displays as `User, Admin`. The `UserLevel` text
+filter defaults to `Contains`, so both `Admin` and `Adm` match this
+profile. Use `Equal` with `Admin` to match only level 4.
+
+The default `UserLevelLookupSource` offers the 32 combinations without
+God and God alone. A stored combination such as `Admin, God` (4100)
+has no matching choice. Editors must preserve the stored value when
+changing other fields. Registration supports up to ten distinct single
+bits to bound the number of SQL CASE branches.
+
 ## Reading and appending system log entries
 
 Use `SystemDefs.registerSysLogModule("Main")` to register the administrative

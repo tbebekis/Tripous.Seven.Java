@@ -9,6 +9,7 @@
 package tripous.data;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -19,7 +20,9 @@ import tripous.UserLevel;
 
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
@@ -274,11 +277,125 @@ class SysAppUserDataModuleTest {
         }
     }
 
+    //  ● User level combinations
+    /** Counts distinct bits only and checks both sides of the registration limit. */
+    @Test
+    void limitsIndividualFlags() {
+        var declarations = new ArrayList<UserLevelLookupSource.Level>();
+        for (int i = 9; i >= 0; i--) {
+            declarations.add(new UserLevelLookupSource.Level(1 << i, "Flag" + i));
+        }
+        declarations.add(new UserLevelLookupSource.Level(0, "None"));
+        declarations.add(new UserLevelLookupSource.Level(1, "Alias"));
+        declarations.add(new UserLevelLookupSource.Level(3, "Composite"));
+        var levels = UserLevelLookupSource.buildLevels(declarations);
+        assertEquals(1024, levels.size());
+        assertEquals("Flag0, Flag1", levels.get(3).text());
+        assertEquals(1023, levels.getLast().value());
+        declarations.add(new UserLevelLookupSource.Level(4096, "God"));
+        assertThrows(IllegalStateException.class, () -> UserLevelLookupSource.buildLevels(declarations));
+    }
+    /** Builds expected labels independently and stores one profile for each possible mask. */
+    private void checkLevelLabels(SqlStore store) throws SQLException {
+        var expected = new LinkedHashMap<String, String>();
+        var choices = new ArrayList<LookupItem>();
+        var lookup = DataRegistry.lookups().get("UserLevel").create();
+        assertInstanceOf(UserLevelLookupSource.class, lookup);
+        try (var transaction = store.beginTransactionContext()) {
+            for (int mask = 0; mask <= 0x110F; mask++) {
+                if ((mask & ~0x110F) != 0) {
+                    continue;
+                }
+                var names = new ArrayList<String>();
+                for (var level : UserLevel.values()) {
+                    if ((level.value() & mask) != 0) {
+                        names.add(level.name());
+                    }
+                }
+                String label = mask == 0 ? "None" : String.join(", ", names);
+                String id = "U" + mask;
+                expected.put(id, label);
+                if (mask <= 4096) {
+                    choices.add(new LookupItem(mask, label));
+                } else {
+                    assertNull(lookup.findItem(mask));
+                }
+                store.execSql(transaction, "insert into " + DbConfig.sysAppUserTableName()
+                        + " (Id, UserName, FullName, UserLevelId, Password, Salt)"
+                        + " values (:Id, :UserName, 'Profile', :UserLevelId, 'dummy', 'salt')",
+                        new SqlParams().add("Id", id).add("UserName", id).add("UserLevelId", mask));
+            }
+            transaction.commit();
+        }
+        assertEquals(33, choices.size());
+        var items = lookup.getList();
+        assertEquals(choices, items);
+        lookup.clearList();
+        lookup.reload();
+        assertSame(items, lookup.getList());
+        assertEquals(choices, items);
+        try (var module = definition.create(admin)) {
+            var select = definition.selectList().get("Default");
+            module.listSelect(select);
+            assertEquals(64, module.listTable().rowCount());
+            for (var row : module.listTable().rows()) {
+                assertEquals(expected.remove(row.get("Id")), row.get("UserLevel"));
+            }
+            assertTrue(expected.isEmpty());
+            assertEquals(ConditionOp.Contains, select.filterDefs().get("UserLevel").conditionOp());
+            var filters = new JsonSelectFilters();
+            var filter = new JsonSelectFilter();
+            filter.setName("UserLevel");
+            filters.add(filter);
+            for (String value : List.of("Admin", "Adm")) {
+                filter.setValue(value);
+                assertEquals(32, module.jsonSelectList("Default", filters).table().rows().size());
+            }
+            filter.setConditionOp("Equal");
+            filter.setValue("Admin");
+            var rows = module.jsonSelectList("Default", filters).table().rows();
+            assertEquals(1, rows.size());
+            assertTrue(Arrays.asList(rows.getFirst().data()).contains("U4"));
+        }
+    }
+    /** Preserves the stored mask across local and JSON edits even when the lookup omits it. */
+    private void checkLevelEdits() throws SQLException {
+        var god = actor("U4096", UserLevel.God, true);
+        for (int mask : new int[]{6, 4096, 4100}) {
+            String id = "U" + mask;
+            try (var module = definition.create(god); var server = definition.create(god);
+                 var reloaded = definition.create(god)) {
+                assertTrue(module.edit(id));
+                module.currentRow().set("Phone", "123");
+                module.commit(true);
+                assertEquals(mask, module.currentRow().get("UserLevelId"));
+                assertTrue(module.edit(id));
+                module.currentRow().set("Phone", "456");
+                server.jsonCommit(new JsonDataModule(module));
+                assertTrue(reloaded.edit(id));
+                assertEquals("456", reloaded.currentRow().get("Phone"));
+                assertEquals(mask, reloaded.currentRow().get("UserLevelId"));
+                reloaded.currentRow().set("UserLevelId", mask == 6 ? 4100 : 6);
+                assertThrows(SecurityException.class, () -> reloaded.commit(true));
+            }
+        }
+    }
+
     //  ● Providers
     /** Exercises local and remote edits on the actual system schema. */
     @ParameterizedTest
     @EnumSource(DbServerType.class)
     void updatesProfiles(DbServerType type, @TempDir Path directory) throws SQLException {
+        runProfiles(type, directory, false);
+    }
+    /** Exercises the level projection, lookup, filtering and profile protections on each provider. */
+    @ParameterizedTest
+    @EnumSource(DbServerType.class)
+    void displaysUserLevels(DbServerType type, @TempDir Path directory) throws SQLException {
+        runProfiles(type, directory, true);
+    }
+    /** Installs isolated tables for one profile scenario. */
+    private void runProfiles(DbServerType type, Path directory, boolean combinations) throws SQLException {
         String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 10).toUpperCase(Locale.ROOT);
         var info = new DbConnectionInfo();
         info.setName("SystemDefs" + suffix);
@@ -298,11 +415,16 @@ class SysAppUserDataModuleTest {
         var store = new SqlStore(info);
         try (var appUsers = new TestTable(store, SystemSchemaVersion1.createAppUserTable());
                 var languages = new TestTable(store, SystemSchemaVersion1.createLanguageTable())) {
-            seed(store);
             assertNull(DataRegistry.lookups().find("UserLevel"));
             assertNull(DataRegistry.lookups().find("AppUserCulture"));
             definition = SystemDefs.registerAppUsersModule(info.name());
             DbConfig.setAllowUpdatingTableSchema(true);
+            if (combinations) {
+                checkLevelLabels(store);
+                checkLevelEdits();
+                return;
+            }
+            seed(store);
             checkRegistration();
             checkLocal(store);
             checkActivation();
