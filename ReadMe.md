@@ -1564,6 +1564,39 @@ The `Log` prefix reduces the risk of conflicts with reserved SQL words across
 providers. `LogTime` stores a UTC timestamp in `yyyy-MM-dd HH:mm:ss.SSS` format.
 Creating the table does not enable database logging.
 
+### Sending log entries to the database
+
+Add the optional Maven dependency `tripous:tripous-data-logging` using the
+same version as the other Tripous modules. Modular applications declare
+`requires tripous.data.logging;`. Import `tripous.data.logging.DbLogListener`
+and `tripous.logging.Logger`. The two underlying libraries remain independent.
+
+```java
+Logger.initialize();
+// Register the connection and install the system schema before subscribing.
+var database = new DbLogListener("Main");
+database.register();
+try {
+    Logger.info("Application started");
+    // Run the application.
+} finally {
+    database.unregister();
+    Logger.flush();
+}
+```
+
+The no-argument constructor uses the default connection. Both constructors
+leave registration to the application. The listener has a private writer
+definition and works without a registered `SysLog` reader. The reader's
+administrator access policy is unchanged.
+
+Each delivery opens a fresh `SysLogDataModule` on the logger worker and
+appends one entry in its own transaction. The listener uses UTC for the
+date fields and stores `LogRecord.messageFull()` in `LogMessage`, including
+properties and exception diagnostics. A failed delivery leaves other
+listeners active. A file listener can record the same events when the
+database is unavailable.
+
 ## Describing SELECT output
 
 Use `SqlStore.getSelectSqlSchema` to inspect the columns returned by a SELECT.
@@ -1676,7 +1709,8 @@ The standard `mvn verify` does not require a display.
 
 ## Data module and select view integration tests
 
-`SysLogDataModuleTest.writesAndReadsLog`, `SystemDefsTest.runsSystemModules`,
+`DbLogListenerTest.deliversEntries`, `SysLogDataModuleTest.writesAndReadsLog`,
+`SystemDefsTest.runsSystemModules`,
 `SelectViewTest.executesView`,
 `DataModuleSchemaTest.completesAndLoadsStocks`,
 `DataModuleListTest.selectsAndSavesList`,
