@@ -336,6 +336,46 @@ Call `checkDescriptor()` to require both SELECT and FROM.
 the composed statement as `Text` alongside the descriptor identity. Parsing
 that text restores the combined condition in `where()` and clears `whereUser()`.
 
+## Business codes and number series
+
+Register a provider using the `Code` of its series in `SYS_NUMBER_SERIES`.
+Registration keeps the name in memory. The database row holds the pattern,
+reset period and next number. Use `addOrUpdateCodeProvider` to reuse an
+existing definition without changing its spelling or settings.
+
+```java
+DataRegistry.addCodeProvider("ORDERS");
+var entry = new CodeProviderEntry("SO-{YYYY}-{XXX}-{XXX}", ResetPeriod.Year);
+var date = LocalDate.of(2026, 5, 18);
+String marker = entry.getResetValue(date);  // 2026
+String code = entry.format(date, 123);       // SO-2026-000-123
+```
+
+`CodeProviderEntry` validates the pattern once. Each group of uppercase X
+characters in braces consumes consecutive digits of one zero-padded number.
+The number must be positive and fit the total width returned by
+`numericDigits()`. Text outside braces is literal. Unknown tokens and
+unmatched braces are rejected.
+
+Use `ResetPeriod.fromValue(id)` to read a stored `ResetPeriodId`. Every
+period except `None` requires a year token, either `{YYYY}` or `{YY}`.
+The table shows the other required tokens and markers for 18 May 2026.
+
+| ID | Period | Additional tokens | Reset marker |
+|---:|---|---|---|
+| 0 | None | None | Empty string |
+| 1 | Year | None | 2026 |
+| 2 | Semester | `{S}` | 2026-S1 |
+| 3 | Quarter | `{Q}` | 2026-Q2 |
+| 4 | Month | `{MM}` | 2026-05 |
+| 5 | Week | `{WW}` | 2026-W21 |
+| 6 | Day | `{MM}` and `{DD}` | 2026-05-18 |
+
+For weekly resets both year tokens use the ISO week-based year. For example,
+31 December 2018 and 1 January 2019 share the marker `2019-W01`.
+Formatting never reserves a number or updates the series. Reservation and
+rollback belong to the future DataModule commit transaction.
+
 ## Registering named SELECT statements
 
 `SelectDefs` holds named queries in registration order. A `SelectDef` describes

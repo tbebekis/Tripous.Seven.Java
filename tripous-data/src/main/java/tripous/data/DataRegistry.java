@@ -13,6 +13,7 @@ import tripous.DefList;
 /** Application-wide registry of declarative data definitions. */
 public final class DataRegistry {
     private static final DefList<ConfigPropertyDef> configProperties = new DefList<>(ConfigPropertyDef.class);
+    private static final DefList<CodeProviderDef> codeProviders = new DefList<>(CodeProviderDef.class);
     private static final DefList<LookupDef> lookups = new DefList<>(LookupDef.class);
     private static final DefList<LocatorDef> locators = new DefList<>(LocatorDef.class);
 
@@ -41,6 +42,25 @@ public final class DataRegistry {
         definition.setName(name);
         configProperties.add(definition);
         return definition;
+    }
+
+    //  ● Code providers
+    /** Returns the live collection of named business code providers. */
+    public static DefList<CodeProviderDef> codeProviders() {
+        return codeProviders;
+    }
+    /** Registers a new provider and rejects duplicate names regardless of case. */
+    public static CodeProviderDef addCodeProvider(String name) {
+        checkName(name, "code provider");
+        var definition = new CodeProviderDef();
+        definition.setName(name);
+        codeProviders.add(definition);
+        return definition;
+    }
+    /** Returns the existing provider unchanged or registers a new one. */
+    public static CodeProviderDef addOrUpdateCodeProvider(String name) {
+        checkName(name, "code provider");
+        return codeProviders.findOrAdd(name);
     }
 
     //  ● Lookups
