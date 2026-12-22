@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.StringJoiner;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
 
@@ -539,6 +540,39 @@ public abstract class SqlProvider {
         if (name == null || !identifier.matcher(name).matches()) {
             throw new IllegalArgumentException("Invalid database identifier: " + name);
         }
+    }
+    /** Builds a projected key lookup using trusted provider hints and validated identifiers. */
+    protected final String buildRowsForUpdateSql(String tableName, String keyFieldName, List<String> fieldNames,
+            int parameterCount, boolean quoteIdentifiers, String tableHint, String lockClause) {
+        checkIdentifier(tableName);
+        checkIdentifier(keyFieldName);
+        Objects.requireNonNull(fieldNames, "fieldNames");
+        if (fieldNames.isEmpty()) {
+            throw new IllegalArgumentException("At least one field is required.");
+        }
+        if (parameterCount <= 0) {
+            throw new IllegalArgumentException("The parameter count must be positive.");
+        }
+        var fields = new StringJoiner(", ");
+        for (String field : fieldNames) {
+            checkIdentifier(field);
+            fields.add(quoteIdentifiers ? quoteName(field) : field);
+        }
+        String table = quoteIdentifiers ? quoteName(tableName) : tableName;
+        String key = quoteIdentifiers ? quoteName(keyFieldName) : keyFieldName;
+        var parameters = new StringJoiner(", ");
+        for (int i = 0; i < parameterCount; i++) {
+            parameters.add(GlobalPrefix + "Key" + i);
+        }
+        return "SELECT " + fields + " FROM " + table + tableHint + " WHERE " + key + " IN (" + parameters + ")" + lockClause;
+    }
+    /**
+     * Selects fields by unique keys in the caller's transaction. Bind one parameter per key, named Key0, Key1 and so on.
+     * SQLite uses a plain SELECT and provides no row lock.
+     */
+    public String selectRowsForUpdateSql(String tableName, String keyFieldName, List<String> fieldNames,
+            int parameterCount) {
+        throw new UnsupportedOperationException("Selecting rows for update is unavailable for " + name() + ".");
     }
     /** Applies the dialect's identifier convention consistently to the read and update. */
     String lockingName(String name) {

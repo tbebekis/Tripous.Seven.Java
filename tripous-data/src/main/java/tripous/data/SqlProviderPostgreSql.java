@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.EnumSet;
+import java.util.List;
 
 /** PostgreSQL database access through the standard JDBC API. */
 public final class SqlProviderPostgreSql extends SqlProvider {
@@ -176,6 +177,13 @@ public final class SqlProviderPostgreSql extends SqlProvider {
     @Override
     public String viewExistsSql() {
         return "SELECT relname FROM pg_catalog.pg_class WHERE oid = pg_catalog.to_regclass(:ViewName) AND relkind IN ('v', 'm')";
+    }
+    /** Locks matching rows and returns only the requested fields. */
+    @Override
+    public String selectRowsForUpdateSql(String tableName, String keyFieldName, List<String> fieldNames,
+            int parameterCount) {
+        return buildRowsForUpdateSql(tableName, keyFieldName, fieldNames, parameterCount,
+                false, "", " FOR UPDATE");
     }
     /** Locks the selected row until the transaction ends. */
     @Override

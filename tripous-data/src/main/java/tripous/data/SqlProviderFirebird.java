@@ -11,6 +11,7 @@ package tripous.data;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -135,6 +136,13 @@ public final class SqlProviderFirebird extends SqlProvider {
     public String viewExistsSql() {
         return "SELECT RDB$RELATION_NAME FROM RDB$RELATIONS "
                 + "WHERE RDB$RELATION_NAME = UPPER(:ViewName) AND RDB$VIEW_BLR IS NOT NULL";
+    }
+    /** Locks matching rows and returns only the requested fields. */
+    @Override
+    public String selectRowsForUpdateSql(String tableName, String keyFieldName, List<String> fieldNames,
+            int parameterCount) {
+        return buildRowsForUpdateSql(tableName, keyFieldName, fieldNames, parameterCount,
+                true, "", " WITH LOCK");
     }
     /** Locks the selected row for update. */
     @Override

@@ -21,6 +21,7 @@ import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -210,6 +211,13 @@ public final class SqlProviderSqlite extends SqlProvider {
     }
 
     //  ● Locking
+    /** Reads the requested fields without changing the SQLite transaction mode or locking rows. */
+    @Override
+    public String selectRowsForUpdateSql(String tableName, String keyFieldName, List<String> fieldNames,
+            int parameterCount) {
+        return buildRowsForUpdateSql(tableName, keyFieldName, fieldNames, parameterCount,
+                true, "", "");
+    }
     /**
      * SQLite serializes writers at the database level. This SELECT takes no row lock.
      * With deferred transactions two readers can see the same value before either writes.

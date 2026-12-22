@@ -10,6 +10,7 @@ package tripous.data;
 
 import java.sql.SQLException;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Locale;
 
 /** Microsoft SQL Server database access through the standard JDBC API. */
@@ -122,6 +123,13 @@ public final class SqlProviderMsSql extends SqlProvider {
     @Override
     String lockingName(String name) {
         return quoteName(name);
+    }
+    /** Locks matching rows and returns only the requested fields. */
+    @Override
+    public String selectRowsForUpdateSql(String tableName, String keyFieldName, List<String> fieldNames,
+            int parameterCount) {
+        return buildRowsForUpdateSql(tableName, keyFieldName, fieldNames, parameterCount,
+                true, " WITH (UPDLOCK, ROWLOCK)", "");
     }
     /** Returns the MsSql query for reading a row for update. */
     @Override

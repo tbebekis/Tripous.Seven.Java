@@ -125,6 +125,35 @@ standard names, keeps additional driver options and preserves opaque Oracle
 sources as `Data Source`. Null values are omitted and empty strings are kept.
 The output can contain credentials. Keep it out of logs.
 
+## Reading several rows for update
+
+`SqlProvider.selectRowsForUpdateSql()` builds a query for a nonempty
+list of fields and a positive number of keys. Bind `Key0`, `Key1` and so
+on with `SqlParams`. Include the key in the projection to match results
+by value. The database can return rows in any order and omit missing keys.
+
+```java
+String sql = info.getSqlProvider().selectRowsForUpdateSql(
+        "Detail", "Id", List.of("Id", "ParentId"), 2);
+var params = new SqlParams().add("Key0", 10).add("Key1", 20);
+try (var transaction = store.beginTransactionContext()) {
+    try (var tbl = store.select(transaction, sql, params)) {
+        // Check the returned rows and perform related writes in this transaction.
+    }
+    transaction.commit();
+}
+```
+
+SQL Server uses `UPDLOCK, ROWLOCK`, Firebird uses `WITH LOCK`, and
+PostgreSQL, MySQL and Oracle use `FOR UPDATE`. A competing writer may
+wait or receive a conflict. Finish the transaction to release its locks.
+
+SQLite uses a plain SELECT and keeps the configured transaction mode.
+A deferred read takes no row lock. Another connection can start writing
+before the reader attempts its own update. If upgrading the read fails
+with `SQLITE_BUSY` or `SQLITE_BUSY_SNAPSHOT`, roll back before retrying
+the whole operation.
+
 ## Declaring a module field
 
 `FieldDef` describes a field used by a data module. Use `DataFieldDef` for

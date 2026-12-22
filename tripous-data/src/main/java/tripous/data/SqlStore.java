@@ -271,6 +271,10 @@ public final class SqlStore {
             default -> throw new IllegalStateException("Unsupported server timestamp type: " + value.getClass());
         };
     }
+    /** Delegates the projected key lookup to the current provider. */
+    String selectRowsForUpdateSql(String tableName, String keyFieldName, List<String> fieldNames, int parameterCount) {
+        return provider.selectRowsForUpdateSql(tableName, keyFieldName, fieldNames, parameterCount);
+    }
     /** Builds the provider-specific locking read for a row updated in the same transaction. */
     String selectForUpdateSql(String tableName, String fieldName) {
         return provider.selectForUpdateSql(tableName, fieldName);
