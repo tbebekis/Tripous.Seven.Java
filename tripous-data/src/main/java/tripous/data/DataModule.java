@@ -329,6 +329,13 @@ public class DataModule implements IDataModule, AutoCloseable {
             default -> throw new TripousRuntimeException(result.exception());
         }
     }
+    /** Checks the selected parent before creating a detail row for a local or JSON request. */
+    private DataRow addDetailRow(MemTable tbl) {
+        if (!canAddDetailLine(tbl)) {
+            throw new IllegalStateException("A detail line cannot be added for the current parent row.");
+        }
+        return tbl.addNewRow();
+    }
     /** Executes a local operation on the calling thread and reports its outcome through the stage. */
     private static <T> CompletionStage<T> completeLocal(Callable<T> operation) {
         try {
@@ -602,12 +609,7 @@ public class DataModule implements IDataModule, AutoCloseable {
     /** Adds a row through the table's normal default and notification sequence. */
     @Override
     public final CompletionStage<DataRow> addDetailAsync(MemTable tbl) {
-        return completeLocal(() -> {
-            if (!canAddDetailLine(tbl)) {
-                throw new IllegalStateException("A detail line cannot be added for the current parent row.");
-            }
-            return tbl.addNewRow();
-        });
+        return completeLocal(() -> addDetailRow(tbl));
     }
     /** Deletes the requested item through the local module. */
     @Override
@@ -1075,7 +1077,7 @@ public class DataModule implements IDataModule, AutoCloseable {
                 throw new IllegalArgumentException("The parent row was not found in the working tree.");
             }
             selectPacketRow(tblMaster, parent);
-            row = tblTarget.addNewRow();
+            row = addDetailRow(tblTarget);
         }
         try (var tblResult = tblTarget.clone()) {
             tblResult.importRow(row);
@@ -1248,7 +1250,7 @@ public class DataModule implements IDataModule, AutoCloseable {
         }
     }
     /**
-     * Inserts matching main-table fields from a separate source without modifying its rows.
+     * Inserts matching main-table fields from a source outside the item tree without modifying its rows.
      * Row versions are generated locally. Manual codes do not advance the configured series,
      * so the caller must keep them distinct from generated codes.
      */
@@ -1257,8 +1259,8 @@ public class DataModule implements IDataModule, AutoCloseable {
         if (!isInitialized()) {
             throw new IllegalStateException("The data module must be initialized.");
         }
-        if (tblSource == tblItem) {
-            throw new IllegalArgumentException("The source table must be separate from the item table.");
+        if (tblItem.getTreeAsFlatList().stream().anyMatch(tbl -> tbl == tblSource)) {
+            throw new IllegalArgumentException("The source table must be outside the item tree.");
         }
         var rows = List.copyOf(tblSource.rows());
         if (rows.isEmpty()) {

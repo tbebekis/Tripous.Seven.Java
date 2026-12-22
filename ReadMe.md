@@ -293,9 +293,13 @@ completes normally. Inspect the local module's `lastTableSetResult()` for
 stages exceptionally. Filter discovery through `getListFilterDefinitions(select)`
 is synchronous and can throw `SQLException` when reading database metadata.
 
-The local `addDetailAsync(tbl)` requires a current, non-deleted row in the
-immediate master. Override `canAddDetailLine(tbl)` to check additional
-conditions. The new row receives its usual detail defaults and parent key.
+Both `addDetailAsync(tbl)` and `jsonGetRowDefaults()` call
+`canAddDetailLine(tbl)` before creating a detail row. The default check
+requires a current, non-deleted row in the immediate master. For JSON
+requests the module selects the requested parent and its ancestors first.
+Override this method to control when a user can add a line. Enforce
+mandatory business rules in `checkCanCommit(reselect)` as well, since
+clients can submit rows without requesting defaults.
 
 ## Loading and editing a DataModule list
 
@@ -708,7 +712,10 @@ steps. The module keeps `isCommitting()` true throughout the run. Transaction
 hooks remain active. The single-item `committing` and `committed` hooks
 do not run. Use the returned `BatchCommitResult` for progress and failures.
 
-Use `module.batchInsert(tblSource)` to import rows from a separate table.
+Use `module.batchInsert(tblSource)` to import rows from outside the item
+tree. Each insert clears the tree, so the module rejects its own item
+table and every descendant, even when empty. Use an independent copy
+to import rows from a detail.
 Each iteration calls `insert()` and copies matching main-table fields by
 name, ignoring case. The source retains its values and row states. Extra,
 calculated, `NoInsertUpdate` and row version fields are excluded. Mapped

@@ -267,6 +267,37 @@ class DataModuleBatchTest {
             assertEquals(0, count(items));
         }
     }
+    /** Rejects a populated detail and an empty descendant without disturbing pending edits. */
+    @Test
+    void rejectsItemTreeSources() throws SQLException {
+        createLocalTable();
+        var line = definition.table().addDetail(lines, "Id", "OrderId");
+        line.addStringId();
+        line.addString("OrderId", 40);
+        line.addString("Caption", 40);
+        var part = line.addDetail("Parts", "Id", "LineId");
+        part.addStringId();
+        part.addString("LineId", 40);
+        try (var module = definition.create()) {
+            module.insert();
+            var item = module.currentRow();
+            var tblLines = module.getTable(lines);
+            var tblParts = module.getTable("Parts");
+            var row = tblLines.addNewRow();
+            row.set("Caption", "Pending");
+            assertThrows(IllegalArgumentException.class, () -> module.batchInsert(tblParts));
+            assertThrows(IllegalArgumentException.class, () -> module.batchInsert(tblLines));
+            assertSame(item, module.currentRow());
+            assertSame(row, tblLines.currentRow());
+            assertEquals("Pending", row.get("Caption"));
+            assertEquals(DataRowState.Added, row.state());
+            assertEquals(DataMode.Insert, module.state());
+            assertEquals(0, count(items));
+            try (var tblIndependent = tblLines.clone()) {
+                assertEquals(BatchCommitStatus.Success, module.batchInsert(tblIndependent).status());
+            }
+        }
+    }
     /** An existing edit survives the first insert check. */
     @Test
     void preservesUnsavedItem() throws SQLException {

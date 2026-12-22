@@ -180,6 +180,56 @@ class DataModuleAsyncTest {
         }
     }
 
+    //  ● Detail requests
+    /** Local and JSON requests check the selected address before creating a phone row. */
+    @Test
+    void checksSelectedParentBeforeDetailDefaults() throws SQLException {
+        class PhoneModule extends DataModule {
+            int checks;
+            int defaults;
+
+            //  ● Application hooks
+            /** Requires a city on the selected address. */
+            @Override
+            public boolean canAddDetailLine(MemTable tblDetail) {
+                checks++;
+                return super.canAddDetailLine(tblDetail) && !tblDetail.master().currentRow().isNullOrEmpty("City");
+            }
+            /** Records whether a phone row reached default assignment. */
+            @Override
+            protected void setDefaultValues(MemTable tbl, DataRow row) {
+                if (tbl.name().equals("Phone")) {
+                    defaults++;
+                }
+            }
+        }
+        try (var client = new PhoneModule(); var denied = new PhoneModule(); var allowed = new PhoneModule()) {
+            client.initialize(definition);
+            client.insert();
+            var tblAddress = client.getTable("Address");
+            var first = tblAddress.addNewRow();
+            first.set("City", "Athens");
+            var second = tblAddress.addNewRow();
+            assertInstanceOf(IllegalStateException.class, failure(client.addDetailAsync(client.getTable("Phone"))));
+            assertEquals(1, client.checks);
+            assertEquals(0, client.defaults);
+            var packet = client.jsonInitialize();
+            denied.initialize(definition);
+            String secondId = (String) second.get("Id");
+            assertThrows(IllegalStateException.class, () -> denied.jsonGetRowDefaults("Phone", secondId, packet));
+            assertEquals(secondId, denied.getTable("Address").currentRow().get("Id"));
+            assertEquals(1, denied.checks);
+            assertEquals(0, denied.defaults);
+            assertEquals(0, denied.getTable("Phone").rowCount());
+            allowed.initialize(definition);
+            String firstId = (String) first.get("Id");
+            var result = allowed.jsonGetRowDefaults("Phone", firstId, packet);
+            assertEquals(firstId, result.rows().getFirst().data()[1]);
+            assertEquals(1, allowed.checks);
+            assertEquals(1, allowed.defaults);
+        }
+    }
+
     //  ● Failure reporting
     /** Checked and unchecked errors travel through the stage with the original exception intact. */
     @Test
