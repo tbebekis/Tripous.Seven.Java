@@ -45,6 +45,7 @@ class TableSetLoadTest {
         tblLines.addColumn(new DataColumn<>("OrderId", String.class));
         tblLines.sqls().setSelectSql("select OrderId, Id from OrderLine order by Id");
         tblItem.details().add(tblLines, tblItem.findColumn("Id"), tblLines.findColumn("OrderId"));
+        tblItem.setDetailsActive(true);
         set = new TableSet(store, tblList, tblItem);
     }
     /** Closes the work tables after each query scenario. */

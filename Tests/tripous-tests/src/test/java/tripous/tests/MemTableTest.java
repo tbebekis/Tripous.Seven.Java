@@ -47,6 +47,7 @@ class MemTableTest {
             var alexContact = tblContacts.loadRow(2L);
 
             tblCustomers.details().add(tblContacts, colId, colCustomerId);
+            tblCustomers.setDetailsActive(true);
             assertEquals(List.of(tblContacts), tblCustomers.details().tables());
             assertEquals(List.of(danaContact), tblContacts.dataView().rows());
 
@@ -117,6 +118,7 @@ class MemTableTest {
             assertEquals("companyId", tblLines.masterField());
             assertEquals("CompanyId", tblLines.detailField());
             tblOrders.details().add(tblLines);
+            tblOrders.setDetailsActive(true);
 
             tblOrders.setCurrentRow(first);
             assertEquals(List.of(firstLine), tblLines.dataView().rows());
@@ -208,6 +210,7 @@ class MemTableTest {
             var secondOrderLot = tblLots.loadRow(21L);
             tblOrders.details().add(tblLines, colOrderId, colLineOrderId);
             tblLines.details().add(tblLots, colLineId, colLotLineId);
+            tblOrders.setDetailsActive(true);
 
             tblOrders.setCurrentRow(firstOrder);
             tblLines.setCurrentRow(firstLine);
@@ -307,6 +310,7 @@ class MemTableTest {
             var hidden = tblLots.loadRow(21L, "Original");
             tblOrders.details().add(tblLines, colOrderId, colLineOrderId);
             tblLines.details().add(tblLots, colLineId, colLotLineId);
+            tblOrders.setDetailsActive(true);
             tblOrders.setCurrentRow(order);
             assertEquals(List.of(visible), tblLots.dataView().rows());
 
@@ -367,6 +371,7 @@ class MemTableTest {
                 phases.add("changed");
             });
 
+            tblOldMaster.setDetailsActive(true);
             tblOldMaster.details().add(tblDetails, colOldId, colParentId);
             assertEquals(List.of(first), view.rows());
             assertTrue(tblOldMaster.details().remove(tblDetails));
@@ -377,6 +382,7 @@ class MemTableTest {
             assertEquals(List.of(first, second, third), view.rows());
 
             tblNewMaster.setCurrentRow(newFirst);
+            tblNewMaster.setDetailsActive(true);
             tblNewMaster.details().add(tblDetails, colNewId, colParentId);
             assertSame(tblNewMaster, tblDetails.master());
             assertEquals(List.of(second), view.rows());
@@ -400,6 +406,7 @@ class MemTableTest {
             var order = tblOrders.loadRow(1L);
             var line = tblLines.loadRow(1L);
             tblOrders.details().add(tblLines, colId, colOrderId);
+            tblOrders.setDetailsActive(true);
 
             assertTrue(tblOrders.deleteRow(order));
             assertEquals(List.of(line), tblLines.rows());
@@ -427,6 +434,7 @@ class MemTableTest {
             var hiddenLot = tblLots.loadRow(21L);
             tblOrders.details().add(tblLines, colOrderId, colLineOrderId);
             tblLines.details().add(tblLots, colLineId, colLotLineId);
+            tblOrders.setDetailsActive(true);
             tblOrders.setCurrentRow(visibleOrder);
             tblLines.dataView().filter(row -> row == visibleLine);
             assertEquals(List.of(visibleLine), tblLines.dataView().rows());
@@ -568,6 +576,7 @@ class MemTableTest {
             tblDetail.setMasterFields(List.of("Id", "Tenant"));
             tblDetail.setDetailFields(List.of("ParentId", "Tenant"));
 
+            tblRoot.setDetailsActive(true);
             assertThrows(IllegalArgumentException.class, () -> tblRoot.details().add(tblDetail));
             assertNull(tblDetail.master());
 
@@ -630,6 +639,7 @@ class MemTableTest {
             var leaf = tblLeaf.loadRow(1L);
             tblRoot.details().add(tblChild, colRoot, colChild);
             tblChild.details().add(tblLeaf, colChild, colLeaf);
+            tblRoot.setDetailsActive(true);
             tblChild.dataView().filter(row -> false);
             assertTrue(tblLeaf.dataView().rows().isEmpty());
 
@@ -678,6 +688,7 @@ class MemTableTest {
             tblLots.deleteRow(deletedLot);
             tblSource.details().add(tblLines, colId, colOrder);
             tblLines.details().add(tblLots, colLineId, colLot);
+            tblSource.setDetailsActive(true);
 
             tblSource.sqls().setSelectSql("SELECT Id FROM Orders");
             tblSource.sqls().displayLabels().put("Id", "Order ID");
@@ -891,6 +902,7 @@ class MemTableTest {
             tblLeaf.addColumn(colLeaf);
             tblMaster.details().add(tblDetail, colMaster, colDetail);
             tblDetail.details().add(tblLeaf, colDetail, colLeaf);
+            tblMaster.setDetailsActive(true);
             var events = new ArrayList<String>();
             tblMaster.addTableListener(event -> events.add(event.kind().name()));
             var initial = tblMaster.loadRow(1L);
@@ -982,6 +994,7 @@ class MemTableTest {
             tblLots.addColumn(colLineId);
             tblOrders.details().add(tblLines, colOrder, colOrderId);
             tblLines.details().add(tblLots, colLine, colLineId);
+            tblOrders.setDetailsActive(true);
             tblOrders.dataView().sort((left, right) -> Long.compare(right.get(colOrder), left.get(colOrder)));
             tblLines.dataView().sort((left, right) -> Long.compare(right.get(colLine), left.get(colLine)));
             tblLines.dataView().filter(row -> row.get(colLine) != 23L);
@@ -1161,6 +1174,7 @@ class MemTableTest {
             var masterRow = tblMaster.loadRow(1L);
             var detailRow = tblDetail.loadRow(1L);
             tblMaster.details().add(tblDetail, colId, colParent);
+            tblMaster.setDetailsActive(true);
             var positions = new ArrayList<Integer>();
             tblMaster.dataView().addPositionListener(change -> positions.add(change.position()));
 
@@ -1268,6 +1282,7 @@ class MemTableTest {
             view.filter(row -> !row.get(colName).startsWith("#"));
             view.sort(java.util.Comparator.comparing(row -> row.get(colName)));
             tblMaster.details().add(tblDetail, colId, colParent);
+            tblMaster.setDetailsActive(true);
             assertTrue(tblMaster.detailsActive());
             assertEquals(List.of(firstDetail), view.rows());
 
@@ -1320,6 +1335,7 @@ class MemTableTest {
             tblDetail.addColumn(new DataColumn<>("Enabled", Boolean.class));
             tblDetail.setMasterFields(List.of("Id", "Enabled"));
             tblDetail.setDetailFields(List.of("Id", "Enabled"));
+            tblMaster.setDetailsActive(true);
             var failure = assertThrows(IllegalArgumentException.class, () -> tblMaster.details().add(tblDetail));
             assertTrue(failure.getMessage().contains("Enabled"));
             assertNull(tblDetail.master());
@@ -1343,6 +1359,7 @@ class MemTableTest {
             tblMaster.addColumn(colId);
             tblDetail.addColumn(colParent);
             tblMaster.details().add(tblDetail, colId, colParent);
+            tblMaster.setDetailsActive(true);
             var first = tblMaster.loadRow(1L);
             var second = tblMaster.loadRow(2L);
             var firstLine = tblDetail.loadRow(1L);
@@ -1439,6 +1456,7 @@ class MemTableTest {
             var secondLeaf = tblLeaf.loadRow(2L);
             tblMaster.details().add(tblDetail, colMaster, colDetail);
             tblDetail.details().add(tblLeaf, colDetail, colLeaf);
+            tblMaster.setDetailsActive(true);
             var events = new ArrayList<String>();
             tblMaster.addTableListener(event -> {
                 events.add("master:" + event.kind());

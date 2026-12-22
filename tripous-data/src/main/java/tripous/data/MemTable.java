@@ -40,8 +40,8 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
     private boolean autoGenerateGuidKeys = true;
     private DataColumn<?> colAutoInc;
     private long nextTemporaryKey = -1;
-    private List<DataColumn<?>> masterKeys = List.of();
-    private List<DataColumn<?>> detailKeys = List.of();
+    /** Explicit column references, or null to resolve the declared field names on demand. */
+    private RelationColumns explicitRelation;
 
     private final List<String> keyFields = new ArrayList<>(List.of("Id"));
     private final List<String> keyFieldsView = Collections.unmodifiableList(keyFields);
@@ -65,14 +65,12 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         target.addAll(names);
         return true;
     }
-    /** Reports whether a detail row matches every part of the master's key. */
-    private boolean matchesMasterKey(DataRow row, DataRow parent) {
-        for (int i = 0; i < detailKeys.size(); i++) {
-            if (!Objects.equals(row.get(detailKeys.get(i)), parent.get(masterKeys.get(i)))) {
-                return false;
-            }
+    /** Resolves the current mapping even when the work view is not filtered. */
+    private RelationColumns relationColumns() {
+        if (master == null) {
+            throw new IllegalStateException("Table '" + name() + "' has no master.");
         }
-        return true;
+        return resolveRelation(master, explicitRelation);
     }
 
     /** Adds this subtree in master-first depth-first order. */
@@ -132,17 +130,14 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         nextTemporaryKey = source.nextTemporaryKey;
     }
 
-    /** Resolves a registered relation against a copied table's columns. */
-    private static List<DataColumn<?>> copiedColumns(MemTable table, List<DataColumn<?>> original) {
-        var result = new ArrayList<DataColumn<?>>(original.size());
-        for (DataColumn<?> col : original) {
-            var copy = table.findColumn(col.name());
-            if (copy == null || copy.type() != col.type()) {
-                throw new IllegalStateException("Missing or incompatible relation column: " + col.name());
-            }
-            result.add(copy);
+    /** Rebinds explicit columns to copied tables and leaves named mappings deferred. */
+    private RelationColumns copyRelation(MemTable tblParent, MemTable tblChild) {
+        if (explicitRelation == null) {
+            return null;
         }
-        return result;
+        return new RelationColumns(tblParent.getColumns(explicitRelation.parent().stream()
+                .map(DataColumn::name).toArray(String[]::new)), tblChild.getColumns(explicitRelation.child().stream()
+                .map(DataColumn::name).toArray(String[]::new)));
     }
     /** Copies the table contents and metadata without modifying its detail relations. */
     private void copySingleTableFrom(MemTable source) {
@@ -151,15 +146,14 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         sqls.assignFrom(source.sqls);
     }
     /** Prepares an independent subtree before changing the destination. */
-    private static MemTable prepareCopy(MemTable source, boolean includeDetails) {
+    private static MemTable prepareCopy(MemTable source, boolean includeDetails, boolean inherited) {
         var copy = new MemTable();
         copy.copySingleTableFrom(source);
-        copy.details.copyActivationFrom(source.details);
+        copy.details.copyActivationFrom(source.details, inherited);
         if (includeDetails) {
             for (MemTable detail : source.details.tables()) {
-                MemTable detailCopy = prepareCopy(detail, true);
-                copy.details.add(detailCopy, copiedColumns(copy, detail.masterKeys),
-                        copiedColumns(detailCopy, detail.detailKeys));
+                MemTable detailCopy = prepareCopy(detail, true, source.detailsActive());
+                copy.details.add(detailCopy, detail.copyRelation(copy, detailCopy));
             }
         }
         return copy;
@@ -250,11 +244,58 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
     public MemTable master() {
         return master;
     }
-    /** Records the master of this detail after validating the relationship. */
-    void attachToMaster(MemTable master, List<DataColumn<?>> masterKeys, List<DataColumn<?>> detailKeys) {
+    /** Ordered key pairs for one master-detail relationship. */
+    record RelationColumns(List<DataColumn<?>> parent, List<DataColumn<?>> child) {
+        /** Compares every component of the two row keys. */
+        boolean matches(DataRow masterRow, DataRow detailRow) {
+            for (int i = 0; i < child.size(); i++) {
+                if (!Objects.equals(detailRow.get(child.get(i)), masterRow.get(parent.get(i)))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+    /** Records the parent without requiring either table to have a complete schema. */
+    void attachToMaster(MemTable master, RelationColumns relation) {
         this.master = master;
-        this.masterKeys = List.copyOf(masterKeys);
-        this.detailKeys = List.copyOf(detailKeys);
+        explicitRelation = relation;
+    }
+    /** Resolves named keys or checks a supplied mapping before using the relationship. */
+    RelationColumns resolveRelation(MemTable tblParent, RelationColumns relation) {
+        if (relation == null) {
+            try {
+                relation = new RelationColumns(tblParent.getColumns(masterFields.toArray(String[]::new)),
+                        getColumns(detailFields.toArray(String[]::new)));
+            } catch (NoSuchElementException ex) {
+                throw new IllegalStateException("Invalid relation for '" + name() + "': " + ex.getMessage(), ex);
+            }
+        }
+        var parents = relation.parent();
+        var children = relation.child();
+        if (parents.isEmpty() || parents.size() != children.size()
+                || java.util.Set.copyOf(parents).size() != parents.size()
+                || java.util.Set.copyOf(children).size() != children.size()) {
+            throw new IllegalStateException("Invalid master-detail field mapping for '" + name() + "'.");
+        }
+        for (int i = 0; i < parents.size(); i++) {
+            var parent = parents.get(i);
+            var child = children.get(i);
+            if (!tblParent.containsColumn(parent) || !containsColumn(child) || parent.type() != child.type()) {
+                throw new IllegalStateException("Table '" + name() + "' has incompatible relation columns '"
+                        + parent.name() + "' and '" + child.name() + "'.");
+            }
+            if (!isSupportedRelationFieldType(parent.type())) {
+                throw new IllegalStateException("Unsupported relation field type for '" + parent.name()
+                        + "': " + parent.type().getTypeName());
+            }
+        }
+        return relation;
+    }
+    /** Connects the work view to the current columns after subtree validation. */
+    void activateRelation() {
+        var relation = relationColumns();
+        dataView().setMasterSource(master.dataView(), relation.parent(), relation.child());
     }
 
     /** Publishes the proposed parent change while the old relation is still in effect. */
@@ -292,42 +333,30 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
     }
     /** Returns the actual master column registered for a single-field detail relation. */
     DataColumn<?> relationMasterColumn() {
-        if (masterKeys.size() != 1) {
+        var columns = relationColumns().parent();
+        if (columns.size() != 1) {
             throw new IllegalStateException("Table '" + name() + "' requires a single master-detail field pair.");
         }
-        return masterKeys.getFirst();
+        return columns.getFirst();
     }
     /** Returns the actual detail column registered for a single-field detail relation. */
     DataColumn<?> relationDetailColumn() {
-        if (detailKeys.size() != 1) {
+        var columns = relationColumns().child();
+        if (columns.size() != 1) {
             throw new IllegalStateException("Table '" + name() + "' requires a single master-detail field pair.");
         }
-        return detailKeys.getFirst();
+        return columns.getFirst();
     }
-    /** Checks this detail's registered column mapping and throws if it is invalid. */
+    /** Checks this detail's current column mapping and throws if it is invalid. */
     public void checkRelationSchema() {
-        if (master == null) {
-            throw new IllegalStateException("Table '" + name() + "' has no master.");
-        }
-        for (int i = 0; i < masterKeys.size(); i++) {
-            var parent = masterKeys.get(i);
-            var child = detailKeys.get(i);
-            if (!master.containsColumn(parent) || !containsColumn(child) || parent.type() != child.type()) {
-                throw new IllegalStateException("Incompatible relation columns '" + parent.name()
-                        + "' and '" + child.name() + "' in table '" + name() + "'.");
-            }
-            if (!isSupportedRelationFieldType(parent.type())) {
-                throw new IllegalStateException("Unsupported relation field type: " + parent.type().getTypeName());
-            }
-        }
+        relationColumns();
     }
 
     //  ● Relation removal
     /** Drops the parent mapping and removes the master restriction from the work view. */
     void detachFromMaster() {
         master = null;
-        masterKeys = List.of();
-        detailKeys = List.of();
+        explicitRelation = null;
         if (!isClosed()) {
             dataView.clearMasterSource();
         }
@@ -491,7 +520,9 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         if (parent == null) {
             throw new IllegalStateException("Select a master row with a key before adding a detail row");
         }
-        var key = masterKeys.stream().map(parent::get).toList();
+        var relation = relationColumns();
+        var detailKeys = relation.child();
+        var key = relation.parent().stream().map(parent::get).toList();
         if (key.contains(null)) {
             throw new IllegalStateException("Select a master row with a complete key before adding a detail row");
         }
@@ -511,7 +542,8 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         if (masterRow.table() != master || !master.rows().contains(masterRow)) {
             throw new IllegalArgumentException("Expected an active row of the master table");
         }
-        return rows().stream().filter(row -> matchesMasterKey(row, masterRow)).toList();
+        var relation = relationColumns();
+        return rows().stream().filter(row -> relation.matches(masterRow, row)).toList();
     }
     /** Deletes descendants of an active row from the deepest details upward. */
     public void deleteDetailRows(DataRow row) {
@@ -601,7 +633,7 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
     /** Copies this table's rows, schema, and metadata into a standalone MemTable. */
     @Override
     public MemTable copy() {
-        return prepareCopy(this, false);
+        return prepareCopy(this, false, false);
     }
     /** Replaces this table with a copy of the source and its detail tree. */
     public void copyFrom(MemTable source) {
@@ -622,18 +654,17 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
             dataSet().validateTableName(this, source.name());
         }
 
-        try (MemTable prepared = prepareCopy(source, includeDetails)) {
+        try (MemTable prepared = prepareCopy(source, includeDetails, false)) {
             for (MemTable detail : details.tables()) {
                 details.remove(detail);
             }
             dataView.resetForCopy();
             copySingleTableFrom(prepared);
-            details.copyActivationFrom(prepared.details);
+            details.copyActivationFrom(prepared.details, false);
             for (MemTable detail : prepared.details.tables()) {
-                var parentColumns = copiedColumns(this, detail.masterKeys);
-                var childColumns = detail.detailKeys;
+                var relation = detail.copyRelation(this, detail);
                 prepared.details.remove(detail);
-                details.add(detail, parentColumns, childColumns);
+                details.add(detail, relation);
             }
         }
     }
@@ -673,17 +704,10 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
                 }
             }
             if (table.master != null) {
-                for (int i = 0; i < table.masterKeys.size(); i++) {
-                    var parent = table.masterKeys.get(i);
-                    var child = table.detailKeys.get(i);
-                    if (!table.master.containsColumn(parent) || !table.containsColumn(child)
-                            || parent.type() != child.type()) {
-                        errors.add("Table '" + name + "' has incompatible relation columns '"
-                                + parent.name() + "' and '" + child.name() + "'.");
-                    } else if (!isSupportedRelationFieldType(parent.type())) {
-                        errors.add("Table '" + name + "' has unsupported relation field type '"
-                                + parent.type().getTypeName() + "'.");
-                    }
+                try {
+                    table.checkRelationSchema();
+                } catch (IllegalStateException ex) {
+                    errors.add(ex.getMessage());
                 }
             }
         }

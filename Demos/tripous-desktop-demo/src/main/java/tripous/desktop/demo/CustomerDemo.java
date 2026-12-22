@@ -289,6 +289,7 @@ public class CustomerDemo extends Application {
         tblContacts.loadRow(1L, "Dana — Support");
         tblContacts.loadRow(2L, "Alex — Sales");
         tblCustomers.details().add(tblContacts, colId, colCustomerId);
+        tblCustomers.setDetailsActive(true);
         dsContacts = tblContacts.dataView();
         dsCustomers.addPositionListener(change -> {
             if (change.previousRow() != change.row()) {

@@ -33,7 +33,7 @@ public final class DataView implements AutoCloseable {
     private final List<Consumer<DataTableEvent>> dataListeners = new ArrayList<>();
     private final List<Consumer<PositionChangedArgs>> positionListeners = new ArrayList<>();
     private final List<DataView> detailViews = new ArrayList<>();
-    private final Runnable masterListener = this::refreshFromMaster;
+    private final Runnable masterListener = this::refresh;
     private List<DataRow> rows = List.of();
     private DataRow current;
     private final List<DataRow> newRowsToSelect = new ArrayList<>();
@@ -48,7 +48,6 @@ public final class DataView implements AutoCloseable {
     private Comparator<DataRow> sortOrder;
     private Predicate<DataRow> rowFilter;
     private DataView masterSource;
-    private boolean masterRestrictionActive = true;
     private List<DataColumn<?>> masterKeys = List.of();
     private List<DataColumn<?>> detailKeys = List.of();
 
@@ -69,16 +68,10 @@ public final class DataView implements AutoCloseable {
             detailKeys = List.of();
         }
     }
-    /** Responds to selection and data changes in an active master view. */
-    private void refreshFromMaster() {
-        if (masterRestrictionActive) {
-            refresh();
-        }
-    }
     /** Refreshes an open detail when its master closes. */
     private void masterClosed(DataView master) {
         if (masterSource == master && !closed && !tbl.isClosed()) {
-            refreshFromMaster();
+            refresh();
         }
     }
     /** Removes rows outside the current master relationship. */
@@ -141,7 +134,7 @@ public final class DataView implements AutoCloseable {
     /** Builds rows for a proposed filter without changing the current view. */
     private List<DataRow> visibleRows(Predicate<DataRow> predicate) {
         List<DataRow> ordered = new ArrayList<>(tbl.rows());
-        if (masterSource != null && masterRestrictionActive) {
+        if (masterSource != null) {
             applyMasterFilter(ordered);
         }
         if (predicate != null) {
@@ -243,7 +236,7 @@ public final class DataView implements AutoCloseable {
             // Independent views receive the final master change through their normal subscription.
             for (var detail : List.copyOf(detailViews)) {
                 if (detail.notificationsDeferred()) {
-                    detail.refreshFromMaster();
+                    detail.refresh();
                 }
             }
             return;
@@ -465,13 +458,7 @@ public final class DataView implements AutoCloseable {
     /** Limits this view to rows that match every field of the current master key. */
     public void setMasterSource(DataView master, List<DataColumn<?>> masterColumns,
                                 List<DataColumn<?>> detailColumns) {
-        setMasterSource(master, masterColumns, detailColumns, true, null);
-    }
-    /** Updates the table relation after validating it and before refreshing the view. */
-    void setMasterSource(DataView master, List<DataColumn<?>> masterColumns,
-                         List<DataColumn<?>> detailColumns, boolean restrictRows, Runnable beforeConnect) {
-        requireOpen();
-        Objects.requireNonNull(master, "master").requireOpen();
+        checkMasterSource(master);
         var parentKeys = List.copyOf(masterColumns);
         var childKeys = List.copyOf(detailColumns);
         if (parentKeys.isEmpty() || parentKeys.size() != childKeys.size()
@@ -486,29 +473,22 @@ public final class DataView implements AutoCloseable {
                 throw new IllegalArgumentException("Expected master and detail columns with the same type");
             }
         }
-        for (DataView ancestor = master; ancestor != null; ancestor = ancestor.masterSource) {
-            if (ancestor == this) {
-                throw new IllegalArgumentException("Master-detail sources cannot form a cycle");
-            }
-        }
-        if (beforeConnect != null) {
-            beforeConnect.run();
-        }
         detachMaster();
         masterSource = master;
-        masterRestrictionActive = restrictRows;
         masterKeys = parentKeys;
         detailKeys = childKeys;
         master.addChangeListener(masterListener);
         master.detailViews.add(this);
         refresh();
     }
-    /** Turns the master filter on or off while keeping the key mapping and user criteria. */
-    void setMasterRestrictionActive(boolean active) {
+    /** Checks a proposed source without changing the existing view or its subscriptions. */
+    void checkMasterSource(DataView master) {
         requireOpen();
-        if (masterSource != null && masterRestrictionActive != active) {
-            masterRestrictionActive = active;
-            refresh();
+        Objects.requireNonNull(master, "master").requireOpen();
+        for (DataView ancestor = master; ancestor != null; ancestor = ancestor.masterSource) {
+            if (ancestor == this) {
+                throw new IllegalArgumentException("Master-detail sources cannot form a cycle");
+            }
         }
     }
     /** Removes the master filter and keeps the view's own filter and sort order. */

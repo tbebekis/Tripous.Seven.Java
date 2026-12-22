@@ -70,8 +70,34 @@ Call `tbl.defaultView()` to share a view between controls. Call
 or sort order. Callers can close independent views early. Closing the table closes all
 of its views, and accessing a closed view throws `IllegalStateException`.
 
+### Activating master-detail views
+
+Each `MemTable` starts with its details inactive. Attaching a table registers
+the relationship. To filter the detail views by the current master row,
+activate the root once after building the tree.
+
+```java
+tblContacts.setMasterField("Id");
+tblContacts.setDetailField("CustomerId");
+tblCustomers.details().add(tblContacts);
+tblCustomers.setDetailsActive(true);
+```
+
+Named relations can be registered before the columns exist. The first
+activation checks every mapping in the subtree before applying filters.
+Adding a branch to an active master checks the branch immediately.
+New detail rows and explicit child lookups still use the key mapping
+when filtering is inactive.
+
+Each `setDetailsActive(true)` requires a matching `setDetailsActive(false)`.
+The first activation acquires one level on each direct detail. The last
+release removes the master filter and releases that level, preserving
+independently activated branches, user filters and sort orders.
+
+### Suspending notifications
+
 During `MemTable.setEventsDisabled(true)`, the work view returned by
-`dataView()` keeps the current row and registered master-detail relations
+`dataView()` keeps the current row and active master-detail relations
 in sync. You can add a master and its details before resuming notifications.
 Always pair the call with `setEventsDisabled(false)` in a `finally` block.
 Nested suspensions publish the final changes when the outer suspension ends.

@@ -102,6 +102,7 @@ class SqlStoreSelectTest {
             tblMaster.addColumn(colId);
             tblDetail.addColumn(colParent);
             tblMaster.details().add(tblDetail, colId, colParent);
+            tblMaster.setDetailsActive(true);
             tblMaster.beginDataLoad();
             try {
                 assertEquals(2, store.selectTo(context, tblDetail, "select 2 as CustomerId union all select 1"));

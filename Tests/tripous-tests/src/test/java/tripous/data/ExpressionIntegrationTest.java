@@ -67,6 +67,7 @@ class ExpressionIntegrationTest {
             tblDetail.addColumn(colGroupId);
             colGroupId.setExpression("Code + 1");
             tblMaster.details().add(tblDetail, colId, colGroupId);
+            tblMaster.setDetailsActive(true);
             tblMaster.beginDataLoad();
             try {
                 tblDetail.loadRow(1, null);

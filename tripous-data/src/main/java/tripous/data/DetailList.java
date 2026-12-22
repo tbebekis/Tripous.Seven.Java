@@ -18,7 +18,7 @@ import java.util.TreeSet;
 public final class DetailList {
     private final MemTable master;
     private final List<MemTable> tables = new ArrayList<>();
-    private int activationDepth = 1;
+    private int activationDepth;
 
     //  ● Private methods
     /** Checks names across the existing tree and the branch being attached. */
@@ -37,32 +37,23 @@ public final class DetailList {
         }
     }
 
-    /** Resolves activation through all ancestor tables. */
-    private boolean restrictionsActive() {
-        return activationDepth > 0
-                && (master.master() == null || master.master().details().restrictionsActive());
-    }
-    /** Applies the effective activation state to each detail in this branch. */
-    private void synchronizeRestrictions() {
-        boolean active = restrictionsActive();
-        for (MemTable detail : tables()) {
-            detail.dataView().setMasterRestrictionActive(active);
-            detail.details().synchronizeRestrictions();
-        }
-    }
-    /** Checks all attached relations before activating a branch. */
+    /** Checks the whole branch before changing any activation counters or filters. */
     private void checkRelations() {
-        for (MemTable detail : tables) {
-            detail.checkRelationSchema();
-            detail.details().checkRelations();
+        for (var tblDetail : tables) {
+            tblDetail.checkRelationSchema();
+            tblDetail.dataView().checkMasterSource(master.dataView());
+            tblDetail.details().checkRelations();
         }
     }
-
-    /** Rejects column types outside the MemTable relation contract. */
-    private static void checkRelationFieldType(DataColumn<?> col) {
-        if (!MemTable.isSupportedRelationFieldType(col.type())) {
-            throw new IllegalArgumentException("Unsupported relation field type for '" + col.name()
-                    + "': " + col.type().getTypeName());
+    /** Acquires one level on a child and applies the current master key. */
+    private static void activateDetail(MemTable tblDetail) {
+        tblDetail.details().acquire();
+        tblDetail.activateRelation();
+    }
+    /** Propagates only the first activation to the already validated children. */
+    private void acquire() {
+        if (++activationDepth == 1) {
+            tables().forEach(DetailList::activateDetail);
         }
     }
 
@@ -77,18 +68,16 @@ public final class DetailList {
     public List<MemTable> tables() {
         return List.copyOf(tables);
     }
-    /** Adds a detail using its declared master and detail field names. */
+    /** Attaches a detail whose declared field names are resolved when the relation is used. */
     public void add(MemTable detail) {
-        Objects.requireNonNull(detail, "detail");
-        add(detail, master.getColumns(detail.masterFields().toArray(String[]::new)),
-                detail.getColumns(detail.detailFields().toArray(String[]::new)));
+        add(detail, null);
     }
-    /** Adds a detail relation with one key column on each side. */
+    /** Attaches a detail with an explicit pair of key columns. */
     public void add(MemTable detail, DataColumn<?> colMaster, DataColumn<?> colDetail) {
-        add(detail, List.of(colMaster), List.of(colDetail));
+        add(detail, new MemTable.RelationColumns(List.of(colMaster), List.of(colDetail)));
     }
-    /** Registers and connects a validated relation. */
-    void add(MemTable detail, List<DataColumn<?>> masterKeys, List<DataColumn<?>> detailKeys) {
+    /** Checks topology immediately and validates columns before joining an active tree. */
+    void add(MemTable detail, MemTable.RelationColumns relation) {
         Objects.requireNonNull(detail, "detail");
         if (master.isLoadingData() || detail.isLoadingData()) {
             throw new IllegalStateException("Cannot attach a detail during data loading");
@@ -102,20 +91,23 @@ public final class DetailList {
             }
         }
         checkTableNames(detail);
-        for (DataColumn<?> col : masterKeys) {
-            checkRelationFieldType(col);
-        }
-        for (DataColumn<?> col : detailKeys) {
-            checkRelationFieldType(col);
+        detail.dataView().checkMasterSource(master.dataView());
+        if (active()) {
+            try {
+                detail.resolveRelation(master, relation);
+                detail.details().checkRelations();
+            } catch (IllegalStateException ex) {
+                throw new IllegalArgumentException(ex.getMessage(), ex);
+            }
         }
         var change = new MemTable.MasterChangedArgs(detail, null, master);
-        detail.dataView().setMasterSource(master.dataView(), masterKeys, detailKeys, restrictionsActive(), () -> {
-            detail.adjustEventSuspension(master.eventsDisableCount());
-            detail.notifyMasterChanging(change);
-            detail.attachToMaster(master, masterKeys, detailKeys);
-            tables.add(detail);
-        });
-        detail.details().synchronizeRestrictions();
+        detail.adjustEventSuspension(master.eventsDisableCount());
+        detail.notifyMasterChanging(change);
+        detail.attachToMaster(master, relation);
+        tables.add(detail);
+        if (active()) {
+            activateDetail(detail);
+        }
         detail.notifyMasterChanged(change);
     }
     /** Removes a detail relation so the table can be attached to another master. */
@@ -128,9 +120,11 @@ public final class DetailList {
         }
         var change = new MemTable.MasterChangedArgs(detail, master, null);
         detail.notifyMasterChanging(change);
+        if (active()) {
+            detail.setDetailsActive(false);
+        }
         tables.remove(detail);
         detail.detachFromMaster();
-        detail.details().synchronizeRestrictions();
         try {
             detail.notifyMasterChanged(change);
         } finally {
@@ -141,24 +135,26 @@ public final class DetailList {
 
     //  ● Relation activation
     /** Copies the activation level before attaching a copied branch. */
-    void copyActivationFrom(DetailList source) {
-        activationDepth = source.activationDepth;
+    void copyActivationFrom(DetailList source, boolean inherited) {
+        // Attaching the copy to an active parent will acquire the inherited level again.
+        activationDepth = Math.max(0, source.activationDepth - (inherited ? 1 : 0));
     }
-    /** Reports whether this branch's master filters are active. */
+    /** Reports whether this branch follows its current master row. */
     public boolean active() {
-        return restrictionsActive();
+        return activationDepth > 0;
     }
-    /** Acquires or releases one activation level for this detail branch. */
+    /** Acquires or releases one level. Only the outer transitions change child filters. */
     public void setActive(boolean active) {
         if (active) {
-            if (activationDepth == 0) {
+            if (!active()) {
                 checkRelations();
             }
-            if (++activationDepth == 1) {
-                synchronizeRestrictions();
-            }
+            acquire();
         } else if (activationDepth > 0 && --activationDepth == 0) {
-            synchronizeRestrictions();
+            for (var tblDetail : tables()) {
+                tblDetail.setDetailsActive(false);
+                tblDetail.dataView().clearMasterSource();
+            }
         }
     }
 
