@@ -249,6 +249,40 @@ public class DataModule implements IDataModule, AutoCloseable {
         }
     }
 
+    //  ● Batch preparation
+    /** Makes the caller's arguments reflect the current table set iteration and post count. */
+    private static void copyBatchCounters(BatchCommitArgs from, BatchCommitArgs to) {
+        to.setCounter(from.counter());
+        to.setPostCounter(from.postCounter());
+    }
+    /** Pairs a source column with a type-checked destination on the main table. */
+    private record BatchColumn(DataColumn<?> colSource, DataColumn<?> colTarget) {
+    }
+    /** Validates all matching insertable fields before preparing the first item. */
+    private List<BatchColumn> batchColumns(DataTable tblSource) {
+        var columns = new ArrayList<BatchColumn>();
+        Set<DataColumn<?>> targets = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (var colSource : tblSource.columns()) {
+            var field = moduleDef.table().findField(colSource.name());
+            if (field == null || !field.isNativeField() || field.isNoInsertOrUpdate()
+                    || field.name().equalsIgnoreCase(moduleDef.rowVersionFieldName())) {
+                continue;
+            }
+            var colTarget = tblItem.findColumn(field.name());
+            if (colTarget == null) {
+                throw new IllegalStateException("Target column '" + field.name() + "' was not found.");
+            }
+            if (!targets.add(colTarget)) {
+                throw new IllegalArgumentException("Multiple source columns match '" + colTarget.name() + "'.");
+            }
+            if (colSource.type() != colTarget.type()) {
+                throw new IllegalArgumentException("Column type mismatch for '" + colSource.name() + "'.");
+            }
+            columns.add(new BatchColumn(colSource, colTarget));
+        }
+        return columns;
+    }
+
     //  ● Construction
     /** Creates an uninitialized module without opening a connection. */
     public DataModule() {
@@ -782,6 +816,70 @@ public class DataModule implements IDataModule, AutoCloseable {
     @Override
     public boolean hasChanges() {
         return tableSet.hasChanges();
+    }
+
+    //  ● Batch operations
+    /**
+     * Posts callback-prepared items in transaction groups. Each requested post completes edits,
+     * assigns audit values and runs validation. The result reports only confirmed progress.
+     */
+    public BatchCommitResult commitBatch(BatchCommitArgs args) {
+        Objects.requireNonNull(args, "args");
+        var inner = new BatchCommitArgs(current -> {
+            copyBatchCounters(current, args);
+            boolean post = args.beforeFunc().execute(args);
+            if (post) {
+                endEdit();
+                setAuditValues();
+                checkCanCommit(false);
+            }
+            return post;
+        }, (current, id) -> {
+            copyBatchCounters(current, args);
+            return args.afterFunc().execute(args, id);
+        }, args.transLimit());
+        inner.setTag(args.tag());
+        committingCount++;
+        try {
+            var result = tableSet.commitBatch(inner);
+            if (tblItem.rowCount() == 0) {
+                setState(DataMode.None);
+            } else if (tblItem.rows().getFirst().state() == DataRowState.Unchanged) {
+                setState(DataMode.Edit);
+            }
+            return result;
+        } finally {
+            copyBatchCounters(inner, args);
+            committingCount--;
+        }
+    }
+    /**
+     * Inserts matching main-table fields from a separate source without modifying its rows.
+     * Row versions are generated locally. Manual codes do not advance the configured series,
+     * so the caller must keep them distinct from generated codes.
+     */
+    public BatchCommitResult batchInsert(DataTable tblSource) {
+        Objects.requireNonNull(tblSource, "tblSource");
+        if (!isInitialized()) {
+            throw new IllegalStateException("The data module must be initialized.");
+        }
+        if (tblSource == tblItem) {
+            throw new IllegalArgumentException("The source table must be separate from the item table.");
+        }
+        var rows = List.copyOf(tblSource.rows());
+        if (rows.isEmpty()) {
+            return new BatchCommitResult(BatchCommitStatus.Success, 0, -1, null);
+        }
+        var columns = batchColumns(tblSource);
+        return commitBatch(new BatchCommitArgs(args -> {
+            var source = rows.get(args.counter());
+            insert();
+            var target = tblItem.rows().getFirst();
+            for (var column : columns) {
+                target.set(column.colTarget().name(), source.get(column.colSource()));
+            }
+            return true;
+        }, (args, id) -> args.counter() < rows.size() - 1));
     }
 
     //  ● Operation flags

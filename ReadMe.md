@@ -522,6 +522,27 @@ them. Both reset on each call. Check `result.committedCount()` and
 after a post clears the working tree. Verify the database state before
 retrying a group reported as `TransactionOutcomeUnknown`.
 
+## Batch operations through DataModule
+
+`module.commitBatch(args)` delegates transaction grouping to the table set.
+For each requested post, the module calls `endEdit()`, `setAuditValues()`
+and `checkCanCommit(false)` in that order. Skipped iterations bypass these
+steps. The module keeps `isCommitting()` true throughout the run. Transaction
+hooks remain active. The single-item `committing` and `committed` hooks
+do not run. Use the returned `BatchCommitResult` for progress and failures.
+
+Use `module.batchInsert(tblSource)` to import rows from a separate table.
+Each iteration calls `insert()` and copies matching main-table fields by
+name, ignoring case. The source retains its values and row states. Extra,
+calculated, `NoInsertUpdate` and row version fields are excluded. Mapped
+columns must have identical Java types. A mismatch throws before the first
+insert. An empty source succeeds with zero posts.
+
+Blank codes use the configured number series. Manual codes leave the
+counter unchanged, so keep them distinct from future generated codes.
+The default group size is 300 posts. If row 301 fails, the first 300
+remain committed. Check `committedCount()` before preparing a retry.
+
 ## Generating item SQL
 
 `TableDef.buildSql(mode)` validates the descriptor and returns a fresh
@@ -1209,8 +1230,8 @@ The standard `mvn verify` does not require a display.
 `DataModuleSchemaTest.completesAndLoadsStocks`,
 `DataModuleListTest.selectsAndSavesList`,
 `DataModuleItemTest.loadsAndDeletesTree`,
-`DataModuleCommitTest.commitsTree` and
-`CodeProviderCommitTest.reservesCodes` always run on SQLite.
+`DataModuleCommitTest.commitsTree`, `CodeProviderCommitTest.reservesCodes`
+and `DataModuleBatchTest.postsGroups` always run on SQLite.
 To exercise an external provider, set a dedicated writable test connection
 using `TRIPOUS_TEST_<PROVIDER>_MODULE_CONNECTION_STRING`, where the provider
 is `POSTGRESQL`, `MYSQL`, `FIREBIRD`, `MSSQL` or `ORACLE`. Each test creates
@@ -1224,7 +1245,10 @@ retry, reloads the tree and detects a stale version in a second session.
 The Oracle fixture also creates and drops a sequence for each integer
 key table and requires the CREATE SEQUENCE privilege. The numbering test
 uses a private series table to verify rollback, monthly reset, manual codes,
-inactive series and concurrent reservations. Use an isolated test database. Read-only connection variables do not enable these tests.
+inactive series and concurrent reservations. The batch test fails a detail
+in the second group, verifies the first group's rows and counter, then
+imports manual and generated codes from a separate table. Use an isolated
+test database. Read-only connection variables do not enable these tests.
 
 ## PostgreSQL integration tests
 
