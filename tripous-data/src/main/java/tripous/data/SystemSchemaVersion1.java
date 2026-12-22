@@ -19,7 +19,7 @@ public class SystemSchemaVersion1 extends SchemaVersionDef {
         return table;
     }
     /** Defines one translation per language and resource key. */
-    private static DataTableDef createResourcesTable(String languageTableName) {
+    static DataTableDef createResourcesTable(String languageTableName) {
         var table = createTable(DbConfig.sysStrResTableName());
         table.addString("LanguageId", 40, true).setForeignKey(languageTableName + ".Id");
         table.addString("ResKey", 96, true);

@@ -177,6 +177,40 @@ without an explicit title key use `Alias__FieldName` in
 column's `TitleKey`, and its translation becomes `Title` when the packet
 is created.
 
+### Using system language and resource tables
+
+After applying the system schema and populating the languages, install a
+localizer for the translation database.
+
+```java
+var localizer = new SysStrResLocalizer(store);
+Texts.setCurrent(localizer);
+```
+
+The default constructor reads the JVM display locale on each implicit
+lookup. For a shared localizer, pass a `Supplier<String>` as the second
+argument to read the calling session's UI culture, for example `el-GR`.
+The localizer captures the configured table names at construction and
+loads languages and resources together on first use.
+
+Automatic language selection looks for an active language with an
+exact culture match, then tries the base code, the default language and
+English. An explicit language ID looks up the corresponding resources
+directly. A missing or blank translation falls back to English, then
+to the supplied default or the key.
+
+By default, a missing English entry is inserted when an active English
+language exists. Call `setAutoInsertMissingKeys(false)` for read-only
+use. When another connection inserts the same key first, the localizer
+rolls back and reads the committed English value in a new transaction.
+If the pair is still missing, it reports the duplicate. SQL failures
+retain their cause in a `TripousRuntimeException`.
+
+`getResources(cultureName)` returns an independent case-insensitive map
+of effective translations without creating entries. Call `markDirty()`
+on each affected localizer after an external edit. The next lookup reloads
+both tables.
+
 ## Declaring a module field
 
 `FieldDef` describes a field used by a data module. Use `DataFieldDef` for
