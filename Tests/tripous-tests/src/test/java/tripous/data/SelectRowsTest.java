@@ -37,7 +37,7 @@ class SelectRowsTest {
             edited.set(colId, 15);
             var added = tbl.addRow(25);
             var ds = tbl.defaultView();
-            ds.filter(row -> row != hidden);
+            ds.setRowFilter("Id <> 40");
             ds.sort(Comparator.comparing((DataRow row) -> row.get(colId)).reversed());
             ds.select(edited);
             var visible = ds.rows();
@@ -75,7 +75,7 @@ class SelectRowsTest {
                     tbl.selectRows(""), ds.selectRows((String) null));
             first.set("Id", 2);
             tbl.addRow(1);
-            ds.filter(row -> row != first);
+            ds.setRowFilter("Id <> 2");
             for (var result : results) {
                 assertThrows(UnsupportedOperationException.class, result::clear);
                 assertEquals(1, result.size());
@@ -102,7 +102,7 @@ class SelectRowsTest {
             tblMaster.setDetailsActive(true);
             tblMaster.setCurrentRow(a);
             var ds = tblDetail.dataView();
-            ds.filter(row -> row != hidden);
+            ds.setRowFilter("Name <> 'Amber'");
             var visited = new ArrayList<DataRow>();
             assertEquals(List.of(visible), ds.selectRows(visited::add));
             assertEquals(List.of(visible), visited);
@@ -176,7 +176,7 @@ class SelectRowsTest {
             var first = tbl.loadRow(1);
             tbl.loadRow(2);
             var ds = tbl.defaultView();
-            ds.filter(row -> row == first);
+            ds.setRowFilter("Id = 1");
             for (String expression : new String[]{null, "", " \t\n "}) {
                 assertEquals(tbl.rows(), tbl.selectRows(expression));
                 assertEquals(List.of(first), ds.selectRows(expression));
@@ -198,7 +198,7 @@ class SelectRowsTest {
                 assertThrows(TripousRuntimeException.class, () -> tbl.selectRows(text));
                 assertThrows(TripousRuntimeException.class, () -> ds.selectRows(text));
             }
-            ds.filter(row -> false);
+            ds.setRowFilter("FALSE");
             tbl.loadRow(0);
             assertTrue(ds.selectRows("1 / Id > 0").isEmpty());
             assertThrows(TripousRuntimeException.class, () -> ds.selectRows("Missing = 1"));

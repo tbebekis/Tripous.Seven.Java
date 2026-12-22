@@ -1442,6 +1442,46 @@ Null or blank text selects the whole source. A null predicate is invalid.
 Use `rows()` for all rows or `selectRows((String) null)` when specifying
 the overload explicitly. An untyped `selectRows(null)` is ambiguous.
 
+## Filtering a view
+
+Use `DataView.setRowFilter(String)` for a persistent in-memory filter.
+It replaces `filter(Predicate<DataRow>)`. Use `selectRows(predicate)`
+for a one-time query. The filter language is the table expression language.
+
+```java
+ds.setRowFilter("IsActive <> 0 AND Amount BETWEEN 100 AND 500");
+String activeFilter = ds.rowFilter();
+ds.setRowFilter("");
+```
+
+The view binds a new expression once and evaluates it again as rows change.
+It applies the expression within the current master relation and preserves
+the sort order. A visible current row remains selected. Otherwise the view
+selects the first match or clears the selection if no rows match.
+A position change veto or an error parsing, binding or evaluating a
+proposed filter leaves the previous filter in place.
+
+The default is `""`. Null becomes `""` and whitespace alone imposes no
+restriction. The getter preserves the assigned text, including whitespace.
+Assigning identical text again does not refresh the view or raise an event.
+
+For literal substring searches, escape the user's text before adding
+wildcards and quotes. For example, a search for `50%` matches a literal
+percent sign.
+
+```java
+String query = edtFilter.getText().strip();
+ds.setRowFilter(query.isEmpty() ? "" : "Name LIKE '%" + DataView.escapeLikeValue(query) + "%'");
+```
+
+`escapeLikeValue()` returns an empty string for null and escapes apostrophes,
+percent signs, asterisks and square brackets in a single pass. It supplies
+only the contents of the quoted pattern.
+
+Clear a filter or close its view before removing a column it references.
+`clearRows()` keeps the filter. Clearing or replacing the table schema
+resets filters on all its open views.
+
 ## Comparing table values
 
 Text comparisons ignore case by default. A new `DataTable` captures

@@ -8,6 +8,7 @@
 
 package tripous.tests.fx;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -164,6 +165,41 @@ class CustomerDemoTest {
     }
 
     //  ● Customer workflow
+    /** Searches literal wildcard characters in the real demo and restores the full grid on clearing. */
+    @Test
+    void filtersCustomerNamesLiterally() throws Exception {
+        var stage = onFx(Stage::new);
+        var demo = onFx(CustomerDemo::new);
+        try {
+            onFx(() -> {
+                demo.start(stage);
+                var root = stage.getScene().getRoot();
+                var gridCustomers = grid(root, "gridCustomers");
+                var edtFilter = control(root, "edtFilter", TextField.class);
+                var first = gridCustomers.getItems().getFirst();
+                first.set("Name", "O'Brien%*[]");
+                edtFilter.setText("  o'BRIEN%*[]  ");
+                assertEquals(List.of(first), gridCustomers.getItems());
+                edtFilter.setText("%");
+                assertEquals(List.of(first), gridCustomers.getItems());
+                edtFilter.setText("aLeX");
+                assertEquals(1, gridCustomers.getItems().size());
+                assertEquals("Alex", gridCustomers.getItems().getFirst().get("Name"));
+                edtFilter.clear();
+                assertEquals(3, gridCustomers.getItems().size());
+                return null;
+            });
+        } finally {
+            onFx(() -> {
+                try {
+                    demo.stop();
+                } finally {
+                    stage.close();
+                }
+                return null;
+            });
+        }
+    }
     /** Adds a customer and contact, posts field edits on focus loss, and reverts the tree. */
     @Test
     void addsEditsAndRevertsCustomersAndContacts() throws Exception {

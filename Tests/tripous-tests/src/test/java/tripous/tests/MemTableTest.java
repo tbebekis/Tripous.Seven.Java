@@ -149,7 +149,7 @@ class MemTableTest {
             tbl.deleteRow(deleted);
             var detached = tbl.newRow(6L);
             var foreign = tblOther.loadRow();
-            tbl.dataView().filter(row -> row.get(colId) < 7L);
+            tbl.dataView().setRowFilter("Id < 7");
             var events = new ArrayList<DataRow>();
             tbl.addCurrentRowChangedListener(args -> events.add(args.row()));
 
@@ -178,7 +178,7 @@ class MemTableTest {
             assertTrue(tbl.trySetCurrentRow(null));
             assertEquals(7, events.size());
             assertNull(events.getLast());
-            tbl.dataView().filter(row -> false);
+            tbl.dataView().setRowFilter("FALSE");
             assertNull(tbl.currentRow());
             assertFalse(tbl.trySetCurrentRow(first));
             assertEquals(7, events.size());
@@ -217,7 +217,7 @@ class MemTableTest {
             assertEquals(List.of(firstLot), tblLots.dataView().rows());
             var lineEvents = new ArrayList<DataRow>();
             tblLines.addCurrentRowChangedListener(args -> lineEvents.add(args.row()));
-            tblLines.dataView().filter(row -> row != otherLine);
+            tblLines.dataView().setRowFilter("Id <> 12");
             assertFalse(tblLines.trySetCurrentRow(otherLine));
             assertFalse(tblLines.trySetCurrentRow(secondOrderLine));
             assertSame(firstLine, tblLines.currentRow());
@@ -226,7 +226,7 @@ class MemTableTest {
             assertEquals(11L, addedLot.get(colLotLineId));
             assertTrue(lineEvents.isEmpty());
             tblLots.deleteRow(addedLot);
-            tblLines.dataView().filter(null);
+            tblLines.dataView().setRowFilter(null);
 
             tblLines.setCurrentRow(otherLine);
             assertEquals(List.of(otherLot), tblLots.dataView().rows());
@@ -359,7 +359,7 @@ class MemTableTest {
             tblDetails.loadRow(2L, false);
             var third = tblDetails.loadRow(3L, true);
             var view = tblDetails.dataView();
-            view.filter(row -> row.get(colVisible));
+            view.setRowFilter("Visible");
             var phases = new java.util.ArrayList<String>();
             tblDetails.addMasterChangingListener(change -> {
                 assertSame(change.previousMaster(), tblDetails.master());
@@ -436,7 +436,7 @@ class MemTableTest {
             tblLines.details().add(tblLots, colLineId, colLotLineId);
             tblOrders.setDetailsActive(true);
             tblOrders.setCurrentRow(visibleOrder);
-            tblLines.dataView().filter(row -> row == visibleLine);
+            tblLines.dataView().setRowFilter("Id = 11");
             assertEquals(List.of(visibleLine), tblLines.dataView().rows());
             assertEquals(List.of(visibleLot), tblLots.dataView().rows());
 
@@ -640,7 +640,7 @@ class MemTableTest {
             tblRoot.details().add(tblChild, colRoot, colChild);
             tblChild.details().add(tblLeaf, colChild, colLeaf);
             tblRoot.setDetailsActive(true);
-            tblChild.dataView().filter(row -> false);
+            tblChild.dataView().setRowFilter("FALSE");
             assertTrue(tblLeaf.dataView().rows().isEmpty());
 
             tblRoot.deleteAll(false);
@@ -735,7 +735,7 @@ class MemTableTest {
             var oldDetail = tblOldDetail.loadRow(5L);
             tblSource.details().add(tblSourceDetail, colSource, colSourceDetail);
             tblTarget.details().add(tblOldDetail, colTarget, colOldDetail);
-            tblTarget.dataView().filter(row -> false);
+            tblTarget.dataView().setRowFilter("FALSE");
 
             tblSource.setKeyFields(List.of("Id", "TenantId"));
             tblSource.setMasterFields(List.of("ParentId", "ParentTenantId"));
@@ -823,7 +823,7 @@ class MemTableTest {
             colName.setDefaultValue("Hidden");
             tbl.addColumn(colName);
             var first = tbl.loadRow("Visible");
-            tbl.dataView().filter(row -> row == first);
+            tbl.dataView().setRowFilter("Name = 'Visible'");
             var events = new ArrayList<String>();
             tbl.addTableListener(event -> events.add(event.kind().name()));
             tbl.dataView().addPositionListener(event -> events.add("PositionChanged"));
@@ -997,7 +997,7 @@ class MemTableTest {
             tblOrders.setDetailsActive(true);
             tblOrders.dataView().sort((left, right) -> Long.compare(right.get(colOrder), left.get(colOrder)));
             tblLines.dataView().sort((left, right) -> Long.compare(right.get(colLine), left.get(colLine)));
-            tblLines.dataView().filter(row -> row.get(colLine) != 23L);
+            tblLines.dataView().setRowFilter("Id <> 23");
 
             tblOrders.beginDataLoad();
             var lot21 = tblLots.loadRow(21L);
@@ -1110,7 +1110,7 @@ class MemTableTest {
             tbl.addColumn(colName);
             var first = tbl.loadRow("Existing");
             var view = tbl.dataView();
-            view.filter(row -> !"Hidden".equals(row.get(colName)));
+            view.setRowFilter("Name IS NULL OR Name <> 'Hidden'");
             var events = new ArrayList<String>();
             view.addPositionListener(event -> events.add("PositionChanged"));
             tbl.addTableListener(event -> events.add(event.kind().name()));
@@ -1143,7 +1143,7 @@ class MemTableTest {
             var second = tbl.loadRow(2L);
             var first = tbl.loadRow(3L);
             var view = tbl.dataView();
-            view.filter(row -> row != hidden);
+            view.setRowFilter("Id <> 1");
             view.sort(java.util.Comparator.comparing((tripous.data.DataRow row) -> row.get(colId)).reversed());
             tbl.setCurrentRow(second);
             var positions = new ArrayList<Integer>();
@@ -1156,7 +1156,7 @@ class MemTableTest {
             assertSame(hidden, tbl.defaultView().current());
             assertEquals(List.of(0, 0), positions);
 
-            view.filter(row -> false);
+            view.setRowFilter("FALSE");
             positions.clear();
             tbl.updateCurrentRow();
             assertNull(tbl.currentRow());
@@ -1279,7 +1279,7 @@ class MemTableTest {
             var secondDetail = tblDetail.loadRow(2L, "Ant");
             tblDetail.loadRow(2L, "#Hidden");
             var view = tblDetail.dataView();
-            view.filter(row -> !row.get(colName).startsWith("#"));
+            view.setRowFilter("Name NOT LIKE '#%'");
             view.sort(java.util.Comparator.comparing(row -> row.get(colName)));
             tblMaster.details().add(tblDetail, colId, colParent);
             tblMaster.setDetailsActive(true);
@@ -1422,7 +1422,7 @@ class MemTableTest {
         try (var tbl = new MemTable()) {
             tbl.addColumn(new DataColumn<>("Name", String.class));
             var first = tbl.loadRow("Visible");
-            tbl.dataView().filter(row -> row == first);
+            tbl.dataView().setRowFilter("Name = 'Visible'");
             var changes = new ArrayList<DataRow>();
             tbl.addCurrentRowChangedListener(event -> changes.add(event.row()));
             tbl.setEventsDisabled(true);
@@ -1626,7 +1626,7 @@ class MemTableTest {
             tbl.addColumn(new DataColumn<>("Id", Long.class));
             assertTrue(tbl.isEmpty());
             var row = tbl.loadRow(1L);
-            tbl.dataView().filter(candidate -> false);
+            tbl.dataView().setRowFilter("FALSE");
             assertFalse(tbl.isEmpty());
 
             tbl.deleteRow(row);

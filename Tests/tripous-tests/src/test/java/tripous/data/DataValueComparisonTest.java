@@ -125,7 +125,7 @@ class DataValueComparisonTest {
             modified.set("X", "i");
             deleted.remove();
             var ds = tbl.defaultView();
-            ds.filter(row -> row.get(colSame) != 0);
+            ds.setRowFilter("Same <> 0");
             assertEquals(3, ds.count());
             var changes = new AtomicInteger();
             tbl.addChangeListener(changes::incrementAndGet);
@@ -180,7 +180,7 @@ class DataValueComparisonTest {
             var first = tbl.loadRow("I");
             tbl.loadRow("ı");
             var ds = tbl.dataView();
-            ds.filter(row -> row == tbl.findRow("Code", "i"));
+            ds.setRowFilter("Code = 'i'");
             assertThrows(IllegalArgumentException.class, () -> tbl.setLocale(TURKISH));
             assertEquals(Locale.ROOT, tbl.locale());
             assertEquals(List.of(first), ds.rows());
@@ -198,7 +198,7 @@ class DataValueComparisonTest {
             tbl.addColumn(colResult);
             var first = tbl.loadRow("A", null);
             tbl.loadRow("B", null).remove();
-            tbl.defaultView().filter(row -> row.get(colResult) == 2);
+            tbl.defaultView().setRowFilter("Result = 2");
             tbl.addChangeListener(() -> fail("Failed settings must not publish changes"));
             assertThrows(TripousRuntimeException.class, () -> tbl.setCaseSensitive(false));
             assertTrue(tbl.caseSensitive());

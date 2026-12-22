@@ -166,6 +166,7 @@ public class DataTable implements AutoCloseable {
     }
     /** Detaches existing rows and clears the internal collections. */
     private void resetContents() {
+        openViews.forEach(DataView::resetRowFilter);
         resetRows();
         columns.forEach(DataColumn::unregister);
         expressionManager = null;
@@ -503,6 +504,9 @@ public class DataTable implements AutoCloseable {
             return false;
         }
         DataColumn<?> col = columns.get(index);
+        if (openViews.stream().anyMatch(view -> view.filterDependsOn(col))) {
+            throw new IllegalStateException("Column is referenced by a view filter: " + col.name());
+        }
         if (expressionManager != null) {
             if (expressionManager.hasDependents(col)) {
                 throw new IllegalStateException("Column is referenced by an expression: " + col.name());
@@ -720,7 +724,9 @@ public class DataTable implements AutoCloseable {
     }
     /** Clears the schema and data, including any pending changes. */
     public void clear() {
-        if (!columns.isEmpty() || !rows.isEmpty() || !deletedRows.isEmpty()) {
+        if (columns.isEmpty() && rows.isEmpty() && deletedRows.isEmpty()) {
+            openViews.forEach(DataView::resetRowFilter);
+        } else {
             onRowsClearing();
             resetContents();
             onRowsCleared();
@@ -1012,13 +1018,17 @@ public class DataTable implements AutoCloseable {
     public List<DataRow> selectRows(String expression) {
         return selectMatchingRows(rows, expression);
     }
+    /** Uses current table settings for both one-time and persistent row filters. */
+    boolean matchesFilter(DataRow row, RowFilterExpression filter) {
+        return filter.matches(row, comparer);
+    }
     /** Applies a one-time expression to a table or view without changing its selection or order. */
     List<DataRow> selectMatchingRows(List<DataRow> source, String expression) {
         if (expression == null || expression.isBlank()) {
             return List.copyOf(source);
         }
         var filter = new RowFilterExpression(this, expression);
-        return source.stream().filter(row -> filter.matches(row, comparer)).toList();
+        return source.stream().filter(row -> matchesFilter(row, filter)).toList();
     }
     /** Returns all active rows matching a named column value. */
     public List<DataRow> selectRows(String columnName, Object value) {

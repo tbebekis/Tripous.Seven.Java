@@ -8,6 +8,7 @@
 
 package tripous.data.internal.expressions;
 
+import tripous.data.DataColumn;
 import tripous.data.DataFieldType;
 import tripous.data.DataRow;
 import tripous.data.DataTable;
@@ -22,6 +23,12 @@ public final class RowFilterExpression {
     public RowFilterExpression(DataTable tbl, String source) {
         expression = new DataExpression(source, DataFieldType.Boolean);
         expression.bind(tbl);
+    }
+
+    //  ● Binding
+    /** Reports whether removing the given column would invalidate the filter. */
+    public boolean dependsOn(DataColumn<?> col) {
+        return expression.dependsOn(col);
     }
 
     //  ● Evaluation

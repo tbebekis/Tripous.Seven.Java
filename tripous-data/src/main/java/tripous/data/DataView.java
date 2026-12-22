@@ -8,6 +8,8 @@
 
 package tripous.data;
 
+import tripous.data.internal.expressions.RowFilterExpression;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -46,7 +48,8 @@ public final class DataView implements AutoCloseable {
     private boolean refreshPending;
     private final List<Predicate<PositionChangedArgs>> positionChangingListeners = new ArrayList<>();
     private Comparator<DataRow> sortOrder;
-    private Predicate<DataRow> rowFilter;
+    private String rowFilterText = "";
+    private RowFilterExpression rowFilter;
     private DataView masterSource;
     private List<DataColumn<?>> masterKeys = List.of();
     private List<DataColumn<?>> detailKeys = List.of();
@@ -139,13 +142,13 @@ public final class DataView implements AutoCloseable {
         return null;
     }
     /** Builds rows for a proposed filter without changing the current view. */
-    private List<DataRow> visibleRows(Predicate<DataRow> predicate) {
+    private List<DataRow> visibleRows(RowFilterExpression filter) {
         List<DataRow> ordered = new ArrayList<>(tbl.rows());
         if (masterSource != null) {
             applyMasterFilter(ordered);
         }
-        if (predicate != null) {
-            ordered.removeIf(predicate.negate());
+        if (filter != null) {
+            ordered.removeIf(row -> !tbl.matchesFilter(row, filter));
         }
         if (sortOrder != null) {
             ordered.sort(sortOrder);
@@ -409,7 +412,7 @@ public final class DataView implements AutoCloseable {
     /** Clears work-view criteria before the owning table replaces its schema and rows. */
     void resetForCopy() {
         requireOpen();
-        rowFilter = null;
+        resetRowFilter();
         sortOrder = null;
     }
 
@@ -444,13 +447,45 @@ public final class DataView implements AutoCloseable {
     }
 
     //  ● Filtering
-    /** Keeps rows that match the predicate. A null predicate clears the filter. */
-    public void filter(Predicate<DataRow> predicate) {
+    /** Escapes literal text inside a single-quoted LIKE pattern, without adding quotes or wildcards. */
+    public static String escapeLikeValue(String value) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        var result = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            switch (ch) {
+                case '\'' -> result.append("''");
+                case '%', '*', '[', ']' -> result.append('[').append(ch).append(']');
+                default -> result.append(ch);
+            }
+        }
+        return result.toString();
+    }
+    /** Releases schema references before a reset. The table publishes the final rows. */
+    void resetRowFilter() {
+        rowFilterText = "";
+        rowFilter = null;
+    }
+    /** Reports whether the active expression requires this column. */
+    boolean filterDependsOn(DataColumn<?> col) {
+        return rowFilter != null && rowFilter.dependsOn(col);
+    }
+    /** Returns the assigned expression verbatim, or an empty string after clearing it. */
+    public String rowFilter() {
         requireOpen();
-        if (preparingViewChange) {
+        return rowFilterText;
+    }
+    /** Applies a bound expression to the view. Null or blank text removes the restriction. */
+    public void setRowFilter(String value) {
+        requireOpen();
+        String text = Objects.requireNonNullElse(value, "");
+        if (preparingViewChange || rowFilterText.equals(text)) {
             return;
         }
-        var visible = visibleRows(predicate);
+        var candidate = text.isBlank() ? null : new RowFilterExpression(tbl, text);
+        var visible = visibleRows(candidate);
         if (current != null && !visible.contains(current)
                 && !allowPositionChange(visible.isEmpty() ? null : visible.getFirst(), visible.isEmpty() ? -1 : 0)) {
             if (refreshPending) {
@@ -458,8 +493,18 @@ public final class DataView implements AutoCloseable {
             }
             return;
         }
-        rowFilter = predicate;
-        publishRows(refreshPending ? visibleRows(predicate) : visible);
+        // A position listener can finish an edit while the old filter is still active.
+        if (refreshPending) {
+            try {
+                visible = visibleRows(candidate);
+            } catch (RuntimeException ex) {
+                refresh();
+                throw ex;
+            }
+        }
+        rowFilterText = text;
+        rowFilter = candidate;
+        publishRows(visible);
         if (notificationsDeferred()) {
             filterNotificationPending = true;
         } else {
@@ -557,7 +602,7 @@ public final class DataView implements AutoCloseable {
     public void removeSortListener(Runnable listener) {
         sortListeners.remove(listener);
     }
-    /** Registers a listener called after filter applies or clears the predicate. */
+    /** Registers a listener called after setRowFilter applies or clears an expression. */
     public void addFilterListener(Runnable listener) {
         requireOpen();
         filterListeners.add(Objects.requireNonNull(listener, "listener"));
@@ -609,6 +654,7 @@ public final class DataView implements AutoCloseable {
             return;
         }
         closed = true;
+        resetRowFilter();
         detachMaster();
         tbl.releaseView(this);
         rows = List.of();

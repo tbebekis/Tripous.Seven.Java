@@ -132,6 +132,7 @@ public class CustomerDemo extends Application {
         Button btnRevert = new Button("Revert changes");
         gridCustomers.setId("gridCustomers");
         gridContacts.setId("gridContacts");
+        edtFilter.setId("edtFilter");
         edtName.setId("edtName");
         edtContact.setId("edtContact");
         btnNew.setId("btnNew");
@@ -313,11 +314,8 @@ public class CustomerDemo extends Application {
     //  ● Filtering
     /** Filters customers by a case-insensitive substring of their name. */
     private void filterCustomers(String text) {
-        String query = text == null ? "" : text.strip().toLowerCase(Locale.ROOT);
-        dsCustomers.filter(query.isEmpty() ? null : row -> {
-            String name = row.get(colName);
-            return name != null && name.toLowerCase(Locale.ROOT).contains(query);
-        });
+        String query = text == null ? "" : text.strip();
+        dsCustomers.setRowFilter(query.isEmpty() ? "" : "Name LIKE '%" + DataView.escapeLikeValue(query) + "%'");
     }
 
     //  ● Customer insertion

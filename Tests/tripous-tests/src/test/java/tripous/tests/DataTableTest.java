@@ -167,7 +167,7 @@ class DataTableTest {
 
             var dsCustomers = tblCustomers.defaultView();
             var dsContacts = tblContacts.defaultView();
-            dsCustomers.filter(row -> !row.get(colName).startsWith("#"));
+            dsCustomers.setRowFilter("Name NOT LIKE '#%'");
             dsCustomers.sort(Comparator.comparing(row -> row.get(colName)));
             dsCustomers.select(dana);
             dsContacts.setMasterSource(dsCustomers, colId, colCustomerId);
@@ -389,7 +389,7 @@ class DataTableTest {
             assertEquals(List.of(first, second), defaultView.rows());
             assertSame(first, defaultView.current());
 
-            independent.filter(row -> row == second);
+            independent.setRowFilter("Name <> 'Alex'");
             second.set(colName, "Updated");
             assertEquals(List.of(second), independent.rows());
             assertEquals("Updated", defaultView.rows().getLast().get(colName));
@@ -405,7 +405,7 @@ class DataTableTest {
             var second = tbl.loadRow("Dana");
             tbl.loadRow("Maria");
             var view = tbl.defaultView();
-            view.filter(row -> !"Maria".equals(row.get(colName)));
+            view.setRowFilter("Name <> 'Maria'");
             view.sort(Comparator.comparing(row -> row.get(colName), Comparator.reverseOrder()));
 
             view.moveTo(0);
@@ -429,7 +429,7 @@ class DataTableTest {
             assertTrue(view.canNext());
             view.next();
             assertSame(second, view.current());
-            view.filter(row -> false);
+            view.setRowFilter("FALSE");
             assertFalse(view.canMoveTo(0));
             assertFalse(view.canFirst());
             assertFalse(view.canPrevious());
@@ -455,8 +455,8 @@ class DataTableTest {
             view.addFilterListener(filtered);
 
             view.sort(Comparator.comparing(row -> row.get(colName)));
-            view.filter(row -> row == first);
-            view.filter(null);
+            view.setRowFilter("Name = 'Dana'");
+            view.setRowFilter(null);
             view.sort(null);
             view.next();
             second.set(colName, "Kate");
@@ -466,7 +466,7 @@ class DataTableTest {
             view.removeSortListener(sorted);
             view.removeFilterListener(filtered);
             view.sort(null);
-            view.filter(null);
+            view.setRowFilter(null);
             assertEquals(2, sorts.size());
             assertEquals(2, filters.size());
         }
@@ -488,7 +488,7 @@ class DataTableTest {
             };
             view.addPositionChangingListener(veto);
             view.next();
-            view.filter(row -> row == second);
+            view.setRowFilter("Name = 'Alex'");
             assertSame(first, view.current());
             assertEquals(List.of(first, second), view.rows());
             assertEquals(List.of(second, second), requests);

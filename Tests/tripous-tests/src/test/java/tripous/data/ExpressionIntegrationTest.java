@@ -38,7 +38,7 @@ class ExpressionIntegrationTest {
             DS.sort(Comparator.comparing(row -> row.get(colNet)));
             DS.select(first);
             var filtered = tbl.defaultView();
-            filtered.filter(row -> row.get(colNet) >= 15);
+            filtered.setRowFilter("Net >= 15");
             filtered.select(second);
             var snapshots = new ArrayList<List<Integer>>();
             DS.addChangeListener(() -> snapshots.add(DS.rows().stream().map(row -> row.get(colNet)).toList()));
@@ -103,7 +103,7 @@ class ExpressionIntegrationTest {
             tbl.addColumn(colTotal);
             colTotal.setExpression("Units * 10");
             var DS = tbl.dataView();
-            DS.filter(row -> row.get(colTotal) >= 20);
+            DS.setRowFilter("Total >= 20");
             store.execSql(context -> {
                 store.execSql(context, "create table Lines (Units integer)");
                 store.execSql(context, "insert into Lines values (1), (3)");
