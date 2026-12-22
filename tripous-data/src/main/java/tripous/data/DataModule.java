@@ -19,16 +19,19 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 
 /** Owns the list, item tree and independent stock tables for one editing session. */
@@ -224,6 +227,40 @@ public class DataModule implements IDataModule, AutoCloseable {
     private void editJsonItem(String id) throws SQLException {
         if (!edit(jsonConvertRowId(id))) {
             throw new NoSuchElementException("Item '" + id + "' was not found in data module '" + name() + "'.");
+        }
+    }
+    /** Finds a single active parent, rejecting ambiguous packet relationships. */
+    private static DataRow packetParent(MemTable tblMaster, Predicate<DataRow> matches) {
+        DataRow result = null;
+        for (var candidate : tblMaster.rows()) {
+            if (matches.test(candidate)) {
+                if (result != null) {
+                    throw new IllegalStateException("Multiple matching parents in '" + tblMaster.name() + "'.");
+                }
+                result = candidate;
+            }
+        }
+        return result;
+    }
+    /** Selects ancestors first so each detail becomes visible under its actual parent. */
+    private static void selectPacketRow(MemTable tbl, DataRow row) {
+        var tblMaster = tbl.master();
+        if (tblMaster != null) {
+            var parent = packetParent(tblMaster, candidate -> {
+                for (int i = 0; i < tbl.masterFields().size(); i++) {
+                    if (!Objects.equals(candidate.get(tbl.masterFields().get(i)), row.get(tbl.detailFields().get(i)))) {
+                        return false;
+                    }
+                }
+                return true;
+            });
+            if (parent == null) {
+                throw new IllegalStateException("The packet row in '" + tbl.name() + "' has no parent.");
+            }
+            selectPacketRow(tblMaster, parent);
+        }
+        if (!tbl.trySetCurrentRow(row)) {
+            throw new IllegalStateException("The packet row in '" + tbl.name() + "' is not visible.");
         }
     }
 
@@ -935,6 +972,125 @@ public class DataModule implements IDataModule, AutoCloseable {
         lastTableSetResult = null;
         checkJsonId(id);
         delete(jsonConvertRowId(id));
+    }
+
+    //  ● JSON item reconstruction
+    /** Requires exactly the server's item tables, including empty details, with columns in schema order. */
+    protected final void validateJsonItemTree(JsonDataModule source) {
+        Objects.requireNonNull(source, "source");
+        if (!name().equalsIgnoreCase(source.name())) {
+            throw new IllegalArgumentException("The packet does not belong to the requested module.");
+        }
+        if (source.tables() == null) {
+            throw new IllegalArgumentException("The packet must contain the complete item tree.");
+        }
+        var packets = new TreeMap<String, JsonDataTable>(String.CASE_INSENSITIVE_ORDER);
+        for (var packet : source.tables()) {
+            if (packet == null || packet.name() == null || packet.name().isBlank()) {
+                throw new IllegalArgumentException("Each item table in the packet must have a name.");
+            }
+            if (packets.put(packet.name(), packet) != null) {
+                throw new IllegalArgumentException("Duplicate packet table '" + packet.name() + "'.");
+            }
+        }
+        for (var tbl : tblItem.getTreeAsFlatList()) {
+            var packet = packets.remove(tbl.name());
+            if (packet == null) {
+                throw new IllegalArgumentException("Missing packet table '" + tbl.name() + "'.");
+            }
+            var columns = packet.columns();
+            if (columns == null || columns.size() != tbl.columnCount()) {
+                throw new IllegalArgumentException("Expected all columns of table '" + tbl.name() + "'.");
+            }
+            for (int i = 0; i < columns.size(); i++) {
+                var col = columns.get(i);
+                if (col == null || !tbl.findColumn(i).name().equalsIgnoreCase(col.name())) {
+                    throw new IllegalArgumentException("Invalid column at index " + i + " in '" + tbl.name() + "'.");
+                }
+            }
+        }
+        if (!packets.isEmpty()) {
+            throw new IllegalArgumentException("Unexpected packet table '" + packets.firstKey() + "'.");
+        }
+    }
+    /** Copies rows using the server schema and collects deletions throughout this subtree. */
+    protected void jsonApplyTableRows(MemTable tbl, JsonDataModule source, List<DataRow> deferredDeletes) {
+        if (tbl == null || source == null || source.tables() == null) {
+            return;
+        }
+        for (var packet : source.tables()) {
+            if (packet != null && tbl.name().equalsIgnoreCase(packet.name())) {
+                packet.rowsTo(tbl, deferredDeletes);
+                for (var tblDetail : tbl.details().tables()) {
+                    jsonApplyTableRows(tblDetail, source, deferredDeletes);
+                }
+                return;
+            }
+        }
+    }
+    /** Restores a validated packet in a fresh module, deleting descendants before their parents. */
+    protected final void restoreJsonItemTree(JsonDataModule source) {
+        setState(DataMode.fromValue(source.state()));
+        tblItem.beginDataLoad();
+        try {
+            var deferredDeletes = new ArrayList<DataRow>();
+            jsonApplyTableRows(tblItem, source, deferredDeletes);
+            deferredDeletes.sort(Comparator.comparingInt((DataRow row) -> ((MemTable) row.table()).level()).reversed());
+            for (var row : deferredDeletes) {
+                row.remove();
+            }
+        } finally {
+            tblItem.endDataLoad();
+        }
+    }
+    /** Prepares one top or detail row in a fresh module without saving the working tree. */
+    public final JsonDataTable jsonGetRowDefaults(String tableName, String parentId, JsonDataModule source)
+            throws SQLException {
+        if (tableName == null || tableName.isBlank()) {
+            throw new IllegalArgumentException("A table name is required.");
+        }
+        validateJsonItemTree(source);
+        var tblTarget = getTable(tableName);
+        DataRow row;
+        if (tblTarget == tblItem) {
+            if (parentId != null && !parentId.isEmpty() || source.tables().stream().anyMatch(packet ->
+                    packet.rows() != null && !packet.rows().isEmpty()
+                    || packet.deleted() != null && !packet.deleted().isEmpty())) {
+                throw new IllegalArgumentException("A new top row requires an empty item tree and no parent.");
+            }
+            insert();
+            row = currentRow();
+        } else {
+            if (parentId == null || parentId.isBlank()) {
+                throw new IllegalArgumentException("A parent ID is required.");
+            }
+            if (source.state() != DataMode.Edit.value() && source.state() != DataMode.Insert.value()) {
+                throw new IllegalArgumentException("An active item is required to add a detail.");
+            }
+            restoreJsonItemTree(source);
+            var tblMaster = tblTarget.master();
+            var parent = packetParent(tblMaster, candidate ->
+                    parentId.equalsIgnoreCase(Objects.toString(candidate.get(tblMaster.keyField()), "")));
+            if (parent == null) {
+                throw new IllegalArgumentException("The parent row was not found in the working tree.");
+            }
+            selectPacketRow(tblMaster, parent);
+            row = tblTarget.addNewRow();
+        }
+        try (var tblResult = tblTarget.clone()) {
+            tblResult.importRow(row);
+            var definition = moduleDef.getTables().stream()
+                    .filter(item -> item.name().equalsIgnoreCase(tblTarget.name())).findFirst().orElseThrow();
+            return new JsonDataTable(tblResult, definition);
+        }
+    }
+    /** Restores the validated item tree in a fresh module and returns the reloaded item after saving. */
+    public JsonDataModule jsonCommit(JsonDataModule source) throws SQLException {
+        lastTableSetResult = null;
+        validateJsonItemTree(source);
+        restoreJsonItemTree(source);
+        commit(true);
+        return new JsonDataModule(this);
     }
 
     //  ● JSON list filters

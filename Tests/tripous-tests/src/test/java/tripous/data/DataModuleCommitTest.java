@@ -17,6 +17,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import tripous.AppUser;
 import tripous.ExecTime;
+import tripous.Json;
 import tripous.UserContext;
 
 import java.nio.file.Path;
@@ -404,6 +405,12 @@ class DataModuleCommitTest {
     @ParameterizedTest
     @EnumSource(DbServerType.class)
     void commitsTree(DbServerType type) throws SQLException {
+        var store = providerStore(type);
+        exerciseTree(store, false, false);
+        exerciseTree(store, true, false);
+    }
+    /** Selects a dedicated provider database or the local SQLite fixture. */
+    private SqlStore providerStore(DbServerType type) {
         if (type != DbServerType.Sqlite) {
             String key = "TRIPOUS_TEST_" + type.name().toUpperCase(Locale.ROOT) + "_MODULE_CONNECTION_STRING";
             String source = System.getenv(key);
@@ -412,9 +419,7 @@ class DataModuleCommitTest {
             info.setConnectionString(source);
         }
         Db.connections().add(info);
-        var store = new SqlStore(info);
-        exerciseTree(store, false);
-        exerciseTree(store, true);
+        return new SqlStore(info);
     }
     /** Declares matching key widths and links at each level. */
     private static void defineTable(TableDef table, boolean integer, boolean root) {
@@ -435,7 +440,7 @@ class DataModuleCommitTest {
         }
     }
     /** Creates three related tables with immediate constraints and drops them in reverse order. */
-    private void exerciseTree(SqlStore store, boolean integer) throws SQLException {
+    private void exerciseTree(SqlStore store, boolean integer, boolean json) throws SQLException {
         String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase(Locale.ROOT);
         String root = "TPR" + suffix;
         String detail = "TPD" + suffix;
@@ -451,10 +456,15 @@ class DataModuleCommitTest {
         defineTable(lines.addDetail(leaf, "Id", "ParentId"), integer, false);
         try (var first = new TreeTable(store, root, null, integer);
                 var second = new TreeTable(store, detail, root, integer);
-                var third = new TreeTable(store, leaf, detail, integer);
-                var module = def.create()) {
-            insertTree(module, detail, leaf, integer);
-            updateTree(module, detail, leaf);
+                var third = new TreeTable(store, leaf, detail, integer)) {
+            if (json) {
+                exchangeTree(def, integer);
+            } else {
+                try (var module = def.create()) {
+                    insertTree(module, detail, leaf, integer);
+                    updateTree(module, detail, leaf);
+                }
+            }
         }
     }
 
@@ -498,6 +508,110 @@ class DataModuleCommitTest {
                 }
             }
         }
+    }
+
+    //  ● JSON tree transfers
+    /** Exercises independent requests with both UUIDs and temporary integer keys. */
+    @ParameterizedTest
+    @EnumSource(DbServerType.class)
+    void commitsJsonTree(DbServerType type) throws SQLException {
+        var store = providerStore(type);
+        exerciseTree(store, false, true);
+        exerciseTree(store, true, true);
+    }
+    /** Emulates the browser sending tables in a different order with case variations. */
+    private static JsonDataModule transfer(JsonDataModule packet) {
+        var copy = Json.deserialize(Json.serialize(packet), JsonDataModule.class);
+        for (var table : copy.tables()) {
+            table.setName(table.name().toLowerCase(Locale.ROOT));
+            for (var col : table.columns()) {
+                col.setName(col.name().toUpperCase(Locale.ROOT));
+            }
+        }
+        copy.setName(copy.name().toUpperCase(Locale.ROOT));
+        java.util.Collections.reverse(copy.tables());
+        return copy;
+    }
+    /** Requests one default row and appends it to the client tree. */
+    private static JsonDataRow addPacketRow(ModuleDef def, JsonDataModule packet, int index, Object parent,
+            String caption) throws SQLException {
+        var table = packet.tables().get(index);
+        try (var module = def.create()) {
+            String id = parent == null ? null : parent.toString().toLowerCase(Locale.ROOT);
+            var result = module.jsonGetRowDefaults(table.name(), id, transfer(packet));
+            assertEquals(1, result.rows().size());
+            assertTrue(result.deleted().isEmpty());
+            var row = result.rows().getFirst();
+            assertEquals(DataRowState.Added.value(), row.state());
+            if (index == 0) {
+                packet.setState(DataMode.Insert.value());
+            } else {
+                assertEquals(parent, row.data()[1]);
+            }
+            row.data()[index == 0 ? 1 : 2] = caption;
+            table.rows().add(row);
+            return row;
+        }
+    }
+    /** Saves through the JSON entry point and verifies a reloaded session. */
+    private static JsonDataModule savePacket(ModuleDef def, JsonDataModule packet) throws SQLException {
+        try (var module = def.create()) {
+            var result = module.jsonCommit(transfer(packet));
+            assertEquals(DataMode.Edit.value(), result.state());
+            assertEquals(TableSetResultStatus.Success, module.lastTableSetResult().status());
+            assertFalse(module.hasChanges());
+            return result;
+        }
+    }
+    /** Saves a nested tree, checks a stale update and deletes a branch in a separate request. */
+    private static void exchangeTree(ModuleDef def, boolean integer) throws SQLException {
+        JsonDataModule packet;
+        try (var module = def.create()) {
+            packet = module.jsonInitialize();
+        }
+        var root = addPacketRow(def, packet, 0, null, "Root");
+        var first = addPacketRow(def, packet, 1, root.data()[0], "First");
+        var second = addPacketRow(def, packet, 1, root.data()[0], "Second");
+        assertNotEquals(first.data()[0], second.data()[0]);
+        addPacketRow(def, packet, 2, second.data()[0], "Leaf");
+        if (integer) {
+            assertTrue((Integer) root.data()[0] < 0);
+        }
+        var saved = savePacket(def, packet);
+        var item = saved.tables().getFirst().rows().getFirst();
+        if (integer) {
+            assertTrue((Integer) item.data()[0] > 0);
+        } else {
+            assertEquals(root.data()[0], item.data()[0]);
+        }
+        var lines = saved.tables().get(1).rows();
+        assertEquals(2, lines.size());
+        var parent = lines.stream().filter(line -> "Second".equals(line.data()[2])).findFirst().orElseThrow();
+        assertEquals(item.data()[0], parent.data()[1]);
+        var leaf = saved.tables().getLast().rows().getFirst();
+        assertEquals(parent.data()[0], leaf.data()[1]);
+        leaf.data()[2] = "Updated";
+        leaf.setState(DataRowState.Modified.value());
+        var updated = savePacket(def, saved);
+        assertEquals("Updated", updated.tables().getLast().rows().getFirst().data()[2]);
+        assertNotEquals(item.data()[2], updated.tables().getFirst().rows().getFirst().data()[2]);
+        try (var stale = def.create()) {
+            assertThrows(RowVersionConflictException.class, () -> stale.jsonCommit(transfer(saved)));
+            assertEquals(TableSetResultStatus.RowVersionConflict, stale.lastTableSetResult().status());
+        }
+        for (int i = 1; i <= 2; i++) {
+            var table = updated.tables().get(i);
+            int keyIndex = i == 1 ? 0 : 1;
+            var row = table.rows().stream().filter(candidate -> parent.data()[0].equals(candidate.data()[keyIndex]))
+                    .findFirst().orElseThrow();
+            table.rows().remove(row);
+            row.setState(DataRowState.Deleted.value());
+            table.deleted().add(row);
+        }
+        var deleted = savePacket(def, updated);
+        assertEquals(1, deleted.tables().get(1).rows().size());
+        assertEquals("First", deleted.tables().get(1).rows().getFirst().data()[2]);
+        assertTrue(deleted.tables().getLast().rows().isEmpty());
     }
 
     //  ● Tree assertions

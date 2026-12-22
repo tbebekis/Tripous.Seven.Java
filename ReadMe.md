@@ -454,6 +454,34 @@ Edit and delete require a nonblank ID. The protected `jsonConvertRowId(id)`
 hook parses integer keys at the declared width and preserves string keys
 exactly. Applications can override it for custom ID formats.
 
+## Requesting defaults and saving an item tree
+
+Create a fresh module for each request. Both operations validate the module
+name and require every item table exactly once, including empty details.
+Table order is immaterial. List every column in server schema order because
+row values are positional. Names are compared case-insensitively. A client
+can send just the column names, for example
+`"Columns": [{"Name":"Id"},{"Name":"Caption"}]`. The server supplies
+the types, constraints and expressions.
+
+`jsonGetRowDefaults(tableName, parentId, packet)` returns a table containing
+one new row without saving it. For the top row, supply an empty tree and
+no parent. For a detail, send the current Insert or Edit tree and the
+immediate parent's key as text. The module selects the parent's ancestors
+before applying detail defaults. Append the returned row to the client tree.
+
+```java
+try (var module = definition.create()) {
+    JsonDataModule saved = module.jsonCommit(packet);
+}
+```
+
+`jsonCommit` restores rows using the same server schema, applies deferred
+deletions deepest first and calls `commit(true)`. Replace the client tree
+with the returned packet to pick up assigned keys and the new row version.
+If reconstruction fails, discard the request module. Earlier tables may
+already contain rows in memory.
+
 ## Restoring rows from a JSON packet
 
 Prepare the destination schema first. The destination column order and types

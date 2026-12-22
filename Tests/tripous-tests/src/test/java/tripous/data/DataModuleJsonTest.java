@@ -18,10 +18,13 @@ import tripous.Json;
 
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -151,6 +154,134 @@ public class DataModuleJsonTest {
             store.execSql("drop table Customer");
             assertThrows(SQLException.class, () -> module.jsonEdit("1"));
             assertEquals(TableSetResultStatus.LoadFailed, module.lastTableSetResult().status());
+        }
+    }
+
+    //  ● JSON packet validation
+    /** Both entry points must reject structural errors before applying any rows. */
+    @Test
+    void checksCompleteTreeBeforeRestore() throws SQLException {
+        definition.table().addStringId();
+        var store = seed("text", "'C1'");
+        var detail = definition.table().addDetail("Lines", "Id", "ParentId");
+        detail.addStringId();
+        detail.addString("ParentId", 40);
+        store.execSql("create table Lines(Id text primary key, ParentId text)");
+        try (var module = definition.create()) {
+            var packet = module.jsonEdit("C1");
+            var result = module.lastTableSetResult();
+            packet.tables().removeLast();
+            assertThrows(IllegalArgumentException.class, () -> module.jsonCommit(packet));
+            assertNotNull(result);
+            assertNull(module.lastTableSetResult());
+            assertEquals("C1", module.id());
+        }
+        try (var module = definition.create()) {
+            var invalid = List.<Consumer<JsonDataModule>>of(
+                    packet -> packet.setName("Other"),
+                    packet -> packet.setTables(null),
+                    packet -> packet.tables().removeLast(),
+                    packet -> packet.tables().add(null),
+                    packet -> packet.tables().getLast().setName(" "),
+                    packet -> packet.tables().getLast().setName("customer"),
+                    packet -> {
+                        var extra = new JsonDataTable();
+                        extra.setName("Other");
+                        packet.tables().add(extra);
+                    },
+                    packet -> packet.tables().getLast().setColumns(null),
+                    packet -> packet.tables().getLast().columns().removeLast(),
+                    packet -> packet.tables().getLast().columns().add(new JsonDataColumn()),
+                    packet -> packet.tables().getLast().columns().set(0, null),
+                    packet -> Collections.swap(packet.tables().getLast().columns(), 0, 1));
+            for (var change : invalid) {
+                var packet = module.jsonInitialize();
+                packet.setState(DataMode.Edit.value());
+                var row = new JsonDataRow();
+                row.setState(DataRowState.Unchanged.value());
+                row.setData(new Object[]{"C1", "First"});
+                packet.tables().getFirst().rows().add(row);
+                change.accept(packet);
+                assertThrows(IllegalArgumentException.class, () -> module.jsonCommit(packet));
+                assertThrows(IllegalArgumentException.class, () -> module.jsonGetRowDefaults("Lines", "C1", packet));
+                assertEquals(DataMode.None, module.state());
+                assertEquals(0, module.itemTable().rowCount());
+                assertFalse(module.itemTable().isLoadingData());
+            }
+        }
+    }
+    /** A top default requires an empty tree, including the list of deleted rows. */
+    @Test
+    void checksTopDefaults() throws SQLException {
+        definition.table().addStringId();
+        var store = seed("text", "'C1'");
+        try (var module = new DataModule() {
+            /** Supplies an application-specific default for the response. */
+            @Override
+            protected void setDefaultValues() {
+                currentRow().set("Caption", "Default");
+            }
+        }) {
+            module.initialize(definition);
+            var packet = module.jsonInitialize();
+            assertThrows(IllegalArgumentException.class, () -> module.jsonGetRowDefaults(" ", null, packet));
+            assertThrows(IllegalArgumentException.class, () -> module.jsonGetRowDefaults("Customer", " ", packet));
+            var table = packet.tables().getFirst();
+            table.deleted().add(new JsonDataRow());
+            assertThrows(IllegalArgumentException.class, () -> module.jsonGetRowDefaults("Customer", null, packet));
+            table.deleted().clear();
+            table.rows().add(new JsonDataRow());
+            assertThrows(IllegalArgumentException.class, () -> module.jsonGetRowDefaults("Customer", null, packet));
+            table.rows().clear();
+            var defaults = module.jsonGetRowDefaults("customer", "", packet);
+            assertEquals("Default", defaults.rows().getFirst().data()[1]);
+            assertTrue(table.rows().isEmpty());
+            assertEquals(1, store.int64Result("select count(*) from Customer", -1));
+        }
+    }
+    /** Reads name-only column descriptions, enforces parent selection and releases failed loads. */
+    @Test
+    void restoresBrowserDefaults() throws SQLException {
+        definition.table().addStringId();
+        var store = seed("text", "'C1'");
+        var detail = definition.table().addDetail("Lines", "Id", "ParentId");
+        detail.addStringId();
+        detail.addString("ParentId", 40);
+        detail.addString("Label", 40);
+        store.execSql("create table Lines(Id text primary key, ParentId text, Label text)");
+        var packet = Json.deserialize("""
+                {"Name":"customers","State":4,"Tables":[
+                  {"Name":"lines","Columns":[{"Name":"Id"},{"Name":"ParentId"},{"Name":"Label"}]},
+                  {"Name":"customer","Columns":[{"Name":"ID"},{"Name":"caption"}],
+                   "Rows":[{"State":2,"Data":["C1","First"]}]}
+                ]}
+                """, JsonDataModule.class);
+        try (var module = new DataModule() {
+            /** Derives the default from the selected master. */
+            @Override
+            protected void setDefaultValues(MemTable tbl, DataRow row) {
+                row.set("Label", currentRow().get("Caption"));
+            }
+        }) {
+            module.initialize(definition);
+            assertThrows(IllegalArgumentException.class, () -> module.jsonGetRowDefaults("Lines", "", packet));
+            packet.setState(0);
+            assertThrows(IllegalArgumentException.class, () -> module.jsonGetRowDefaults("Lines", "C1", packet));
+            packet.setState(4);
+            var result = module.jsonGetRowDefaults("LINES", "c1", packet);
+            assertEquals("C1", result.rows().getFirst().data()[1]);
+            assertEquals("First", result.rows().getFirst().data()[2]);
+            assertEquals(0, store.int64Result("select count(*) from Lines", -1));
+        }
+        try (var module = definition.create()) {
+            assertThrows(IllegalArgumentException.class, () -> module.jsonGetRowDefaults("Lines", "C2", packet));
+        }
+        try (var module = definition.create()) {
+            packet.tables().getFirst().rows().add(new JsonDataRow());
+            assertThrows(IllegalArgumentException.class, () -> module.jsonCommit(packet));
+            assertFalse(module.itemTable().isLoadingData());
+            assertFalse(module.getTable("Lines").isLoadingData());
+            assertNull(module.lastTableSetResult());
         }
     }
 
