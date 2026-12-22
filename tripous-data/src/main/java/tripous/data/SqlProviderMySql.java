@@ -44,6 +44,14 @@ public final class SqlProviderMySql extends SqlProvider {
     }
 
     //  ● Database metadata
+    /** Client-side Connector/J statements execute a query to discover metadata. Require server preparation here. */
+    @Override
+    JdbcConnectionSettings selectSchemaSettings(JdbcConnectionSettings settings) {
+        var properties = settings.properties();
+        properties.setProperty("useServerPrepStmts", "true");
+        properties.setProperty("emulateUnsupportedPstmts", "false");
+        return new JdbcConnectionSettings(settings.url(), properties);
+    }
     /** Infers the logical type of a missing field definition from a physical column. */
     @Override
     DataFieldType getMetadataFieldType(DbMetaColumn column) {

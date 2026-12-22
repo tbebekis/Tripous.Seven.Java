@@ -745,6 +745,35 @@ The `Log` prefix reduces the risk of conflicts with reserved SQL words across
 providers. `LogTime` stores a UTC timestamp in `yyyy-MM-dd HH:mm:ss.SSS` format.
 Creating the table does not enable database logging.
 
+## Describing SELECT output
+
+Use `SqlStore.getSelectSqlSchema` to inspect the columns returned by a SELECT.
+The result includes aliases and repeated labels in projection order. Use
+`DbSchema` for the physical tables, keys and constraints of a database.
+
+```java
+var params = new SqlParams().add("Active", 1);
+var columns = store.getSelectSqlSchema(
+        "select Id, Name as CustomerName from Customer where Active = :Active", params);
+SqlResultColumn colName = columns.get(1);
+```
+
+For a statement without parameters, pass just the SQL text. Both overloads
+return an immutable list. Each column has a `name()`, a Java `dataType()`
+and a `columnSize()` based on the driver's reported precision. For text this
+is normally a character count. For numeric types it can be a digit count.
+Zero means that no positive precision was available. An unknown Java type
+is `Object.class`, as for some SQLite expressions.
+
+The store opens its own transaction and asks the prepared statement for
+metadata. It never loads rows to infer missing types. A driver that cannot
+describe the statement causes the operation to fail. For MySQL only the
+metadata connection requires server-side preparation and disables fallback
+to client-side emulation. Ordinary queries retain the application's options.
+
+The read-only server tests use the same `TRIPOUS_TEST_*_CONNECTION_STRING`
+variables as the scalar checks. They use derived tables and require no DDL.
+
 ## Reading database metadata
 
 For a named `DbConnectionInfo`, `schema()` returns a shared `DbSchema` without

@@ -20,7 +20,9 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -382,6 +384,40 @@ public final class SqlStore {
         try (var context = beginTransactionContext()) {
             action.execute(context);
             context.commit();
+        }
+    }
+
+    //  ● SELECT metadata
+    /** Describes the output of a parameterless SELECT without loading rows. */
+    public List<SqlResultColumn> getSelectSqlSchema(String sqlText) throws SQLException {
+        return getSelectSqlSchema(sqlText, new SqlParams());
+    }
+    /**
+     * Returns an immutable snapshot in projection order, preserving aliases and duplicate labels.
+     * Requires prepared statement metadata. No result rows are requested as a fallback.
+     */
+    public List<SqlResultColumn> getSelectSqlSchema(String sqlText, SqlParams params) throws SQLException {
+        Objects.requireNonNull(params, "params");
+        try (var context = provider.beginTransactionContext(connectionInfo, true)) {
+            var columns = new ArrayList<SqlResultColumn>();
+            try (var command = provider.createCommand(context, sqlText, params, connectionInfo.commandTimeoutSeconds())) {
+                logSql(command);
+                var metadata = command.statement().getMetaData();
+                if (metadata == null) {
+                    throw new SQLException("SELECT metadata is unavailable for " + provider.name() + ".");
+                }
+                int count = metadata.getColumnCount();
+                for (int i = 1; i <= count; i++) {
+                    columns.add(new SqlResultColumn(metadata.getColumnLabel(i), provider.resultColumnType(metadata, i),
+                            Math.max(0, metadata.getPrecision(i))));
+                }
+            }
+            context.commit();
+            return List.copyOf(columns);
+        } catch (SQLException ex) {
+            throw logFailure(TripousSqlException.wrap(ex), sqlText, params);
+        } catch (RuntimeException ex) {
+            throw logFailure(TripousRuntimeException.wrap(ex), sqlText, params);
         }
     }
 

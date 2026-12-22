@@ -42,6 +42,23 @@ class SqlProviderMySqlTest {
         assertThrows(IllegalArgumentException.class, () -> provider.normalizeConnectionString(
                 new JdbcConnectionSettings("jdbc:sqlite:test", new Properties())));
     }
+    /** Metadata requires server preparation without changing the caller's normal JDBC options. */
+    @Test
+    void isolatesSelectSchemaSettings() {
+        var info = new DbConnectionInfo();
+        info.setDbServerType(DbServerType.MySql);
+        info.setConnectionString("Server=localhost;Database=Tripous;useServerPrepStmts=false;"
+                + "emulateUnsupportedPstmts=true;sslMode=REQUIRED");
+        var original = info.jdbcConnectionSettings();
+        var schema = provider.selectSchemaSettings(original);
+        assertEquals(original.url(), schema.url());
+        assertEquals("true", schema.properties().getProperty("useServerPrepStmts"));
+        assertEquals("false", schema.properties().getProperty("emulateUnsupportedPstmts"));
+        assertEquals("REQUIRED", schema.properties().getProperty("sslMode"));
+        assertSame(original, info.jdbcConnectionSettings());
+        assertEquals("false", original.properties().getProperty("useServerPrepStmts"));
+        assertEquals("true", original.properties().getProperty("emulateUnsupportedPstmts"));
+    }
     /** Verifies portable SQL and rejects invalid counters before connecting. */
     @Test
     void expressions() {

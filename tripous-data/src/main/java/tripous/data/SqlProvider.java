@@ -500,11 +500,18 @@ public abstract class SqlProvider {
     //  ● Transactions
     /** Opens an active context using connection, application and driver defaults in that order. */
     public SqlTransactionContext beginTransactionContext(DbConnectionInfo info) throws SQLException {
+        return beginTransactionContext(info, false);
+    }
+    /** Opens a transaction with optional connection settings specific to SELECT metadata. */
+    SqlTransactionContext beginTransactionContext(DbConnectionInfo info, boolean selectSchema) throws SQLException {
         JdbcConnectionSettings settings;
         IsolationLevel level;
         synchronized (info) {
             settings = settingsFor(info);
             level = info.transactionIsolationLevel();
+        }
+        if (selectSchema) {
+            settings = selectSchemaSettings(settings);
         }
         return level == IsolationLevel.Unspecified
                 ? beginTransactionContext(settings)
@@ -683,6 +690,10 @@ public abstract class SqlProvider {
     }
 
     //  ● Result columns
+    /** Allows a driver to require server preparation when describing a SELECT. */
+    JdbcConnectionSettings selectSchemaSettings(JdbcConnectionSettings settings) {
+        return settings;
+    }
     /** Suggests a Java type for a new column. Object requests inference from actual values. */
     Class<?> resultColumnType(ResultSetMetaData metadata, int index) throws SQLException {
         return switch (metadata.getColumnType(index)) {
