@@ -202,17 +202,32 @@ public final class DataRow {
     }
     /** Attaches a detached row after validating its proposed values. */
     void attach(DataTable owner, long order) {
+        attach(owner, order, DataRowState.Added, null);
+    }
+    /** Validates both versions before making an imported row part of its destination table. */
+    void attach(DataTable owner, long order, DataRowState targetState, Object[] baseline) {
         validateAttachment(owner);
         Object[] proposed = values;
         if (tbl.hasExpressions()) {
             proposed = Arrays.copyOf(values, values.length, Object[].class);
             tbl.calculateExpressions(proposed);
         }
-        tbl.validateRowValues(this, proposed);
+        if (targetState != DataRowState.Deleted) {
+            tbl.validateRowValues(this, proposed);
+        }
+        if (targetState == DataRowState.Unchanged) {
+            baseline = proposed.clone();
+        } else if (baseline != null) {
+            tbl.calculateExpressions(baseline);
+        }
+        if (baseline != null) {
+            tbl.validateBaselineKeys(baseline);
+        }
         values = proposed;
+        originalValues = baseline;
         detachedColumns = null;
         insertionOrder = order;
-        state = DataRowState.Added;
+        state = targetState;
     }
 
     //  ● Change tracking

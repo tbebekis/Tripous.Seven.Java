@@ -489,6 +489,19 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         DataView view = dataView();
         return addRow(row, isLoadingData() ? null : () -> view.selectNewRowOnRefresh(row));
     }
+    /** Selects a visible import without generating keys or assigning the current master's values. */
+    @Override
+    void onRowImported(DataRow row) {
+        boolean active = row.state() != DataRowState.Deleted && !isLoadingData();
+        if (active) {
+            dataView().selectNewRowOnRefresh(row);
+        }
+        boolean notify = active && !isBatch() && row.state() != DataRowState.Added;
+        super.onRowImported(row);
+        if (notify) {
+            notifyOperation(DataTableEvent.Kind.NewRowAdded, row, null, null, null);
+        }
+    }
     /** Clears the work selection before publishing detached-row creation, subject to editor validation. */
     @Override
     protected void onNewRowAdding(DataRow row) {

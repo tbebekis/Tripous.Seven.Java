@@ -967,6 +967,15 @@ including the calculated values in current and original row versions.
 Accepting changes records the current results as the new baseline.
 Rejecting changes restores the baseline inputs and results together.
 
+`importRow(source)` copies one row with its change state and available
+versions. It ignores null and detached rows. Column names match without
+regard to case. Missing columns use destination defaults, while explicit
+nulls stay null. Numeric conversions to integer types must be exact.
+Binary arrays are copied. The destination evaluates its own expressions
+for both versions, including the last and original values of deleted rows.
+Deleted rows go directly into `deletedRows()`. A `MemTable` preserves
+incoming keys even when a different master is selected.
+
 An internal binding step resolves all column names against a table, even
 in branches that may never run. Each binding keeps its own column references
 and can share the immutable syntax tree with a different table. A failed

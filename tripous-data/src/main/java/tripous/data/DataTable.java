@@ -11,6 +11,7 @@ package tripous.data;
 import tripous.data.internal.expressions.DataExpression;
 import tripous.data.internal.expressions.ExpressionManager;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -174,16 +175,57 @@ public class DataTable implements AutoCloseable {
     private void notifyTableListeners(DataTableEvent event) {
         List.copyOf(tableListeners).forEach(listener -> listener.accept(event));
     }
+    /** Maps one version by destination name, leaving calculated slots for the destination plan. */
+    private Object[] importValues(DataRow source, boolean original) {
+        var values = new Object[columns.size()];
+        for (int i = 0; i < columns.size(); i++) {
+            var col = columns.get(i);
+            if (!col.isComputed()) {
+                var colSource = source.findColumn(col.name());
+                Object value = colSource == null ? col.defaultValue()
+                        : original ? source.getOriginal(colSource) : source.get(colSource);
+                value = importValue(value, col.type());
+                values[i] = original ? col.validateStoredValue(value) : col.validateValue(value);
+            }
+        }
+        return values;
+    }
+    /** Copies binary data and converts numeric widths without silently truncating integer values. */
+    private static Object importValue(Object value, Class<?> type) {
+        if (value instanceof byte[] bytes) {
+            return bytes.clone();
+        }
+        if (value instanceof Number number && !type.isInstance(value)) {
+            var decimal = number instanceof BigDecimal amount ? amount : new BigDecimal(number.toString());
+            if (type == Long.class) {
+                return decimal.longValueExact();
+            }
+            if (type == Integer.class) {
+                return decimal.intValueExact();
+            }
+            if (type == Short.class) {
+                return decimal.shortValueExact();
+            }
+            if (type == Byte.class) {
+                return decimal.byteValueExact();
+            }
+            if (type == BigDecimal.class) {
+                return decimal;
+            }
+            if (type == Double.class && Double.isFinite(number.doubleValue())) {
+                return number.doubleValue();
+            }
+            if (type == Float.class && Float.isFinite(number.floatValue())) {
+                return number.floatValue();
+            }
+        }
+        return value;
+    }
     /** Appends a fully calculated baseline after checking its schema and constraints. */
     DataRow appendLoadedRow(Object[] values) {
         validateValues(values, false);
         validateRowValues(null, values);
-        for (int index = 0; index < columns.size(); index++) {
-            DataColumn<?> col = columns.get(index);
-            if (col.unique()) {
-                validateBaselineValue(null, col, values[index]);
-            }
-        }
+        validateBaselineKeys(values);
         DataRow row = new DataRow(this, values, DataRowState.Unchanged, nextInsertionOrder++);
         rows.add(row);
         onRowAdded(row);
@@ -210,6 +252,15 @@ public class DataTable implements AutoCloseable {
             }
         }
         return baseline;
+    }
+    /** Checks unique keys against the values that rejecting all changes would restore. */
+    void validateBaselineKeys(Object[] values) {
+        for (int index = 0; index < columns.size(); index++) {
+            var col = columns.get(index);
+            if (col.unique()) {
+                validateBaselineValue(null, col, values[index]);
+            }
+        }
     }
     /** Checks a proposed baseline value against the other original values. */
     private void validateBaselineValue(DataRow row, DataColumn<?> col, Object value) {
@@ -617,6 +668,37 @@ public class DataTable implements AutoCloseable {
     }
 
     //  ● Copying and assignment
+    /**
+     * Appends an independent row with its current and original values and change state.
+     * Matches columns by name, uses destination defaults for absent columns and evaluates
+     * destination expressions. Null and detached rows are ignored. Deleted rows enter
+     * the deletion list directly, without invoking deletion callbacks.
+     */
+    public void importRow(DataRow source) {
+        if (source == null || source.state() == DataRowState.Detached) {
+            return;
+        }
+        var state = source.state();
+        var values = importValues(source, false);
+        var original = state == DataRowState.Modified || state == DataRowState.Deleted
+                ? importValues(source, true) : null;
+        var row = new DataRow(this, values, DataRowState.Detached, 0);
+        if (state != DataRowState.Deleted) {
+            onRowAdding(row);
+        }
+        row.attach(this, nextInsertionOrder, state, original);
+        nextInsertionOrder++;
+        if (state == DataRowState.Deleted) {
+            deletedRows.add(row);
+        } else {
+            rows.add(row);
+        }
+        onRowImported(row);
+    }
+    /** Publishes an imported row once, with its final change state. */
+    void onRowImported(DataRow row) {
+        onRowAdded(row);
+    }
     /** Creates a new table with the same schema and no rows. */
     @Override
     public DataTable clone() {
