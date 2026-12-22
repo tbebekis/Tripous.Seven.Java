@@ -428,8 +428,8 @@ detail selection, and does nothing in `None`. List edits remain independent.
 `delete(rowId)` reloads the target and deletes it through `TableSet`.
 Inspect `lastTableSetResult()` for an invalid or missing key. Both success
 and `AfterCommitFailed` update `lastDeletedId()`. Only success calls
-`deleted(rowId)`. The load and delete use separate transactions without
-a row version check, so a concurrent change between them can go undetected.
+`deleted(rowId)`. Loading and deleting share one transaction. This
+overload does not compare the version previously seen by the caller.
 
 ## Capturing a DataModule as JSON
 
@@ -661,18 +661,38 @@ WHERE using `SelectSql.setWhereUser()`. Detail queries must return their
 key and relation fields. Duplicate keys are imported once per detail table.
 Successful loads leave rows unchanged and synchronize the work views.
 
-`delete(rowId)` reloads the item first, discarding pending item edits. It
-then deletes the loaded tree in a separate transaction. There is no row
-version check between loading and deleting. Each table with rows to delete
-needs a `deleteRowSql()` statement. Deletes use original row values and
-start at the deepest level. `TableSetFlags.NoCascadeDeletes` starts with
-the master so foreign key constraints can reject the deletion.
+### Deleting an item tree
 
-Delete listeners can execute SQL through the supplied store and active
-transaction. The context is null at Start/Before and completed at
-Commit/After or Rollback/After. A failed write triggers an attempt to
-roll back and restore the loaded tree. `AfterCommitFailed` means the
-delete committed despite a subsequent failure.
+`TableSet.delete(rowId)` discards pending item edits and deletes the
+current stored item. The provider's locking read of the root, the load
+of the entire tree and the deletes share a single transaction. SQLite
+uses its configured transaction mode and a plain SELECT. Concurrent
+detail writers must coordinate through the same root.
+
+`TableSet.delete(rowId, expectedRowVersion)` also compares the stored
+version with the exact string seen by the caller, including letter case.
+Pass the version from the row the user reviewed. The overload requires
+a configured version field and a standard 36-character UUID. Invalid
+arguments for the version check throw before the previous tree is cleared.
+Writers must advance the root version for detail changes as well.
+
+Both Start notifications precede loading. The context is null at
+Start/Before. SQL executed by a Start/After listener participates in
+the delete transaction. A missing root or a root excluded by the item
+SELECT returns `NotFound`. A stale version returns `RowVersionConflict`.
+Both paths roll back without Post or Commit notifications.
+
+At Post/Before the loaded rows are already marked for deletion. Each
+affected table needs a `deleteRowSql()` statement. Deletes use original
+values and start at the deepest level. `TableSetFlags.NoCascadeDeletes`
+starts with the master so foreign key constraints can reject the deletion.
+
+A locking or load failure returns `LoadFailed` and clears partial data.
+On a posting failure the method attempts to roll back and restore the
+loaded tree. `AfterCommitFailed` means the deletion committed despite
+a later failure. The tree is not restored in that case.
+
+### Saving an item tree
 
 `commit(reselect)` saves one active item and its detail tree in a single
 transaction. It posts deletes first, followed by updates and inserts from

@@ -596,8 +596,23 @@ public class TableSet {
             loadDetails(context, tblDetail);
         }
     }
+    /** Clears the old item and validates the load request before opening a transaction. */
+    private boolean prepareLoad(Object rowId) {
+        processEmpty();
+        if (rowId == null || rowId instanceof String text && text.isBlank()) {
+            return false;
+        }
+        tblItem.checkTopTableErrors();
+        if (tblItem.keyFields().size() != 1) {
+            throw new IllegalStateException("The item table requires a single key field.");
+        }
+        if (missing(tblItem.sqls().selectRowSql())) {
+            throw new IllegalStateException("Table '" + tblItem.name() + "' has no select-row statement.");
+        }
+        return true;
+    }
     /** Uses one load scope for the tree and checks deferred constraints before committing. */
-    private boolean loadItem(SqlTransactionContext context, Object rowId) throws Exception {
+    private boolean loadItemTree(SqlTransactionContext context, Object rowId) throws Exception {
         tblItem.beginDataLoad();
         try (AutoCloseable load = tblItem::endDataLoad) {
             int count = store.selectTo(context, tblItem, tblItem.sqls().selectRowSql(),
@@ -608,6 +623,109 @@ public class TableSet {
             }
             loadDetails(context, tblItem);
             return count == 1;
+        }
+    }
+
+    //  ● Item deletion
+    /** Reads the root with the provider's locking query before loading the working tree. */
+    private boolean lockDeleteItem(SqlTransactionContext context, Object rowId, String expectedRowVersion)
+            throws SQLException {
+        String key = tblItem.keyField();
+        var fields = expectedRowVersion == null ? List.of(key) : List.of(key, rowVersionFieldName);
+        String sql = store.selectRowsForUpdateSql(tblItem.name(), key, fields, 1);
+        try (var tblStored = store.select(context, sql, new SqlParams().add("Key0", rowId))) {
+            if (tblStored.rowCount() == 0) {
+                return false;
+            }
+            if (tblStored.rowCount() != 1) {
+                throw new IllegalStateException("The delete key does not identify a unique item.");
+            }
+            if (expectedRowVersion != null && !expectedRowVersion.equals(tblStored.rows().getFirst().get(1))) {
+                throw new RowVersionConflictException(tblItem.name());
+            }
+            return true;
+        }
+    }
+    /** Rolls back listener writes too, reporting completion only after a successful rollback. */
+    private void rollbackDelete(SqlTransactionContext context, Object rowId) throws SQLException {
+        notifyRollback(deleteListeners, context, ExecTime.Before, rowId);
+        context.rollback();
+        notifyRollback(deleteListeners, context, ExecTime.After, rowId);
+    }
+    /** Locks, loads and deletes in one transaction. Only a fully loaded tree can be restored. */
+    private TableSetResult deleteItem(Object rowId, String expectedRowVersion) {
+        boolean committed = false;
+        boolean loaded = false;
+        var failure = TableSetResultStatus.LoadFailed;
+        try {
+            if (!prepareLoad(rowId)) {
+                return new TableSetResult(TableSetResultStatus.InvalidId, rowId, null);
+            }
+            failure = TableSetResultStatus.DeleteFailed;
+            tblItem.setEventsDisabled(true);
+            try {
+                notifyStage(deleteListeners, null, TransactionStage.Start, ExecTime.Before, rowId);
+                try (var context = store.beginTransactionContext()) {
+                    try {
+                        notifyStage(deleteListeners, context, TransactionStage.Start, ExecTime.After, rowId);
+                        failure = TableSetResultStatus.LoadFailed;
+                        if (!lockDeleteItem(context, rowId, expectedRowVersion) || !loadItemTree(context, rowId)) {
+                            rollbackDelete(context, rowId);
+                            return new TableSetResult(TableSetResultStatus.NotFound, rowId, null);
+                        }
+                        tblItem.acceptChangesAll();
+                        loaded = true;
+                        failure = TableSetResultStatus.DeleteFailed;
+                        tblItem.deleteAll(false);
+                        notifyStage(deleteListeners, context, TransactionStage.Post, ExecTime.Before, rowId);
+                        var tables = tblItem.getTreeAsFlatList();
+                        checkItemSaveTables(tables);
+                        for (var tbl : getDeleteOrder(tables)) {
+                            postDeletes(context, tbl, tbl.deletedRows());
+                        }
+                        notifyStage(deleteListeners, context, TransactionStage.Post, ExecTime.After, rowId);
+                        notifyStage(deleteListeners, context, TransactionStage.Commit, ExecTime.Before, rowId);
+                        context.commit();
+                        committed = true;
+                        tblItem.acceptChangesAll();
+                        notifyStage(deleteListeners, context, TransactionStage.Commit, ExecTime.After, rowId);
+                    } catch (Exception ex) {
+                        if (context.isActive()) {
+                            try {
+                                rollbackDelete(context, rowId);
+                            } catch (Exception cleanup) {
+                                Sys.logError(cleanup);
+                            }
+                        }
+                        throw ex;
+                    }
+                }
+            } catch (Exception ex) {
+                if (!committed) {
+                    try {
+                        if (loaded) {
+                            tblItem.rejectChangesAll();
+                            tblItem.refreshDetails();
+                        } else {
+                            processEmpty();
+                        }
+                    } catch (Exception cleanup) {
+                        Sys.logError(cleanup);
+                    }
+                }
+                throw ex;
+            } finally {
+                tblItem.setEventsDisabled(false);
+            }
+            tblItem.updateCurrentRow();
+            return new TableSetResult(TableSetResultStatus.Success, rowId, null);
+        } catch (Exception ex) {
+            if (committed) {
+                failure = TableSetResultStatus.AfterCommitFailed;
+            } else if (ex instanceof RowVersionConflictException) {
+                failure = TableSetResultStatus.RowVersionConflict;
+            }
+            return new TableSetResult(failure, rowId, ex);
         }
     }
 
@@ -819,22 +937,14 @@ public class TableSet {
      */
     public TableSetResult load(Object rowId) {
         try {
-            processEmpty();
-            if (rowId == null || rowId instanceof String text && text.isBlank()) {
+            if (!prepareLoad(rowId)) {
                 return new TableSetResult(TableSetResultStatus.InvalidId, rowId, null);
-            }
-            tblItem.checkTopTableErrors();
-            if (tblItem.keyFields().size() != 1) {
-                throw new IllegalStateException("The item table requires a single key field.");
-            }
-            if (missing(tblItem.sqls().selectRowSql())) {
-                throw new IllegalStateException("Table '" + tblItem.name() + "' has no select-row statement.");
             }
             boolean found;
             tblItem.setEventsDisabled(true);
             try {
                 try (var context = store.beginTransactionContext()) {
-                    found = loadItem(context, rowId);
+                    found = loadItemTree(context, rowId);
                     context.commit();
                 }
                 tblItem.acceptChangesAll();
@@ -856,58 +966,24 @@ public class TableSet {
         }
     }
     /**
-     * Reloads the item, then deletes the loaded tree in a separate transaction without a row version check.
-     * AfterCommitFailed means the deletion committed and must not be retried as a failed write.
+     * Deletes the stored tree without comparing a client version. Start precedes loading.
+     * Post runs with the rows marked for deletion. AfterCommitFailed means the deletion committed.
      */
     public TableSetResult delete(Object rowId) {
-        var loaded = load(rowId);
-        if (loaded.status() != TableSetResultStatus.Success) {
-            return loaded;
+        return deleteItem(rowId, null);
+    }
+    /** Deletes only when the stored version exactly matches the supplied 36-character UUID. */
+    public TableSetResult delete(Object rowId, String expectedRowVersion) {
+        checkDeleteVersion(expectedRowVersion);
+        return deleteItem(rowId, expectedRowVersion);
+    }
+    /** Checks an explicit version before clearing the item, invoking hooks or starting a transaction. */
+    void checkDeleteVersion(String expectedRowVersion) {
+        if (missing(rowVersionFieldName)) {
+            throw new IllegalStateException("Deleting with a version requires a row version field.");
         }
-        boolean committed = false;
-        try {
-            tblItem.setEventsDisabled(true);
-            try {
-                tblItem.deleteAll(false);
-                notifyStage(deleteListeners, null, TransactionStage.Start, ExecTime.Before, rowId);
-                try (var context = store.beginTransactionContext()) {
-                    try {
-                        notifyStage(deleteListeners, context, TransactionStage.Start, ExecTime.After, rowId);
-                        notifyStage(deleteListeners, context, TransactionStage.Post, ExecTime.Before, rowId);
-                        var tables = tblItem.getTreeAsFlatList();
-                        checkItemSaveTables(tables);
-                        for (var tbl : getDeleteOrder(tables)) {
-                            postDeletes(context, tbl, tbl.deletedRows());
-                        }
-                        notifyStage(deleteListeners, context, TransactionStage.Post, ExecTime.After, rowId);
-                        notifyStage(deleteListeners, context, TransactionStage.Commit, ExecTime.Before, rowId);
-                        context.commit();
-                        committed = true;
-                        tblItem.acceptChangesAll();
-                        notifyStage(deleteListeners, context, TransactionStage.Commit, ExecTime.After, rowId);
-                    } catch (Exception ex) {
-                        rollbackItem(deleteListeners, context, rowId, null);
-                        throw ex;
-                    }
-                }
-            } catch (Exception ex) {
-                if (!committed) {
-                    try {
-                        tblItem.rejectChangesAll();
-                        tblItem.refreshDetails();
-                    } catch (Exception cleanup) {
-                        Sys.logError(cleanup);
-                    }
-                }
-                throw ex;
-            } finally {
-                tblItem.setEventsDisabled(false);
-            }
-            tblItem.updateCurrentRow();
-            return new TableSetResult(TableSetResultStatus.Success, rowId, null);
-        } catch (Exception ex) {
-            var status = committed ? TableSetResultStatus.AfterCommitFailed : TableSetResultStatus.DeleteFailed;
-            return new TableSetResult(status, rowId, ex);
+        if (!validRowVersion(expectedRowVersion)) {
+            throw new IllegalArgumentException("Expected row version must be a valid 36-character UUID.");
         }
     }
     /**

@@ -102,26 +102,39 @@ class TableSetDeleteTest {
         set.addTransactionStageDeleteListener(args -> {
             assertEquals(1, args.rowId());
             assertSame(store, args.store());
+            if (args.stage() == TransactionStage.Start) {
+                for (var tbl : tblItem.getTreeAsFlatList()) {
+                    assertTrue(tbl.rows().isEmpty());
+                    assertTrue(tbl.deletedRows().isEmpty());
+                }
+            }
             if (args.stage() == TransactionStage.Start && args.execTime() == ExecTime.Before) {
                 assertNull(args.transaction());
                 return;
             }
+            if (args.stage() == TransactionStage.Start) {
+                // A row written here must be visible to the detail load in the same transaction.
+                store.execSql(args.transaction(), "insert into Part values(112,11)");
+            }
             contexts.add(args.transaction());
             assertSame(contexts.getFirst(), args.transaction());
-            if (args.stage() == TransactionStage.Commit && args.execTime() == ExecTime.After) {
+            if ((args.stage() == TransactionStage.Commit || args.stage() == TransactionStage.Rollback)
+                    && args.execTime() == ExecTime.After) {
                 assertTrue(args.transaction().isCompleted());
                 assertFalse(tblItem.hasChangesAll());
             } else {
                 assertTrue(args.transaction().isActive());
             }
             if (args.stage() == TransactionStage.Post && args.execTime() == ExecTime.Before) {
+                assertEquals(2, tblPart.deletedRows().size());
+                assertEquals(DataRowState.Deleted, tblPart.deletedRows().getFirst().state());
                 args.store().execSql(args.transaction(), "insert into Audit values ('Listener')");
             }
         });
         assertEquals(new TableSetResult(TableSetResultStatus.Success, 1, null), set.delete(1));
         assertEquals(List.of("Start/Before", "Start/After", "Post/Before", "Post/After",
                 "Commit/Before", "Commit/After"), stages);
-        assertEquals(List.of("Listener", "Part", "Line", "Item"), audit());
+        assertEquals(List.of("Listener", "Part", "Part", "Line", "Item"), audit());
         for (var tbl : tblItem.getTreeAsFlatList()) {
             assertEquals(1, store.integerResult("select count(*) from " + tbl.name(), -1));
             assertEquals(0, tbl.rowCount());
@@ -131,9 +144,14 @@ class TableSetDeleteTest {
         }
         assertSame(pending, tblList.currentRow());
         assertTrue(tblList.hasChanges());
+        stages.clear();
+        contexts.clear();
         assertEquals(TableSetResultStatus.NotFound, set.delete(1).status());
+        assertEquals(List.of("Start/Before", "Start/After", "Rollback/Before", "Rollback/After"), stages);
+        assertEquals(1, store.integerResult("select count(*) from Part", -1));
+        stages.clear();
         assertEquals(TableSetResultStatus.InvalidId, set.delete(null).status());
-        assertEquals(6, stages.size());
+        assertTrue(stages.isEmpty());
     }
     /** The flag reverses the order of levels while retaining explicit detail deletes. */
     @Test
@@ -154,17 +172,64 @@ class TableSetDeleteTest {
         checkRestored();
     }
 
-    //  ● Recovery
-    /** A detail load failure propagates without starting a delete transaction. */
+    //  ● Version validation
+    /** Invalid explicit versions fail before clearing the previous item or publishing Start. */
     @Test
-    void preservesLoadFailure() {
+    void rejectsInvalidVersionsBeforePreparingLoad() {
+        var versioned = new TableSet(store, tblList, tblItem, EnumSet.noneOf(TableSetFlags.class), "Stamp");
+        versioned.addTransactionStageDeleteListener(args -> fail("Unexpected delete event"));
+        assertEquals(TableSetResultStatus.Success, set.load(2).status());
+        var previous = tblItem.currentRow();
+        assertThrows(IllegalStateException.class, () -> set.delete(1, "12345678-1234-1234-1234-123456789abc"));
+        for (String value : new String[]{null, "", " ", "1-2-3-4-5", "12345678123412341234123456789abc",
+                "12345678-1234-1234-1234-123456789abz"}) {
+            assertThrows(IllegalArgumentException.class, () -> versioned.delete(1, value));
+        }
+        assertSame(previous, tblItem.currentRow());
+        assertTrue(stages.isEmpty());
+    }
+    /** The configured SELECT may hide a root that exists in storage. */
+    @Test
+    void rollsBackWhenSelectExcludesLockedItem() throws SQLException {
+        tblItem.sqls().setSelectRowSql("select Id from Item where Id=:Id and Id=2");
+        assertEquals(TableSetResultStatus.NotFound, set.delete(1).status());
+        assertEquals(List.of("Start/Before", "Start/After", "Rollback/Before", "Rollback/After"), stages);
+        assertEquals(0, tblItem.rowCount());
+        assertEquals(2, store.integerResult("select count(*) from Item", -1));
+    }
+    /** A conflict raised after the transaction commits cannot reverse a confirmed deletion. */
+    @Test
+    void prioritizesConfirmedDelete() throws SQLException {
+        set.addTransactionStageDeleteListener(args -> {
+            if (args.stage() == TransactionStage.Commit && args.execTime() == ExecTime.After) {
+                throw new RowVersionConflictException("Item");
+            }
+        });
+        assertEquals(TableSetResultStatus.AfterCommitFailed, set.delete(1).status());
+        assertEquals(0, store.integerResult("select count(*) from Item where Id=1", -1));
+    }
+
+    //  ● Recovery
+    /** A failed detail load rolls back Start writes and clears partially loaded tables. */
+    @Test
+    void preservesLoadFailure() throws SQLException {
+        set.addTransactionStageDeleteListener(args -> {
+            if (args.stage() == TransactionStage.Start && args.execTime() == ExecTime.After) {
+                store.execSql(args.transaction(), "insert into Audit values ('Start')");
+            }
+        });
         tblLine.sqls().setSelectSql("select * from MissingTable");
         var result = set.delete(1);
         assertEquals(TableSetResultStatus.LoadFailed, result.status());
         assertEquals(1, result.id());
         assertInstanceOf(SQLException.class, result.exception());
-        assertTrue(stages.isEmpty());
-        assertEquals(0, tblItem.rowCount());
+        assertEquals(List.of("Start/Before", "Start/After", "Rollback/Before", "Rollback/After"), stages);
+        assertTrue(audit().isEmpty());
+        for (var tbl : tblItem.getTreeAsFlatList()) {
+            assertEquals(0, tbl.rowCount());
+            assertFalse(tbl.isLoadingData());
+            assertFalse(tbl.eventsDisabled());
+        }
     }
     /** Missing SQL is checked before posting, and a zero-row write rolls back earlier deletes. */
     @Test
@@ -202,15 +267,18 @@ class TableSetDeleteTest {
                 "Commit/Before", "Rollback/Before", "Rollback/After"), stages);
         checkRestored();
     }
-    /** A veto before opening the transaction restores the loaded tree without rollback events. */
+    /** A veto before opening the transaction leaves the item empty without rollback events. */
     @Test
-    void restoresWhenStartFails() throws SQLException {
+    void clearsWhenStartFails() throws SQLException {
+        assertEquals(TableSetResultStatus.Success, set.load(2).status());
         set.addTransactionStageDeleteListener(args -> {
             throw new IllegalStateException("Start veto");
         });
         assertEquals(TableSetResultStatus.DeleteFailed, set.delete(1).status());
         assertEquals(List.of("Start/Before"), stages);
-        checkRestored();
+        assertEquals(0, tblItem.rowCount());
+        assertTrue(audit().isEmpty());
+        assertEquals(2, store.integerResult("select count(*) from Item", -1));
     }
     /** A completed deletion survives a failed after-commit notification. */
     @Test
