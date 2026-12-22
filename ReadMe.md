@@ -341,6 +341,33 @@ or `addLookupListModuleWithCodeAndIsActive()`. Their `addOrUpdate` variants
 append missing fields and only rewrite the unchanged default query when
 the table name changes. These operations configure descriptors in memory.
 
+## Exchanging configuration dialog settings
+
+`ConfigDialogPacket.scopes()` groups editable settings by `ConfigScope`.
+The ordered map preserves the application's display order through JSON
+round trips. An empty array keeps an editable scope visible even if it
+has no entries.
+
+Each `ConfigDialogEntry` carries a `ConfigPropertyDef`, the displayed
+string value and optional lookup choices keyed by their stored strings.
+Use null for absent choices and an empty map for a lookup with no items.
+The application callback `applyValueFunc` stays local.
+
+```java
+var packet = new ConfigDialogPacket();
+var entry = new ConfigDialogEntry(definition, "el", choices);
+packet.scopes().put(ConfigScope.User, new ConfigDialogEntry[] {entry});
+String text = Json.serialize(packet);
+
+var changes = new ConfigDialogChanges(ConfigScope.User, Map.of(definition.name(), "en"));
+String reply = Json.serialize(changes);
+```
+
+`ConfigDialogChanges` carries one scope and the submitted name/value pairs.
+The application selects visible settings and resolves defaults. On receipt
+it checks the authenticated user's permissions and validates the submitted
+values against registered definitions before calling `Config.setValue()`.
+
 ## Password interoperability
 
 The core `tripous.Sec` class uses the C# Tripous.Seven account format.
