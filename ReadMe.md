@@ -163,6 +163,18 @@ name, such as `C__Code` or an explicit alias like `CountryName`. Each table
 has independent bindings. Invalid syntax, unknown columns and circular
 dependencies prevent table creation.
 
+## Completing table definitions from database metadata
+
+`DbConfig.allowUpdatingTableSchema()` defaults to `false`. This setting is
+reserved for future `DataModule` initialization. Changing it alone does
+not trigger completion, alter database tables or affect SELECT result metadata.
+
+The internal `TableDef` completion routine preserves declared field types
+and appends missing fields in database column order. It refreshes nullability
+and known string lengths for native fields. Newly inferred fields can enter
+generated writes. Identity and computed columns receive `NoInsertUpdate`.
+If type inference fails, earlier changes to the definition remain in place.
+
 ## Preparing an item in memory
 
 `TableSet` coordinates a list and a separate item tree supplied by the caller.

@@ -16,6 +16,7 @@ public final class DbConfig {
     private static volatile String connectionsFileName = "DbConnections.json";
     private static volatile IsolationLevel defaultTransactionIsolationLevel = IsolationLevel.Unspecified;
     private static volatile DataFieldType defaultPrimaryKeyType = DataFieldType.String;
+    private static volatile boolean allowUpdatingTableSchema;
     private static volatile int generatedIdentifierMaxLength = 63;
     private static volatile String sysAppUserTableName = "SYS_APP_USER";
     private static volatile String sysCompanyTableName = "SYS_COMPANY";
@@ -61,6 +62,17 @@ public final class DbConfig {
     }
 
     //  ● Schema conventions
+    /** Returns whether module initialization may complete item definitions from table metadata. Defaults to false. */
+    public static boolean allowUpdatingTableSchema() {
+        return allowUpdatingTableSchema;
+    }
+    /**
+     * Enables or disables metadata completion for data modules. Added fields may enter generated writes.
+     * This setting does not alter physical tables or affect SELECT result metadata.
+     */
+    public static void setAllowUpdatingTableSchema(boolean value) {
+        allowUpdatingTableSchema = value;
+    }
     /** Returns the primary key type used when a descriptor omits it. */
     public static DataFieldType defaultPrimaryKeyType() {
         return defaultPrimaryKeyType;

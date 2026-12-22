@@ -33,6 +33,9 @@ public class TableDef extends BaseDef {
     /** A field and the table that declares it. */
     public record FieldMatch(TableDef table, FieldDef field) {
     }
+    /** Fields linking a master to a direct detail. Either field may still be missing. */
+    record RelationFields(FieldDef master, FieldDef detail) {
+    }
     /** One joined column shared by the working schema and the SELECT list. */
     private record JoinProjection(FieldDef field, String columnName, String sql) {
     }
@@ -72,6 +75,14 @@ public class TableDef extends BaseDef {
             case String, TextBlob, Integer, Boolean, Int64 -> field.dataType().getJavaType();
             default -> throw new UnsupportedOperationException("Unsupported relation field: " + field.name());
         };
+    }
+    /** Uses the conventional Id when a detail omits its master field. */
+    private static String getMasterRelationFieldName(TableDef detail) {
+        return blank(detail.masterField()) ? "Id" : detail.masterField();
+    }
+    /** Defaults the detail side of a relation to the detail's own key. */
+    private static String getDetailRelationFieldName(TableDef detail) {
+        return blank(detail.detailField()) ? detail.keyField() : detail.detailField();
     }
     /** Rejects cycles and shared instances before traversing or changing runtime links. */
     private void checkTopology() {
@@ -134,14 +145,14 @@ public class TableDef extends BaseDef {
         joinProjections(true);
         for (var detail : details) {
             detail.checkTable(names);
-            String parentName = blank(detail.masterField) ? "Id" : detail.masterField;
-            String childName = blank(detail.detailField) ? detail.keyField : detail.detailField;
-            var parent = findField(parentName);
-            var child = detail.findField(childName);
+            var relation = getRelationFields(detail);
+            var parent = relation.master();
+            var child = relation.detail();
             if (parent == null || child == null || !blank(parent.expression()) || !blank(child.expression())
                     || relationType(parent) != relationType(child)) {
-                throw new IllegalStateException("Relation fields '" + name() + "." + parentName + "' and '"
-                        + detail.name() + "." + childName + "' must exist, be noncomputed and have matching types.");
+                throw new IllegalStateException("Relation fields '" + name() + "." + getMasterRelationFieldName(detail)
+                        + "' and '" + detail.name() + "." + getDetailRelationFieldName(detail)
+                        + "' must exist, be noncomputed and have matching types.");
             }
         }
     }
@@ -266,6 +277,38 @@ public class TableDef extends BaseDef {
     /** Allows the same foreign table to be joined under different aliases. */
     public TableDef() {
         joins.setAllowDuplicateNames(true);
+    }
+
+    //  ● Schema completion
+    /**
+     * Appends missing fields in physical order and refreshes native column attributes in place.
+     * The caller tracks inferred fields by identity. Earlier updates remain if a later column fails.
+     */
+    void updateFrom(DbMetaTable source, SqlStore store, Set<FieldDef> inferredFields) {
+        var columns = new ArrayList<>(source.columns());
+        columns.sort(Comparator.comparingInt(DbMetaColumn::ordinalPosition));
+        for (var col : columns) {
+            var field = findField(col.name());
+            if (field == null) {
+                field = addField(col.name(), store.getMetadataFieldType(col));
+                inferredFields.add(field);
+            }
+            if (!field.isNativeField()) {
+                continue;
+            }
+            field.setNullable(col.isNullable());
+            if (field.dataType() == DataFieldType.String && col.sizeInChars() > 0) {
+                field.setMaxLength(col.sizeInChars());
+            }
+            if (col.isIdentity() || col.isComputed()) {
+                field.addFlags(FieldFlags.NoInsertUpdate);
+            }
+        }
+    }
+    /** Resolves both local fields without requiring a complete or validated table tree. */
+    RelationFields getRelationFields(TableDef detail) {
+        return new RelationFields(findField(getMasterRelationFieldName(detail)),
+                detail.findField(getDetailRelationFieldName(detail)));
     }
 
     //  ● Descriptor operations
