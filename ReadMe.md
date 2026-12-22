@@ -201,6 +201,35 @@ or `addLookupListModuleWithCodeAndIsActive()`. Their `addOrUpdate` variants
 append missing fields and only rewrite the unchanged default query when
 the table name changes. These operations configure descriptors in memory.
 
+## Working with a form data source
+
+`IDataModule` supplies the working tables and operations a form needs from
+a local or remote source. Use `listTable()` for the grid and `itemTable()`
+for the editable root. The default `getTable(name)` searches the root and
+all nested details, ignoring case. The separate list table is outside this tree.
+
+`TableList` holds named memory tables in order. It rejects blank names,
+duplicate instances and duplicate names ignoring case. Use `find(name)`
+for an optional table and `get(name)` for a required one.
+
+`DataMode` describes the editing session. Its stable values are `None` (0),
+`Insert` (2) and `Edit` (4). Use `hasChanges()` to detect pending edits,
+including edits confined to details.
+
+The asynchronous methods return JDK `CompletionStage` results. A local
+source may complete an operation on the calling thread. Compose dependent
+operations without blocking the form thread.
+
+```java
+CompletionStage<Object> save(IDataModule module) {
+    return module.commitAsync().thenApply(ignored -> module.lastCommittedId());
+}
+```
+
+An unsuccessful operation completes its stage exceptionally. Filter
+discovery through `getListFilterDefinitions(select)` is synchronous and
+can throw `SQLException` when reading database metadata.
+
 ## Completing table definitions from database metadata
 
 `DbConfig.allowUpdatingTableSchema()` defaults to `false`. This setting is
