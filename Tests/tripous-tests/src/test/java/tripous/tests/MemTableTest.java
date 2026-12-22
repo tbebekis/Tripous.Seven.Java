@@ -32,6 +32,103 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** Tests master-detail selection through the dedicated work views. */
 class MemTableTest {
+    //  ● Direct detail collection
+    /** Makes direct details available by index and through read-only snapshots. */
+    @Test
+    void exposesDirectDetailsInRegistrationOrder() {
+        try (var tblRoot = new MemTable(); var tblFirst = new MemTable(); var tblSecond = new MemTable()) {
+            var details = tblRoot.details();
+            assertTrue(details.isEmpty());
+            assertThrows(NullPointerException.class, () -> tblRoot.addDetail(null));
+            assertThrows(NullPointerException.class, () -> tblRoot.removeDetail(null));
+            tblRoot.addDetail(tblFirst);
+            tblRoot.addDetail(tblSecond);
+            assertEquals(2, details.size());
+            assertSame(tblSecond, details.get(1));
+            assertThrows(IndexOutOfBoundsException.class, () -> details.get(2));
+            var snapshot = tblRoot.getDetails();
+            assertThrows(UnsupportedOperationException.class, snapshot::clear);
+            var iterator = details.iterator();
+            assertSame(tblFirst, iterator.next());
+            assertThrows(UnsupportedOperationException.class, iterator::remove);
+            var visited = new ArrayList<MemTable>();
+            for (var tblDetail : details) {
+                visited.add(tblDetail);
+                tblRoot.removeDetail(tblDetail);
+            }
+            assertEquals(List.of(tblFirst, tblSecond), snapshot);
+            assertEquals(snapshot, visited);
+            assertTrue(details.isEmpty());
+            assertNull(tblFirst.master());
+            assertFalse(details.remove(tblFirst));
+            assertThrows(IllegalStateException.class, () -> tblRoot.removeDetail(tblFirst));
+        }
+    }
+    /** Detaches siblings in reverse order while retaining user filters and independent activation levels. */
+    @Test
+    void clearsActiveDetailsWithoutBreakingTheirSubtrees() {
+        try (var tblRoot = new MemTable(); var tblFirst = new MemTable();
+             var tblSecond = new MemTable(); var tblChild = new MemTable()) {
+            for (var tbl : List.of(tblRoot, tblFirst, tblSecond, tblChild)) {
+                tbl.addColumn(new DataColumn<>("Id", Integer.class));
+                tbl.loadRow(1);
+                tbl.loadRow(2);
+                tbl.loadRow(3);
+            }
+            tblFirst.setUserRowFilter("Id < 3");
+            tblFirst.addDetail(tblChild);
+            tblFirst.setDetailsActive(true);
+            tblRoot.addDetail(tblFirst);
+            tblRoot.addDetail(tblSecond);
+            tblRoot.setDetailsActive(true);
+            tblRoot.setDetailsActive(true);
+            assertEquals(1, tblFirst.dataView().rows().size());
+            var removed = new ArrayList<MemTable>();
+            tblFirst.addMasterChangedListener(args -> removed.add(args.detail()));
+            tblSecond.addMasterChangedListener(args -> removed.add(args.detail()));
+            tblRoot.details().clear();
+            tblRoot.details().clear();
+            assertEquals(List.of(tblSecond, tblFirst), removed);
+            assertTrue(tblRoot.details().isEmpty());
+            assertNull(tblFirst.master());
+            assertNull(tblSecond.master());
+            assertFalse(tblSecond.detailsActive());
+            assertEquals("", tblFirst.detailRowFilter());
+            assertEquals("Id < 3", tblFirst.userRowFilter());
+            assertEquals(2, tblFirst.dataView().rows().size());
+            assertSame(tblFirst, tblChild.master());
+            assertTrue(tblFirst.detailsActive());
+            tblFirst.setCurrentRow(tblFirst.dataView().rows().getLast());
+            assertEquals(2, tblChild.currentRow().get("Id"));
+            tblFirst.setDetailsActive(false);
+            assertEquals(3, tblChild.dataView().rows().size());
+            tblRoot.setDetailsActive(false);
+            assertTrue(tblRoot.detailsActive());
+            tblRoot.addDetail(tblSecond);
+            assertEquals(1, tblSecond.dataView().rows().size());
+            tblRoot.setDetailsActive(false);
+            assertEquals(3, tblSecond.dataView().rows().size());
+        }
+    }
+    /** Checks all siblings for pending loads before disconnecting any of them. */
+    @Test
+    void refusesToClearDetailsDuringAnIndependentLoad() {
+        try (var tblRoot = new MemTable(); var tblFirst = new MemTable(); var tblSecond = new MemTable()) {
+            tblRoot.addDetail(tblFirst);
+            tblRoot.addDetail(tblSecond);
+            tblFirst.beginDataLoad();
+            try {
+                assertThrows(IllegalStateException.class, tblRoot.details()::clear);
+                assertEquals(List.of(tblFirst, tblSecond), tblRoot.getDetails());
+                assertSame(tblRoot, tblSecond.master());
+            } finally {
+                tblFirst.endDataLoad();
+            }
+            tblRoot.details().clear();
+            assertTrue(tblRoot.details().isEmpty());
+        }
+    }
+
     //  ● Master-detail selection
     /** Keeps detail selection tied to the work view when the default view selects another row. */
     @Test
@@ -1191,6 +1288,14 @@ class MemTableTest {
     }
 
     //  ● Key generation
+    /** Produces the same uppercase UUID formats as the C# GenId overloads. */
+    @Test
+    void generatesIdsWithOptionalBraces() {
+        String pattern = "[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}";
+        assertTrue(MemTable.genId().matches(pattern));
+        assertTrue(MemTable.genId(false).matches(pattern));
+        assertTrue(MemTable.genId(true).matches("[{]" + pattern + "[}]"));
+    }
     /** Generates GUIDs for blank eligible keys and preserves caller-supplied values. */
     @Test
     void generatesUppercaseGuidsOnlyForEligibleStringKeys() {
@@ -1594,14 +1699,14 @@ class MemTableTest {
             var colDetail = new DataColumn<>("ParentId", Long.class);
             tblMaster.addColumn(colMaster);
             tblDetail.addColumn(colDetail);
-            assertThrows(IllegalStateException.class, tblDetail::checkRelationSchema);
+            assertThrows(IllegalStateException.class, tblDetail::validateRelationSchema);
 
             tblMaster.details().add(tblDetail, colMaster, colDetail);
-            tblDetail.checkRelationSchema();
+            tblDetail.validateRelationSchema();
             tblDetail.removeColumn(colDetail);
             tblDetail.addColumn(new DataColumn<>("ParentId", String.class));
 
-            assertThrows(IllegalStateException.class, tblDetail::checkRelationSchema);
+            assertThrows(IllegalStateException.class, tblDetail::validateRelationSchema);
         }
     }
 

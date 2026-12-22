@@ -123,7 +123,7 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         if (autoGenerateGuidKeys && col.type() == String.class
                 && (col.maxLength() == -1 || col.maxLength() >= 40)
                 && (value == null || ((String) value).isBlank())) {
-            row.set(col.name(), UUID.randomUUID().toString().toUpperCase(Locale.ROOT));
+            row.set(col.name(), genId());
         } else if (col == colAutoInc && value == null) {
             row.set(col.name(), takeTemporaryKey(col));
         }
@@ -215,6 +215,17 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
     /** Returns the next automatically generated table name. */
     public static String nextTableName() {
         return "Table_" + tableNumbers.incrementAndGet();
+    }
+
+    //  ● Key generation
+    /** Returns an uppercase UUID without braces. */
+    public static String genId() {
+        return genId(false);
+    }
+    /** Returns an uppercase UUID, optionally enclosed in braces. */
+    public static String genId(boolean useBrackets) {
+        String id = UUID.randomUUID().toString().toUpperCase(Locale.ROOT);
+        return useBrackets ? "{" + id + "}" : id;
     }
 
     //  ● Table contents
@@ -327,6 +338,21 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
     public DetailList details() {
         return details;
     }
+    /** Attaches a direct detail using its declared relation fields. */
+    public void addDetail(MemTable tblDetail) {
+        details.add(tblDetail);
+    }
+    /** Disconnects a direct detail or throws if it does not belong to this master. */
+    public void removeDetail(MemTable tblDetail) {
+        Objects.requireNonNull(tblDetail, "tblDetail");
+        if (!details.remove(tblDetail)) {
+            throw new IllegalStateException("The table is not a detail of this master.");
+        }
+    }
+    /** Returns an immutable snapshot of the direct details in registration order. */
+    public List<MemTable> getDetails() {
+        return details.tables();
+    }
     /** Returns the master table if this table is registered as a detail. */
     public MemTable master() {
         return master;
@@ -426,7 +452,7 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         return columns.getFirst();
     }
     /** Checks this detail's current column mapping and throws if it is invalid. */
-    public void checkRelationSchema() {
+    public void validateRelationSchema() {
         relationColumns();
     }
 
@@ -798,7 +824,7 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
             }
             if (table.master != null) {
                 try {
-                    table.checkRelationSchema();
+                    table.validateRelationSchema();
                 } catch (IllegalStateException ex) {
                     errors.add(ex.getMessage());
                 }

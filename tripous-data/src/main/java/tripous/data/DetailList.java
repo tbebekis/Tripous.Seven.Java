@@ -9,18 +9,25 @@
 package tripous.data;
 
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.TreeSet;
 
 /** Connects a master table to its details through their work views. */
-public final class DetailList {
+public final class DetailList implements Iterable<MemTable> {
     private final MemTable master;
     private final List<MemTable> tables = new ArrayList<>();
     private int activationDepth;
 
     //  ● Private methods
+    /** Prevents detachment while either endpoint is loading data. */
+    private void checkCanDetach(MemTable tblDetail) {
+        if (master.isLoadingData() || tblDetail.isLoadingData()) {
+            throw new IllegalStateException("Cannot detach a detail during data loading");
+        }
+    }
     /** Checks names across the existing tree and the branch being attached. */
     private void checkTableNames(MemTable detail) {
         MemTable root = master;
@@ -40,7 +47,7 @@ public final class DetailList {
     /** Checks the whole branch before changing any activation counters or filters. */
     private void checkRelations() {
         for (var tblDetail : tables) {
-            tblDetail.checkRelationSchema();
+            tblDetail.validateRelationSchema();
             tblDetail.dataView().checkMasterSource(master.dataView());
             tblDetail.details().checkRelations();
         }
@@ -72,11 +79,30 @@ public final class DetailList {
         this.master = master;
     }
 
-    //  ● Relations
+    //  ● Collection access
+    /** Returns the number of direct details. */
+    public int size() {
+        return tables.size();
+    }
+    /** Reports whether the master has no direct details. */
+    public boolean isEmpty() {
+        return tables.isEmpty();
+    }
+    /** Returns the direct detail at the zero-based registration index. */
+    public MemTable get(int index) {
+        return tables.get(index);
+    }
+    /** Iterates over a snapshot in registration order without supporting removal. */
+    @Override
+    public Iterator<MemTable> iterator() {
+        return tables().iterator();
+    }
     /** Returns the detail tables in registration order. */
     public List<MemTable> tables() {
         return List.copyOf(tables);
     }
+
+    //  ● Relations
     /** Attaches a detail whose declared field names are resolved when the relation is used. */
     public void add(MemTable detail) {
         add(detail, null, true);
@@ -129,9 +155,7 @@ public final class DetailList {
         if (!tables.contains(detail)) {
             return false;
         }
-        if (master.isLoadingData() || detail.isLoadingData()) {
-            throw new IllegalStateException("Cannot detach a detail during data loading");
-        }
+        checkCanDetach(detail);
         var change = new MemTable.MasterChangedArgs(detail, master, null);
         detail.notifyMasterChanging(change);
         if (active()) {
@@ -145,6 +169,13 @@ public final class DetailList {
             detail.adjustEventSuspension(-master.eventsDisableCount());
         }
         return true;
+    }
+    /** Disconnects direct details in reverse order, preserving their own subtrees. */
+    public void clear() {
+        tables.forEach(this::checkCanDetach);
+        for (var tblDetail : tables().reversed()) {
+            remove(tblDetail);
+        }
     }
 
     //  ● Relation activation

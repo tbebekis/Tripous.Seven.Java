@@ -108,13 +108,21 @@ activate the root once after building the tree.
 ```java
 tblContacts.setMasterField("Id");
 tblContacts.setDetailField("CustomerId");
-tblCustomers.details().add(tblContacts);
+tblCustomers.addDetail(tblContacts);
 tblCustomers.setDetailsActive(true);
 ```
+
+Use `details()` to manage direct relationships and `getDetails()` for an
+immutable snapshot. Iterating over `details()` also uses a snapshot in
+registration order. `removeDetail(tblContacts)` throws if the table is
+not a direct detail. `details().clear()` disconnects direct details in
+reverse order and preserves their rows and subtrees.
 
 Named relations can be registered before the columns exist. The first
 activation checks every mapping in the subtree before applying filters.
 Adding a branch to an active master checks the branch immediately.
+Call `tblContacts.validateRelationSchema()` to check a single attached
+detail before activation.
 New detail rows and explicit child lookups still use the key mapping
 when filtering is inactive.
 
@@ -1109,6 +1117,8 @@ one new top-level row with defaults, its key and calculated values.
 
 By default, `MemTable` assigns an uppercase GUID to a new row with a blank
 single string key of unlimited length or a maximum length of at least 40.
+The generator `MemTable.genId()` returns a 36-character UUID.
+Use `MemTable.genId(true)` to enclose it in braces.
 Use `setAutoGenerateGuidKeys(false)` for manually assigned keys. Loading
 existing rows preserves the supplied keys.
 
