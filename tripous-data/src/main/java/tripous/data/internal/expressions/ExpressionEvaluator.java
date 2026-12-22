@@ -8,10 +8,12 @@
 
 package tripous.data.internal.expressions;
 
+import tripous.data.internal.DataValueComparer;
 import tripous.data.DataColumn;
 import tripous.data.DataFieldType;
 
 import java.util.ArrayDeque;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
@@ -23,6 +25,7 @@ import static tripous.data.internal.expressions.ExpressionTokenKind.*;
 /** Evaluates parsed expressions against a row value source without changing the source. */
 final class ExpressionEvaluator {
     private final Function<ColumnNode, Object> readColumn;
+    private final DataValueComparer comparer;
 
     //  ● Private methods
     /** Decodes a literal only when its branch is reached. */
@@ -76,12 +79,12 @@ final class ExpressionEvaluator {
             return ExpressionConversions.text(left) + ExpressionConversions.text(right);
         }
         return switch (op) {
-            case Equal -> ExpressionConversions.compare(left, right) == 0;
-            case NotEqual -> ExpressionConversions.compare(left, right) != 0;
-            case Less -> ExpressionConversions.compare(left, right) < 0;
-            case LessOrEqual -> ExpressionConversions.compare(left, right) <= 0;
-            case Greater -> ExpressionConversions.compare(left, right) > 0;
-            case GreaterOrEqual -> ExpressionConversions.compare(left, right) >= 0;
+            case Equal -> ExpressionConversions.compare(left, right, comparer) == 0;
+            case NotEqual -> ExpressionConversions.compare(left, right, comparer) != 0;
+            case Less -> ExpressionConversions.compare(left, right, comparer) < 0;
+            case LessOrEqual -> ExpressionConversions.compare(left, right, comparer) <= 0;
+            case Greater -> ExpressionConversions.compare(left, right, comparer) > 0;
+            case GreaterOrEqual -> ExpressionConversions.compare(left, right, comparer) >= 0;
             default -> ExpressionNumbers.calculate(op, ExpressionNumbers.require(left), ExpressionNumbers.require(right));
         };
     }
@@ -152,11 +155,14 @@ final class ExpressionEvaluator {
     //  ● Construction
     /** Reads current values through a resolver that distinguishes missing names from null columns. */
     ExpressionEvaluator(Function<String, Object> readColumn) {
+        comparer = new DataValueComparer(Locale.ROOT, false);
         Objects.requireNonNull(readColumn, "readColumn");
         this.readColumn = node -> readColumn.apply(node.token().text());
     }
     /** Reads bound columns directly without repeating the name lookup during evaluation. */
-    ExpressionEvaluator(Map<ColumnNode, DataColumn<?>> columns, Function<DataColumn<?>, Object> valueReader) {
+    ExpressionEvaluator(Map<ColumnNode, DataColumn<?>> columns, Function<DataColumn<?>, Object> valueReader,
+                        DataValueComparer comparer) {
+        this.comparer = comparer;
         Objects.requireNonNull(valueReader, "valueReader");
         readColumn = node -> {
             var col = columns.get(node);
@@ -168,6 +174,7 @@ final class ExpressionEvaluator {
     }
     /** Captures a case-insensitive snapshot of named values for standalone evaluation. */
     ExpressionEvaluator(Map<String, ?> values) {
+        comparer = new DataValueComparer(Locale.ROOT, false);
         var columns = new TreeMap<String, Object>(String.CASE_INSENSITIVE_ORDER);
         values.forEach((name, value) -> {
             if (columns.containsKey(name)) {

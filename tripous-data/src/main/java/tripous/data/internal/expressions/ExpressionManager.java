@@ -8,6 +8,7 @@
 
 package tripous.data.internal.expressions;
 
+import tripous.data.internal.DataValueComparer;
 import tripous.data.DataColumn;
 import tripous.data.DataTable;
 
@@ -102,14 +103,14 @@ public final class ExpressionManager {
         }
     }
     /** Evaluates in dependency order, distinguishing an already computed null from an absent value. */
-    private Map<DataColumn<?>, Object> evaluate(Collection<DataColumn<?>> targets,
+    private Map<DataColumn<?>, Object> evaluate(Collection<DataColumn<?>> targets, DataValueComparer comparer,
                                                Function<DataColumn<?>, Object> reader) {
         Objects.requireNonNull(reader, "reader");
         var staged = new LinkedHashMap<DataColumn<?>, Object>();
         Function<DataColumn<?>, Object> read = col -> staged.containsKey(col) ? staged.get(col) : reader.apply(col);
         for (var col : targets) {
             try {
-                staged.put(col, expressions.get(col).evaluate(read));
+                staged.put(col, expressions.get(col).evaluate(read, comparer));
             } catch (ExpressionEvaluationException ex) {
                 ex.data().put("column", col.name());
                 throw ex;
@@ -195,7 +196,11 @@ public final class ExpressionManager {
     //  ● Evaluation
     /** Computes every target, including constants, and returns staged results in evaluation order. */
     public Map<DataColumn<?>, Object> evaluateAll(Function<DataColumn<?>, Object> reader) {
-        return evaluate(order, reader);
+        return evaluateAll(reader, new DataValueComparer(tbl.locale(), tbl.caseSensitive()));
+    }
+    /** Computes both existing and proposed row versions with the supplied text rules. */
+    public Map<DataColumn<?>, Object> evaluateAll(Function<DataColumn<?>, Object> reader, DataValueComparer comparer) {
+        return evaluate(order, comparer, reader);
     }
     /** Computes the downstream columns of a single changed input. */
     Map<DataColumn<?>, Object> evaluateAffected(DataColumn<?> col, Function<DataColumn<?>, Object> reader) {
@@ -204,6 +209,11 @@ public final class ExpressionManager {
     /** Visits the union of downstream columns once, even when several paths reach the same target. */
     public Map<DataColumn<?>, Object> evaluateAffected(Collection<? extends DataColumn<?>> changed,
                                                       Function<DataColumn<?>, Object> reader) {
+        return evaluateAffected(changed, reader, new DataValueComparer(tbl.locale(), tbl.caseSensitive()));
+    }
+    /** Reuses the table comparer for an incremental calculation. */
+    public Map<DataColumn<?>, Object> evaluateAffected(Collection<? extends DataColumn<?>> changed,
+                                                      Function<DataColumn<?>, Object> reader, DataValueComparer comparer) {
         var pending = new ArrayDeque<DataColumn<?>>();
         var affected = new HashSet<DataColumn<?>>();
         for (var col : changed) {
@@ -220,6 +230,6 @@ public final class ExpressionManager {
         if (affected.isEmpty()) {
             return Map.of();
         }
-        return evaluate(order.stream().filter(affected::contains).toList(), reader);
+        return evaluate(order.stream().filter(affected::contains).toList(), comparer, reader);
     }
 }

@@ -1414,6 +1414,37 @@ populated table needs a non-null default to initialize existing rows.
 As with length and uniqueness constraints, a failed load requires correction
 or replacement of the loaded data.
 
+## Comparing table values
+
+Text comparisons ignore case by default. A new `DataTable` captures
+`Locale.getDefault(Locale.Category.FORMAT)`. A new `MemTable` uses
+`Locale.ROOT`. Set the comparison rules before loading rows if a unique
+column needs to distinguish keys such as `ABC` and `abc`.
+
+```java
+tbl.setLocale(Locale.forLanguageTag("el-GR"));
+tbl.setCaseSensitive(true);
+```
+
+The same rules apply to `findRow()`, `selectRows()`, `lookup()`, unique
+keys, expression comparisons and master-detail key matching. The comparer
+ignores trailing ordinary and ideographic spaces. With case ignored,
+`Σ` matches `ς` and `Ά` matches `ά`, while `Ά` remains distinct from `α`.
+The JDK supplies the locale rules. Unicode ordering and equivalence can
+vary between the JDK and .NET.
+
+Changing either setting checks current and original keys and recalculates
+both versions of computed values, including deleted rows. Validation or
+calculation failure leaves the settings and rows unchanged. Success
+refreshes views without changing row states. Schema and data copies retain
+the settings. A detail inherits its master's settings on activation or
+when attached to an active master. Later changes on the master reach the
+detail on the next activation.
+
+Names always ignore case. A case-only edit changes the stored value and
+participates in change tracking. Caller-supplied predicates and comparators
+keep their own semantics.
+
 ## Expression semantics
 
 Use `col.setExpression("Quantity * UnitPrice")` to define a computed column.
@@ -1478,7 +1509,7 @@ written to the row.
 
 The evaluator supports arithmetic, comparisons, SQL three-valued logic, `IS NULL`,
 `IS NOT NULL`, `LEN`, `TRIM`, `SUBSTRING`, `IIF` and `ISNULL`.
-`SUBSTRING` uses one-based positions. Text comparisons ignore case.
+`SUBSTRING` uses one-based positions. Text comparisons follow the table settings.
 
 Numeric promotion follows `Integer`, `Long`, `BigDecimal`, then `Double`.
 Integer division produces a `Double`. Remainder requires integer operands.

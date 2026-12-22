@@ -8,6 +8,7 @@
 
 package tripous.data;
 
+import tripous.data.internal.DataValueComparer;
 import tripous.data.internal.expressions.DataExpression;
 import tripous.data.internal.expressions.ExpressionManager;
 
@@ -17,6 +18,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -29,6 +31,7 @@ public class DataTable implements AutoCloseable {
     private DataSet dataSet;
     private DataView defaultView;
     private ExpressionManager expressionManager;
+    private DataValueComparer comparer;
     private final Set<DataView> openViews = new HashSet<>();
     private boolean closed;
     private final List<DataColumn<?>> columns = new ArrayList<>();
@@ -122,7 +125,11 @@ public class DataTable implements AutoCloseable {
     }
     /** Fills computed slots in a private buffer using the specified calculation plan. */
     private void calculateExpressions(ExpressionManager manager, Object[] values) {
-        manager.evaluateAll(source -> values[columnIndex(source)]).forEach((result, value) ->
+        calculateExpressions(manager, values, comparer);
+    }
+    /** Uses proposed settings without publishing them during validation. */
+    private void calculateExpressions(ExpressionManager manager, Object[] values, DataValueComparer rules) {
+        manager.evaluateAll(source -> values[columnIndex(source)], rules).forEach((result, value) ->
                 values[columnIndex(result)] = result.validateStoredValue(value));
     }
     /** Reads ordinary inputs in schema order and computes the baseline before publishing the row. */
@@ -268,7 +275,7 @@ public class DataTable implements AutoCloseable {
             return;
         }
         for (DataRow existing : baselineRows()) {
-            if (existing != row && Objects.equals(existing.getOriginal(col), value)) {
+            if (existing != row && valuesEqual(existing.getOriginal(col), value)) {
                 throw duplicateValue(col, value);
             }
         }
@@ -281,6 +288,10 @@ public class DataTable implements AutoCloseable {
     }
     /** Checks uniqueness against either the current or original values. */
     private void checkUniqueRows(List<DataRow> existing, List<DataRow> incoming, boolean baseline) {
+        checkUniqueRows(existing, incoming, baseline, comparer);
+    }
+    /** Checks the proposed collation before changing the table or any row versions. */
+    private void checkUniqueRows(List<DataRow> existing, List<DataRow> incoming, boolean baseline, DataValueComparer rules) {
         for (int index = 0; index < columns.size(); index++) {
             DataColumn<?> col = columns.get(index);
             if (!col.unique()) {
@@ -288,11 +299,11 @@ public class DataTable implements AutoCloseable {
             }
             Set<Object> values = new HashSet<>();
             for (DataRow row : existing) {
-                values.add(baseline ? row.getOriginal(col) : row.get(index));
+                values.add(rules.key(baseline ? row.getOriginal(col) : row.get(index)));
             }
             for (DataRow row : incoming) {
                 Object value = baseline ? row.getOriginal(col) : row.get(index);
-                if (!values.add(value)) {
+                if (!values.add(rules.key(value))) {
                     throw duplicateValue(col, value);
                 }
             }
@@ -306,6 +317,53 @@ public class DataTable implements AutoCloseable {
     //  ● Construction
     /** Creates a table with no columns or rows. */
     public DataTable() {
+        this(Locale.getDefault(Locale.Category.FORMAT));
+    }
+    /** Initializes the default comparison culture before any views exist. */
+    DataTable(Locale locale) {
+        comparer = new DataValueComparer(locale, false);
+    }
+
+    //  ● Value comparisons
+    /** Reports whether text values distinguish case. Column names always ignore case. */
+    public boolean caseSensitive() {
+        return comparer.caseSensitive();
+    }
+    /** Revalidates unique keys and recalculates both row versions before publishing a change. */
+    public void setCaseSensitive(boolean value) {
+        stageComparison(locale(), value).run();
+    }
+    /** Returns the locale used to compare text values in this table. */
+    public Locale locale() {
+        return comparer.locale();
+    }
+    /** Changes the text comparison culture without converting stored input values. */
+    public void setLocale(Locale value) {
+        stageComparison(value, caseSensitive()).run();
+    }
+    /** Compares row values for lookup and relationships, independently of edit detection. */
+    boolean valuesEqual(Object left, Object right) {
+        return comparer.matches(left, right);
+    }
+    /** Prepares an atomic change for this table or for a branch being activated. */
+    Runnable stageComparison(Locale locale, boolean caseSensitive) {
+        if (locale().equals(locale) && caseSensitive() == caseSensitive) {
+            return () -> {};
+        }
+        var next = new DataValueComparer(locale, caseSensitive);
+        checkUniqueRows(List.of(), rows, false, next);
+        checkUniqueRows(List.of(), baselineRows(), true, next);
+        var updates = new ArrayList<Runnable>();
+        if (hasExpressions()) {
+            Consumer<Object[]> calculate = values -> calculateExpressions(expressionManager, values, next);
+            rows.forEach(row -> updates.add(row.stageSchemaUpdate(-1, calculate)));
+            deletedRows.forEach(row -> updates.add(row.stageSchemaUpdate(-1, calculate)));
+        }
+        return () -> {
+            comparer = next;
+            updates.forEach(Runnable::run);
+            changed();
+        };
     }
 
     //  ● Table metadata
@@ -427,7 +485,7 @@ public class DataTable implements AutoCloseable {
             return Map.of();
         }
         var sources = inputs.stream().map(DataTableEvent.ColumnChange::column).toList();
-        return expressionManager.evaluateAffected(sources, col -> proposed[columnIndex(col)]);
+        return expressionManager.evaluateAffected(sources, col -> proposed[columnIndex(col)], comparer);
     }
     /** Removes a named column and its values from both versions of every row. */
     public boolean removeColumn(String name) {
@@ -727,6 +785,7 @@ public class DataTable implements AutoCloseable {
         }
         resetContents();
         name = tblSource.name;
+        comparer = new DataValueComparer(tblSource.locale(), tblSource.caseSensitive());
         if (tblSource != this) {
             extendedProperties.clear();
             extendedProperties.putAll(tblSource.extendedProperties);
@@ -935,7 +994,7 @@ public class DataTable implements AutoCloseable {
     public DataRow findRow(int index, Object value) {
         if (containsColumn(index)) {
             for (DataRow row : rows) {
-                if (Objects.equals(row.get(index), value)) {
+                if (valuesEqual(row.get(index), value)) {
                     return row;
                 }
             }
@@ -955,7 +1014,7 @@ public class DataTable implements AutoCloseable {
         if (!containsColumn(index)) {
             return List.of();
         }
-        return rows.stream().filter(row -> Objects.equals(row.get(index), value)).toList();
+        return rows.stream().filter(row -> valuesEqual(row.get(index), value)).toList();
     }
 
     //  ● Value lookup
@@ -1131,7 +1190,7 @@ public class DataTable implements AutoCloseable {
         col.checkNull(value);
         if (col.unique()) {
             for (DataRow existing : rows) {
-                if (existing != row && Objects.equals(existing.get(index), value)) {
+                if (existing != row && valuesEqual(existing.get(index), value)) {
                     throw duplicateValue(col, value);
                 }
             }

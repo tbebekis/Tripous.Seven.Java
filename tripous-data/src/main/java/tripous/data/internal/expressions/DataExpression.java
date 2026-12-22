@@ -8,6 +8,7 @@
 
 package tripous.data.internal.expressions;
 
+import tripous.data.internal.DataValueComparer;
 import tripous.data.DataColumn;
 import tripous.data.DataFieldType;
 import tripous.data.DataTable;
@@ -165,10 +166,18 @@ public final class DataExpression {
     //  ● Evaluation
     /** Reads current, original or proposed values through the caller's column reader. */
     Object evaluate(Function<DataColumn<?>, Object> valueReader) {
+        if (binding == null) {
+            throw new IllegalStateException("Expression is not bound.");
+        }
+        var tbl = binding.tbl();
+        return evaluate(valueReader, new DataValueComparer(tbl.locale(), tbl.caseSensitive()));
+    }
+    /** Evaluates with the table's active or proposed comparison settings. */
+    Object evaluate(Function<DataColumn<?>, Object> valueReader, DataValueComparer comparer) {
         var current = binding;
         if (current == null || !current.valid()) {
             throw new IllegalStateException("The expression requires a valid table binding.");
         }
-        return new ExpressionEvaluator(current.columns(), valueReader).evaluate(root, resultType);
+        return new ExpressionEvaluator(current.columns(), valueReader, comparer).evaluate(root, resultType);
     }
 }

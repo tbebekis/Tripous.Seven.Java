@@ -153,7 +153,8 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         if (includeDetails) {
             for (MemTable detail : source.details.tables()) {
                 MemTable detailCopy = prepareCopy(detail, true, source.detailsActive());
-                copy.details.add(detailCopy, detail.copyRelation(copy, detailCopy));
+                // The active source may have changed culture since it acquired this detail.
+                copy.details.add(detailCopy, detail.copyRelation(copy, detailCopy), false);
             }
         }
         return copy;
@@ -173,6 +174,7 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
     }
     /** Creates a table with the supplied name and a dedicated work view. */
     public MemTable(String name) {
+        super(Locale.ROOT);
         setName(name);
         dataView = createDataView();
         dataView.deferNotificationsInBatch();
@@ -249,7 +251,7 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         /** Compares every component of the two row keys. */
         boolean matches(DataRow masterRow, DataRow detailRow) {
             for (int i = 0; i < child.size(); i++) {
-                if (!Objects.equals(detailRow.get(child.get(i)), masterRow.get(parent.get(i)))) {
+                if (!detailRow.table().valuesEqual(detailRow.get(child.get(i)), masterRow.get(parent.get(i)))) {
                     return false;
                 }
             }
@@ -677,7 +679,7 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
             for (MemTable detail : prepared.details.tables()) {
                 var relation = detail.copyRelation(this, detail);
                 prepared.details.remove(detail);
-                details.add(detail, relation);
+                details.add(detail, relation, false);
             }
         }
     }

@@ -81,7 +81,14 @@ public final class DataView implements AutoCloseable {
             ordered.clear();
             return;
         }
-        ordered.removeIf(row -> !key.equals(rowKey(row, detailKeys)));
+        ordered.removeIf(row -> {
+            for (int i = 0; i < detailKeys.size(); i++) {
+                if (!tbl.valuesEqual(row.get(detailKeys.get(i)), key.get(i))) {
+                    return true;
+                }
+            }
+            return false;
+        });
     }
     /** Reads the key fields in the declared order. */
     private static List<Object> rowKey(DataRow row, List<DataColumn<?>> columns) {

@@ -45,6 +45,15 @@ public final class DetailList {
             tblDetail.details().checkRelations();
         }
     }
+    /** Validates inherited settings throughout the branch before changing any activation level. */
+    private void stageComparisons(MemTable tblDetail, List<Runnable> updates) {
+        updates.add(tblDetail.stageComparison(master.locale(), master.caseSensitive()));
+        if (!tblDetail.detailsActive()) {
+            for (var tblChild : tblDetail.details().tables) {
+                stageComparisons(tblChild, updates);
+            }
+        }
+    }
     /** Acquires one level on a child and applies the current master key. */
     private static void activateDetail(MemTable tblDetail) {
         tblDetail.details().acquire();
@@ -70,14 +79,14 @@ public final class DetailList {
     }
     /** Attaches a detail whose declared field names are resolved when the relation is used. */
     public void add(MemTable detail) {
-        add(detail, null);
+        add(detail, null, true);
     }
     /** Attaches a detail with an explicit pair of key columns. */
     public void add(MemTable detail, DataColumn<?> colMaster, DataColumn<?> colDetail) {
-        add(detail, new MemTable.RelationColumns(List.of(colMaster), List.of(colDetail)));
+        add(detail, new MemTable.RelationColumns(List.of(colMaster), List.of(colDetail)), true);
     }
     /** Checks topology immediately and validates columns before joining an active tree. */
-    void add(MemTable detail, MemTable.RelationColumns relation) {
+    void add(MemTable detail, MemTable.RelationColumns relation, boolean inheritComparison) {
         Objects.requireNonNull(detail, "detail");
         if (master.isLoadingData() || detail.isLoadingData()) {
             throw new IllegalStateException("Cannot attach a detail during data loading");
@@ -100,12 +109,17 @@ public final class DetailList {
                 throw new IllegalArgumentException(ex.getMessage(), ex);
             }
         }
+        var updates = new ArrayList<Runnable>();
+        if (active() && inheritComparison) {
+            stageComparisons(detail, updates);
+        }
         var change = new MemTable.MasterChangedArgs(detail, null, master);
         detail.adjustEventSuspension(master.eventsDisableCount());
         detail.notifyMasterChanging(change);
         detail.attachToMaster(master, relation);
         tables.add(detail);
         if (active()) {
+            updates.forEach(Runnable::run);
             activateDetail(detail);
         }
         detail.notifyMasterChanged(change);
@@ -148,6 +162,9 @@ public final class DetailList {
         if (active) {
             if (!active()) {
                 checkRelations();
+                var updates = new ArrayList<Runnable>();
+                tables.forEach(tblDetail -> stageComparisons(tblDetail, updates));
+                updates.forEach(Runnable::run);
             }
             acquire();
         } else if (activationDepth > 0 && --activationDepth == 0) {

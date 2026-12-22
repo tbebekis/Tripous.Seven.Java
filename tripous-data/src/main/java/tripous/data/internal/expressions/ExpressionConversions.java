@@ -8,6 +8,7 @@
 
 package tripous.data.internal.expressions;
 
+import tripous.data.internal.DataValueComparer;
 import tripous.data.DataFieldType;
 
 import java.math.BigDecimal;
@@ -75,9 +76,9 @@ final class ExpressionConversions {
         };
     }
     /** Compares compatible values, including numeric columns compared with numeric text. */
-    static int compare(Object left, Object right) {
+    static int compare(Object left, Object right, DataValueComparer comparer) {
         if (left instanceof String a && right instanceof String b) {
-            return a.compareToIgnoreCase(b);
+            return comparer.compare(a, b);
         }
         if (left instanceof LocalDate a && right instanceof LocalDate b) {
             return a.compareTo(b);
