@@ -227,6 +227,39 @@ or `addLookupListModuleWithCodeAndIsActive()`. Their `addOrUpdate` variants
 append missing fields and only rewrite the unchanged default query when
 the table name changes. These operations configure descriptors in memory.
 
+## Initializing a local data module
+
+Register the connection named by the definition in `Db.connections()`.
+Call `definition.create(context)` or use the registered module name.
+Both factories check access before constructing the configured class.
+Register application subclasses with `TypeStore.register(MyModule.class)`
+and supply a public no-argument constructor.
+
+```java
+try (var module = DataRegistry.createModule("SalesOrder", context)) {
+    MemTable tblOrder = module.itemTable();
+    MemTable tblList = module.listTable();
+    // Both tables start empty. The item tree already has its generated SQL.
+}
+```
+
+Each instance owns its item tables, list and stocks. `getTable(name)`
+searches the item tree alone. The root starts with active details.
+Stocks load immediately from their SELECT or, when omitted, from the
+validated stock table name. A missing list definition gets a single
+`DEFAULT` SELECT. Initialization leaves the editing mode at `DataMode.None`.
+
+Override `loadDefaultValues()` to read reusable defaults after the store
+and working tables are available. The detail hook `setDefaultValues(tbl, row)`
+runs for new detail rows before `newRowAdding`. An SQL failure in a synchronous
+table listener retains its cause in a `TripousRuntimeException`.
+
+Direct initialization accepts a definition with an optional user context.
+After a failed initialization the same instance can be initialized again.
+After success, another initialization is rejected. Closing a module releases
+its own tables and subscriptions permanently. The registered description,
+connection and caller's context remain available.
+
 ## Working with a form data source
 
 `IDataModule` supplies the working tables and operations a form needs from
@@ -258,9 +291,12 @@ can throw `SQLException` when reading database metadata.
 
 ## Completing table definitions from database metadata
 
-`DbConfig.allowUpdatingTableSchema()` defaults to `false`. This setting is
-reserved for future `DataModule` initialization. Changing it alone does
-not trigger completion, alter database tables or affect SELECT result metadata.
+`DbConfig.allowUpdatingTableSchema()` defaults to `false`. When enabled,
+`DataModule.initialize()` clones the definition, reads a fresh schema and
+completes the private copy before validation. An inferred Int64 relation
+field linked to an Integer field becomes Integer. This propagates through
+the tree while explicit types stay unchanged. The setting does not alter
+database tables or affect SELECT result metadata.
 
 The internal `TableDef` completion routine preserves declared field types
 and appends missing fields in database column order. It refreshes nullability
@@ -1041,6 +1077,16 @@ customer and contact insertion, posting on focus loss, and reverting changes.
 A second window checks that editing a quantity and reverting the edit update
 the calculated total in both a bound text field and a visible grid cell.
 The standard `mvn verify` does not require a display.
+
+## Data module integration tests
+
+`DataModuleSchemaTest.completesAndLoadsStocks` always runs on SQLite.
+To exercise an external provider, set a dedicated writable test connection
+using `TRIPOUS_TEST_<PROVIDER>_MODULE_CONNECTION_STRING`, where the provider
+is `POSTGRESQL`, `MYSQL`, `FIREBIRD`, `MSSQL` or `ORACLE`. The test creates a
+uniquely named table, inserts two rows, checks inferred fields and both
+stock query forms, then drops the table. Use an isolated test database.
+The read-only connection variables below do not enable this test.
 
 ## PostgreSQL integration tests
 

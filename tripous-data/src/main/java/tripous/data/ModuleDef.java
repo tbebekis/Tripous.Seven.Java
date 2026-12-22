@@ -12,9 +12,11 @@ import tripous.AppUser;
 import tripous.BaseDef;
 import tripous.JsonIgnore;
 import tripous.JsonProperty;
+import tripous.TypeStore;
 import tripous.UserContext;
 import tripous.UserLevel;
 
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -25,6 +27,10 @@ import java.util.TreeMap;
 
 /** Describes an item tree, its list and stock queries, and the policies of a data module. */
 public class ModuleDef extends BaseDef {
+    static {
+        TypeStore.register(DataModule.class);
+    }
+
     private TableDef table = new TableDef();
     private SelectDefs selectList = new SelectDefs();
     private SelectDefs stocks = new SelectDefs();
@@ -68,6 +74,28 @@ public class ModuleDef extends BaseDef {
     //  ● Construction
     /** Creates a module with an empty top table and no access requirements. */
     public ModuleDef() {
+    }
+
+    //  ● Module creation
+    /** Creates an independent module without a user context. */
+    public DataModule create() throws SQLException {
+        return create(null);
+    }
+    /** Checks access before constructing the configured module and initializing its session. */
+    public DataModule create(UserContext context) throws SQLException {
+        checkAccess(context);
+        var module = TypeStore.createInstance(className(), DataModule.class);
+        try {
+            module.initialize(this, context);
+            return module;
+        } catch (SQLException | RuntimeException | Error ex) {
+            try {
+                module.close();
+            } catch (RuntimeException cleanup) {
+                ex.addSuppressed(cleanup);
+            }
+            throw ex;
+        }
     }
 
     //  ● Descriptor operations
@@ -217,7 +245,7 @@ public class ModuleDef extends BaseDef {
     }
     /** Returns the runtime module class name. */
     public String className() {
-        return blank(className) ? "tripous.data.DataModule" : className;
+        return blank(className) ? DataModule.class.getName() : className;
     }
     /** Sets the runtime module class name. */
     public ModuleDef setClassName(String value) {

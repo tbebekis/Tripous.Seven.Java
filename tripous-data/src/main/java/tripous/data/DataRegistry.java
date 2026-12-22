@@ -9,8 +9,10 @@
 package tripous.data;
 
 import tripous.DefList;
+import tripous.UserContext;
 import tripous.UserLevel;
 
+import java.sql.SQLException;
 import java.util.EnumSet;
 
 /** Application-wide registry of declarative data definitions. */
@@ -89,6 +91,14 @@ public final class DataRegistry {
     }
 
     //  ● Modules
+    /** Creates an initialized module by registered name without a user context. */
+    public static DataModule createModule(String name) throws SQLException {
+        return modules.get(name).create();
+    }
+    /** Creates an initialized module for the supplied session or request. */
+    public static DataModule createModule(String name, UserContext context) throws SQLException {
+        return modules.get(name).create(context);
+    }
     /** Returns the live collection of named modules. */
     public static DefList<ModuleDef> modules() {
         return modules;
