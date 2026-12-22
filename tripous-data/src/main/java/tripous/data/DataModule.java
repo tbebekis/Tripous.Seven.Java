@@ -8,10 +8,12 @@
 
 package tripous.data;
 
+import tripous.ExecTime;
 import tripous.TripousRuntimeException;
 import tripous.UserContext;
 
 import java.sql.SQLException;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -27,8 +29,9 @@ import java.util.function.Consumer;
 public class DataModule implements AutoCloseable {
     private final List<MemTable> ownedTables = new ArrayList<>();
     private final Consumer<DataTableEvent> tableListener = this::handleTableEvent;
-    private final ITransactionListener commitListener = this::tableSetTransactionStageCommit;
+    private final ITransactionListener commitListener = this::handleTransactionStageCommit;
     private final ITransactionListener deleteListener = this::tableSetTransactionStageDelete;
+    private GeneratedCode generatedCode;
     private boolean closed;
     private boolean initializing;
     private ModuleDef moduleDef;
@@ -41,6 +44,7 @@ public class DataModule implements AutoCloseable {
     private int insertingCount;
     private int editingCount;
     private int deletingCount;
+    private int committingCount;
     private DataMode state = DataMode.None;
     private TableSetResult lastTableSetResult;
     private Object lastEditedId;
@@ -145,6 +149,7 @@ public class DataModule implements AutoCloseable {
         for (var tbl : ownedTables) {
             tbl.removeTableListener(tableListener);
         }
+        generatedCode = null;
         tableSet = null;
         moduleDef = null;
         store = null;
@@ -175,6 +180,33 @@ public class DataModule implements AutoCloseable {
         }
     }
 
+    //  ● Code reservation
+    /** Retains the exact value to restore after a confirmed rollback. */
+    private record GeneratedCode(DataRow row, DataColumn<?> col, Object previousValue) {
+    }
+    /** Resolves reservation state before notifying application transaction hooks. */
+    private void handleTransactionStageCommit(TransactionEventArgs args) throws SQLException {
+        if (args.stage() == TransactionStage.Start && args.execTime() == ExecTime.Before && generatedCode != null) {
+            var row = generatedCode.row();
+            if (row.state() != DataRowState.Detached && tblItem.rows().contains(row)) {
+                throw new IllegalStateException("The outcome of the previous generated code reservation is unknown. "
+                        + "Reload the item before retrying.");
+            }
+            generatedCode = null;
+        }
+        if (args.stage() == TransactionStage.Post && args.execTime() == ExecTime.Before) {
+            assignCodeValue(args.transaction());
+        }
+        if (args.stage() == TransactionStage.Rollback && args.execTime() == ExecTime.After && generatedCode != null) {
+            generatedCode.row().set(generatedCode.col().name(), generatedCode.previousValue());
+            generatedCode = null;
+        }
+        if (args.stage() == TransactionStage.Commit && args.execTime() == ExecTime.After) {
+            generatedCode = null;
+        }
+        tableSetTransactionStageCommit(args);
+    }
+
     //  ● List query preparation
     /** Keeps generated placeholders together with their values. */
     private record FilteredSql(String sqlText, SqlParams params) {
@@ -194,6 +226,10 @@ public class DataModule implements AutoCloseable {
     /** Publishes the outcome before propagating a failure, including failures after commit. */
     private void checkTableSetResult(TableSetResult result) throws SQLException {
         lastTableSetResult = result;
+        throwIfFailed(result);
+    }
+    /** Propagates a failure after operation-specific state has been published. */
+    private static void throwIfFailed(TableSetResult result) throws SQLException {
         switch (result.exception()) {
             case null -> { }
             case SQLException ex -> throw ex;
@@ -329,6 +365,63 @@ public class DataModule implements AutoCloseable {
     protected void newRowAdded(MemTable tbl, DataTableEvent args) throws SQLException {
     }
 
+    //  ● Code providers
+    /** Selects a registered series for a new item. An override may return null to skip generation. */
+    protected CodeProviderDef getCodeProviderDef() {
+        return DataRegistry.codeProviders().get(moduleDef.codeProvider());
+    }
+    /** Reserves and formats the next business code in the active item transaction using the local date. */
+    protected String getNextCodeLocked(SqlTransactionContext transaction, CodeProviderDef provider) throws SQLException {
+        Objects.requireNonNull(transaction, "transaction");
+        String name = Objects.requireNonNull(provider, "provider").name();
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("A code provider name is required.");
+        }
+        var date = LocalDate.now();
+        String table = DbConfig.sysNumberSeriesTableName();
+        String sql = store.selectForUpdateSql(table, "Code");
+        var params = new SqlParams().add("Code", name);
+        var row = store.selectResults(transaction, sql, params);
+        if (row == null) {
+            throw new IllegalStateException("Number series '" + name + "' was not found.");
+        }
+        Object active = row.get("IsActive");
+        if (active instanceof Boolean flag ? !flag : ((Number) active).intValue() == 0) {
+            throw new IllegalStateException("Number series '" + name + "' is inactive.");
+        }
+        int period = (Integer) store.convertColumnValue(row.get("ResetPeriodId"), Integer.class);
+        var entry = new CodeProviderEntry((String) row.get("Pattern"), ResetPeriod.fromValue(period));
+        String marker = entry.getResetValue(date);
+        String previous = (String) row.get("LastResetValue");
+        int number = !marker.isEmpty() && !marker.equalsIgnoreCase(previous)
+                ? 1 : (Integer) store.convertColumnValue(row.get("NextNumber"), Integer.class);
+        String code = entry.format(date, number);
+        params.add("NextNumber", Math.incrementExact(number)).add("LastResetValue", marker.isEmpty() ? previous : marker);
+        store.execSql(transaction, "update " + table
+                + " set NextNumber=:NextNumber, LastResetValue=:LastResetValue where Code=:Code", params);
+        return code;
+    }
+    /** Assigns a code only to a new main row whose configured field is blank. */
+    protected void assignCodeValue(SqlTransactionContext transaction) throws SQLException {
+        if (moduleDef.codeProvider() == null || moduleDef.codeProvider().isBlank() || tblItem.rowCount() != 1) {
+            return;
+        }
+        var row = tblItem.rows().getFirst();
+        var col = tblItem.findColumn(moduleDef.codeFieldName());
+        if (col == null) {
+            throw new IllegalStateException("Code field '" + moduleDef.codeFieldName() + "' was not found.");
+        }
+        if (row.state() != DataRowState.Added || !Objects.toString(row.get(col), "").isBlank()) {
+            return;
+        }
+        var provider = getCodeProviderDef();
+        if (provider != null) {
+            String code = getNextCodeLocked(transaction, provider);
+            generatedCode = new GeneratedCode(row, col, row.get(col));
+            row.set(col.name(), code);
+        }
+    }
+
     //  ● Transaction events
     /** Receives commit stages in the table set's transaction. */
     protected void tableSetTransactionStageCommit(TransactionEventArgs args) throws SQLException {
@@ -440,6 +533,9 @@ public class DataModule implements AutoCloseable {
             throw new IllegalStateException("Cannot delete while the current item has unsaved changes.");
         }
     }
+    /** Validates the prepared item before entering the commit operation. */
+    public void checkCanCommit(boolean reselect) throws SQLException {
+    }
 
     //  ● Item hooks
     /** Runs before the previous editing mode is cleared for insertion. */
@@ -493,6 +589,15 @@ public class DataModule implements AutoCloseable {
     }
     /** Runs after deletion and its transaction notifications have succeeded. */
     protected void deleted(Object rowId) throws SQLException {
+    }
+    /** Completes pending edits before audit assignment and validation. Local rows apply edits immediately. */
+    protected void endEdit() throws SQLException {
+    }
+    /** Runs after validation and before the table set opens its transaction. */
+    protected void committing(boolean reselect) throws SQLException {
+    }
+    /** Runs after a successful save and any requested reload, outside the transaction. */
+    protected void committed(boolean reselect, Object rowId) throws SQLException {
     }
 
     //  ● Item operations
@@ -566,6 +671,33 @@ public class DataModule implements AutoCloseable {
             deletingCount--;
         }
     }
+    /**
+     * Saves the item tree and returns its key, optionally reloading it from the database.
+     * A confirmed commit followed by a table set failure records the key and clears the mode.
+     * A failure in the final committed hook leaves the successful result and edit mode intact.
+     */
+    public Object commit(boolean reselect) throws SQLException {
+        lastTableSetResult = null;
+        endEdit();
+        setAuditValues();
+        checkCanCommit(reselect);
+        committingCount++;
+        try {
+            committing(reselect);
+            var result = tableSet.commit(reselect);
+            lastTableSetResult = result;
+            if (result.status() == TableSetResultStatus.Success
+                    || result.status() == TableSetResultStatus.AfterCommitFailed) {
+                setLastCommittedId(result.id());
+                setState(result.status() == TableSetResultStatus.Success ? DataMode.Edit : DataMode.None);
+            }
+            throwIfFailed(result);
+            committed(reselect, result.id());
+            return result.id();
+        } finally {
+            committingCount--;
+        }
+    }
     /** Discards pending item changes in memory, leaving an existing item in edit mode. */
     public void cancel() {
         var previous = state();
@@ -594,6 +726,10 @@ public class DataModule implements AutoCloseable {
     /** Returns whether a delete is active, including nested calls. */
     public boolean isDeleting() {
         return deletingCount > 0;
+    }
+    /** Returns whether a commit is active, including nested calls. */
+    public boolean isCommitting() {
+        return committingCount > 0;
     }
 
     //  ● Properties

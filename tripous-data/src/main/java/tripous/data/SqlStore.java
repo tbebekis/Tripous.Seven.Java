@@ -271,6 +271,10 @@ public final class SqlStore {
             default -> throw new IllegalStateException("Unsupported server timestamp type: " + value.getClass());
         };
     }
+    /** Builds the provider-specific locking read for a row updated in the same transaction. */
+    String selectForUpdateSql(String tableName, String fieldName) {
+        return provider.selectForUpdateSql(tableName, fieldName);
+    }
     /** Returns the dialect used by this store for SQL scanning and formatting. */
     DbServerType serverType() {
         return provider.serverType();

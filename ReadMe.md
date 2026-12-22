@@ -354,6 +354,38 @@ and `AfterCommitFailed` update `lastDeletedId()`. Only success calls
 `deleted(rowId)`. The load and delete use separate transactions without
 a row version check, so a concurrent change between them can go undetected.
 
+## Saving an item with DataModule
+
+Call `commit(false)` to save the tree and return its primary key. Use
+`commit(true)` to reload the saved tree, for example to read values assigned
+by triggers. Neither operation refreshes the list. A successful save puts
+the module in `DataMode.Edit` and publishes `lastCommittedId()`.
+
+The module clears `lastTableSetResult()`, calls `endEdit()`, applies audit
+values and calls `checkCanCommit(reselect)`. Local data rows apply changes
+immediately. Override `endEdit()` if an application needs to finish other
+edits before validation. Audit assignments remain in memory if validation
+fails. The default check allows the table set to validate the item tree.
+
+`isCommitting()` becomes true after validation and remains true through
+`committed(reselect, rowId)`. The `committing(reselect)` hook runs before
+the transaction starts. To post related SQL atomically, override
+`tableSetTransactionStageCommit(args)` and pass the active transaction
+to the store, for example at `Post` with `ExecTime.After`.
+
+Inspect `lastTableSetResult()` if saving throws.
+
+- A failure before invoking the table set leaves the result null.
+- `CommitFailed` and `RowVersionConflict` preserve the mode and previous
+  committed key. After confirmed rollback, generated keys and versions
+  revert while application edits remain available for correction.
+- `AfterCommitFailed` records the confirmed key and sets the mode to
+  `None`. A failed reload is one example. Check the stored item before
+  deciding what to do next.
+- If the final `committed` hook throws, the table set result remains
+  `Success` and the module remains in edit mode. The database already
+  committed the item.
+
 ## Completing table definitions from database metadata
 
 `DbConfig.allowUpdatingTableSchema()` defaults to `false`. When enabled,
@@ -579,8 +611,29 @@ The table shows the other required tokens and markers for 18 May 2026.
 
 For weekly resets both year tokens use the ISO week-based year. For example,
 31 December 2018 and 1 January 2019 share the marker `2019-W01`.
-Formatting never reserves a number or updates the series. Reservation and
-rollback belong to the future DataModule commit transaction.
+Formatting alone leaves the counter unchanged. To assign a business code on
+save, register the provider, create its active number series in the database
+and configure a writable string field on the main table.
+
+```java
+orders.setCodeProvider("ORDERS");
+orders.setCodeFieldName("OrderNumber");
+```
+
+The default field is `Code`. During `commit`, a new main row with a blank
+code receives the next value just before posting. Manual values and existing
+items keep their codes. Override `getCodeProviderDef()` to select another
+series or return null to skip numbering. To customize formatting while
+retaining rollback handling, override `getNextCodeLocked(transaction, provider)`.
+
+The module uses the local date for numbering. It reads the series for
+update, applies the reset rule and updates the counter in the item
+transaction. The application transaction hook sees the assigned code
+at `Post / Before` and the restored previous value at `Rollback / After`.
+An unresolved reservation blocks another commit of the same row. Check
+the stored item and reload before retrying. On SQLite, concurrent writers
+can encounter `SQLITE_BUSY`. Retry the complete operation only after a
+confirmed rollback.
 
 ## Registering named SELECT statements
 
@@ -1146,8 +1199,10 @@ The standard `mvn verify` does not require a display.
 ## Data module integration tests
 
 `DataModuleSchemaTest.completesAndLoadsStocks`,
-`DataModuleListTest.selectsAndSavesList` and
-`DataModuleItemTest.loadsAndDeletesTree` always run on SQLite.
+`DataModuleListTest.selectsAndSavesList`,
+`DataModuleItemTest.loadsAndDeletesTree`,
+`DataModuleCommitTest.commitsTree` and
+`CodeProviderCommitTest.reservesCodes` always run on SQLite.
 To exercise an external provider, set a dedicated writable test connection
 using `TRIPOUS_TEST_<PROVIDER>_MODULE_CONNECTION_STRING`, where the provider
 is `POSTGRESQL`, `MYSQL`, `FIREBIRD`, `MSSQL` or `ORACLE`. Each test creates
@@ -1155,8 +1210,13 @@ and drops its own uniquely named tables. The schema test checks inferred
 fields and both stock query forms. The list test checks parameter binding,
 filtering, sorting, row limits, cancellation and saving an update. The
 item test creates three linked tables, loads and cancels edits on a selected
-branch, then deletes one tree and verifies the other survives. Use an
-isolated test database. Read-only connection variables do not enable these tests.
+branch, then deletes one tree and verifies the other survives. The commit
+test saves three levels with UUID and integer keys, checks rollback and
+retry, reloads the tree and detects a stale version in a second session.
+The Oracle fixture also creates and drops a sequence for each integer
+key table and requires the CREATE SEQUENCE privilege. The numbering test
+uses a private series table to verify rollback, monthly reset, manual codes,
+inactive series and concurrent reservations. Use an isolated test database. Read-only connection variables do not enable these tests.
 
 ## PostgreSQL integration tests
 
