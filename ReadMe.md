@@ -256,6 +256,42 @@ or `addLookupListModuleWithCodeAndIsActive()`. Their `addOrUpdate` variants
 append missing fields and only rewrite the unchanged default query when
 the table name changes. These operations configure descriptors in memory.
 
+## Registering system modules
+
+Call the required registration methods once at startup. Each returns a
+`ModuleDef` and adds it to `DataRegistry.modules()`. Omit the connection
+name to use the current default. Registration uses the field definitions
+from `SystemSchemaVersion1` and performs no database installation or upgrade.
+
+```java
+SystemDefs.registerCompanyModule("Main");
+SystemDefs.registerConfigModule("Main");
+SystemDefs.registerLanguagesModule("Main");
+SystemDefs.registerNumberSeriesModule("Main");
+
+try (var module = DataRegistry.createModule("SysLang", adminContext)) {
+    module.listSelect(module.moduleDef().selectList().get("Default"));
+}
+```
+
+All four definitions require administrator access and use a single list
+named `Default`. Their string keys have length 40 regardless of the
+application's primary key convention. Duplicate registration fails.
+
+| Module | List and editor behavior |
+| --- | --- |
+| `SysCompany` | Lists companies by code. |
+| `SysConfig` | Orders by scope, owner and name. The item includes `TextValue` while the list omits it. |
+| `SysLang` | Marks the code as read-only during editing. Editors may set it during insertion. |
+| `SysNumberSeries` | Stores `ResetPeriodId` and exposes the period name as `ResetPeriod` for display and filtering. |
+
+`SysConfig` uses the ordinary writable `DataModule`. A configuration
+inspection form must provide its own read-only behavior.
+Number series registration preserves an existing `ResetPeriod` lookup.
+Otherwise it creates an enum lookup using the same numeric values as the
+list projection. The query trims the CASE result so that fixed-width
+padding on Firebird does not change the names sent to clients.
+
 ## Initializing a local data module
 
 Register the connection named by the definition in `Db.connections()`.
@@ -1572,7 +1608,8 @@ The standard `mvn verify` does not require a display.
 
 ## Data module and select view integration tests
 
-`SelectViewTest.executesView`, `DataModuleSchemaTest.completesAndLoadsStocks`,
+`SystemDefsTest.runsSystemModules`, `SelectViewTest.executesView`,
+`DataModuleSchemaTest.completesAndLoadsStocks`,
 `DataModuleListTest.selectsAndSavesList`,
 `DataModuleItemTest.loadsAndDeletesTree`, `DataModuleDeleteTest.deletesByVersion`,
 `DataModuleCommitTest.commitsTree`, `CodeProviderCommitTest.reservesCodes`
