@@ -8,6 +8,7 @@
 
 package tripous.data;
 
+import tripous.Sys;
 import tripous.TypeStore;
 import tripous.UserLevel;
 
@@ -46,7 +47,7 @@ public final class SystemDefs {
             field.setNullable(!col.required());
             String value = col.defaultExpression();
             if (value != null && !value.isBlank()) {
-                field.setDefaultValue(col.dataType() == DataFieldType.Boolean ? Boolean.toString("1".equals(value)) : value);
+                field.setDefaultValue(col.dataType() == DataFieldType.Boolean ? Boolean.toString(Sys.toBoolean(value)) : value);
             }
         }
         return definition;
@@ -140,8 +141,8 @@ public final class SystemDefs {
                 .setUseNullItem(true).setSqlText("""
                         select CultureName, Name
                         from %s
-                        where IsActive = 1 and trim(CultureName) like '_%%'
-                        order by IsDefault desc, Name""".formatted(DbConfig.sysLangTableName()));
+                        where (IsActive is not null and IsActive <> 0) and trim(CultureName) like '_%%'
+                        order by case when IsDefault is not null and IsDefault <> 0 then 1 else 0 end desc, Name""".formatted(DbConfig.sysLangTableName()));
         var culture = definition.table().getField("CultureCode");
         culture.setTitleKey("Language");
         culture.setLookupSource(cultures.name());

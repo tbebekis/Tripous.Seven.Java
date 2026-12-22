@@ -83,10 +83,11 @@ class SysAppUserDataModuleTest {
                     + " (Id, UserName, FullName, UserLevelId, Password, Salt) values (" + values + ", 'dummy', 'salt')");
         }
         int index = 0;
-        for (String values : List.of("'el-GR', 1", "'en-US', 0", "null, 1", "'', 1", "'   ', 1")) {
+        for (String values : List.of("'el-GR', 1, 0", "'en-US', 0, 0", "null, 1, 0", "'', 1, 0",
+                "'   ', 1, 0", "'de-DE', 2, 0", "'fr-FR', -1, -1")) {
             String id = "L" + index++;
             store.execSql("insert into " + DbConfig.sysLangTableName()
-                    + " (Id, Code, Name, CultureName, IsActive) values ('" + id + "', '" + id + "', '" + id
+                    + " (Id, Code, Name, CultureName, IsActive, IsDefault) values ('" + id + "', '" + id + "', '" + id
                     + "', " + values + ")");
         }
     }
@@ -97,7 +98,9 @@ class SysAppUserDataModuleTest {
         assertThrows(SecurityException.class, definition::create);
         assertThrows(SecurityException.class, () -> definition.create(actor("staff", UserLevel.User, true)));
         var cultures = DataRegistry.lookups().get("AppUserCulture").create();
-        assertEquals(2, cultures.getList().size());
+        assertEquals(4, cultures.getList().size());
+        assertEquals(List.of("fr-FR", "el-GR", "de-DE"), cultures.getList().stream()
+                .filter(item -> !item.isNullItem()).map(LookupItem::value).toList());
         assertTrue(cultures.findItem(null).isNullItem());
         assertEquals("L0", cultures.findItem("el-GR").displayText());
         var levels = DataRegistry.lookups().get("UserLevel").create();
@@ -173,6 +176,43 @@ class SysAppUserDataModuleTest {
         denied(god, "god", "UserLevelId", UserLevel.Admin.value());
         denied(god, "god", "IsActive", 0);
         denied(actor("admin", UserLevel.Admin, false), "staff", "IsActive", 0);
+    }
+    /** Preserves stored flag values while filtering by logical activation. */
+    private void checkIntegerFlags() throws SQLException {
+        var filters = new JsonSelectFilters();
+        var filter = new JsonSelectFilter();
+        filter.setName("IsActive");
+        filter.setValue(true);
+        filters.add(filter);
+        try (var module = definition.create(admin); var list = definition.create(admin)) {
+            for (int active : new int[]{2, -1, 0, 1}) {
+                assertTrue(module.edit("staff"));
+                module.currentRow().set("IsActive", active);
+                module.commit(true);
+                assertEquals(active, module.currentRow().get("IsActive"));
+                assertEquals(active == 0 ? 2 : 3, list.jsonSelectList("Default", filters).table().rows().size());
+            }
+        }
+    }
+    /** Rejects undefined bits locally and remotely while retaining None and valid combinations. */
+    private void checkUserLevels() throws SQLException {
+        try (var module = definition.create(admin); var server = definition.create(admin)) {
+            for (int level : new int[]{16, 18, -1}) {
+                assertTrue(module.edit("staff"));
+                module.currentRow().set("UserLevelId", level);
+                var packet = new JsonDataModule(module);
+                assertThrows(IllegalArgumentException.class, () -> server.jsonCommit(packet));
+                server.cancel();
+                assertThrows(IllegalArgumentException.class, () -> module.commit(true));
+                module.cancel();
+            }
+            for (int level : new int[]{0, UserLevel.User.value() | UserLevel.Admin.value(), UserLevel.User.value()}) {
+                assertTrue(module.edit("staff"));
+                module.currentRow().set("UserLevelId", level);
+                module.commit(true);
+                assertEquals(level, module.currentRow().get("UserLevelId"));
+            }
+        }
     }
 
     //  ● JSON
@@ -266,6 +306,8 @@ class SysAppUserDataModuleTest {
             checkRegistration();
             checkLocal(store);
             checkActivation();
+            checkIntegerFlags();
+            checkUserLevels();
             DbConfig.setAllowUpdatingTableSchema(false);
             checkJson(store);
         } finally {

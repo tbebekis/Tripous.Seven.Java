@@ -311,6 +311,8 @@ wins. The generated UPDATE leaves account timestamps untouched.
 Only active administrators or God users can change activation. They
 cannot deactivate themselves or assign God privileges. Only a God user
 can edit a God account, which must stay active and retain its level.
+Profile saves reject unknown bits in `UserLevelId`. Zero and combinations
+of declared flags remain valid subject to the God restrictions.
 
 ## Reading and appending system log entries
 
@@ -476,7 +478,8 @@ JsonDataTable packet = result.table();
 A blank SELECT name picks the first declaration. The result retains the
 registered name, display labels and column types. A filter may specify a
 matching SELECT name. Only declared filters are accepted. The server supplies
-the SQL field name and logical type, and binds values as parameters.
+the SQL field name and logical type. Boolean equality selects a fixed SQL
+predicate. Other comparisons bind their operands as parameters.
 
 An omitted connector means `And`. Repeated names and `Or` are supported.
 An omitted comparison uses the declaration's condition. Boolean fields
@@ -954,13 +957,14 @@ quoted text, comments and subqueries in parentheses. Keep complex statements
 such as leading WITH queries and top-level UNIONs as handwritten SQL.
 
 ```java
-var customers = new SelectSql("select Id, Name from Customer where Active = 1 order by Name");
+var customers = new SelectSql("select Id, Name from Customer where Active is not null and Active <> 0 order by Name");
 var filtered = customers.clone();
 filtered.setWhereUser("CountryId = :CountryId");
 String statement = filtered.text();
 ```
 
-The resulting WHERE is `(Active = 1) AND (CountryId = :CountryId)`. Supply
+The resulting WHERE is
+`(Active is not null and Active <> 0) AND (CountryId = :CountryId)`. Supply
 values through SQL parameters. The application defines the condition itself.
 Call `checkDescriptor()` to require both SELECT and FROM.
 
@@ -1124,6 +1128,19 @@ Named `add` overloads default to `And`. A standalone `SqlFilterDef` defaults
 to `Or` and keeps that setting when added as an existing object. Both
 default to `Equal`, the only comparison allowed for Boolean filters.
 
+`Sys.toBoolean(value)` reads null and zero as false and every nonzero
+integer as true. It also accepts Boolean literals and signed integer text.
+New logical values use 0 and 1. Existing integer flags such as -1 and 2
+retain their stored values. System definitions convert numeric Boolean
+defaults to the descriptor literals `true` and `false`.
+
+For a Boolean filter on `IsActive`, true selects
+`(IsActive is not null and IsActive <> 0)` and false selects
+`(IsActive is null or IsActive = 0)`. Neither predicate consumes a binding.
+Choose All by omitting the filter. Ordinary integer equality still binds
+the requested number. To sort preferred rows first, use
+`order by case when IsDefault is not null and IsDefault <> 0 then 1 else 0 end desc, Name`.
+
 JSON stores the declaration and omits both runtime values. Supply two
 values for `Between`, an iterable or array for `In`, and no value for
 `Null`. Validation checks the shape of the input for `In` without iterating it.
@@ -1136,8 +1153,8 @@ Use application-defined field names and operators. Bind search values through
 ```java
 var filters = new SqlFilterDefs();
 filters.add("Name").setConditionOp(ConditionOp.Contains).setValue("O'Brien");
-String sql = "select Id, Name from Customer where Active = :Active";
-var params = new SqlParams().add("Active", 1);
+String sql = "select Id, Name from Customer where CountryId = :CountryId";
+var params = new SqlParams().add("CountryId", 1);
 String condition = SqlWhereFilterFormatter.formatParameterized(filters, params, sql);
 var tbl = store.select(sql + " and " + condition, params);
 ```
@@ -1249,7 +1266,7 @@ Integer division produces a `Double`. Remainder requires integer operands.
 Conversion to integral columns rounds ties to the nearest even integer and
 checks the range. Integer overflow and non-finite floating-point results
 raise evaluation errors. In a condition, zero is false and any other
-integer is true. Boolean fields store 0, 1 or null.
+integer is true. Calculated Boolean results use 0, 1 or null.
 
 The following choices differ from .NET DataColumn expressions.
 
@@ -1624,9 +1641,9 @@ The result includes aliases and repeated labels in projection order. Use
 `DbSchema` for the physical tables, keys and constraints of a database.
 
 ```java
-var params = new SqlParams().add("Active", 1);
+var params = new SqlParams().add("CountryId", 1);
 var columns = store.getSelectSqlSchema(
-        "select Id, Name as CustomerName from Customer where Active = :Active", params);
+        "select Id, Name as CustomerName from Customer where CountryId = :CountryId", params);
 SqlResultColumn colName = columns.get(1);
 ```
 
@@ -1732,7 +1749,7 @@ The standard `mvn verify` does not require a display.
 `SysAppUserDataModuleTest.updatesProfiles`,
 `DbLogListenerTest.deliversEntries`, `SysLogDataModuleTest.writesAndReadsLog`,
 `SystemDefsTest.runsSystemModules`,
-`SelectViewTest.executesView`,
+`SelectViewTest.executesView`, `SelectViewTest.filtersIntegerBooleans`,
 `DataModuleSchemaTest.completesAndLoadsStocks`,
 `DataModuleListTest.selectsAndSavesList`,
 `DataModuleItemTest.loadsAndDeletesTree`, `DataModuleDeleteTest.deletesByVersion`,

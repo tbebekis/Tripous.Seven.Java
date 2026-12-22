@@ -9,6 +9,7 @@
 package tripous.data;
 
 import tripous.ExecTime;
+import tripous.Sys;
 import tripous.TripousRuntimeException;
 import tripous.UserContext;
 
@@ -547,8 +548,7 @@ public class DataModule implements IDataModule, AutoCloseable {
         if (row == null) {
             throw new IllegalStateException("Number series '" + name + "' was not found.");
         }
-        Object active = row.get("IsActive");
-        if (active instanceof Boolean flag ? !flag : ((Number) active).intValue() == 0) {
+        if (!Sys.toBoolean(row.get("IsActive"))) {
             throw new IllegalStateException("Number series '" + name + "' is inactive.");
         }
         int period = (Integer) store.convertColumnValue(row.get("ResetPeriodId"), Integer.class);
@@ -1149,14 +1149,7 @@ public class DataModule implements IDataModule, AutoCloseable {
     }
     /** Normalizes Boolean names and integer flags to the Tripous storage values. */
     protected int convertSelectFilterBoolean(Object value) {
-        String text = value.toString().strip();
-        if ("true".equalsIgnoreCase(text)) {
-            return 1;
-        }
-        if ("false".equalsIgnoreCase(text)) {
-            return 0;
-        }
-        return filterNumber(value).intValueExact() == 0 ? 0 : 1;
+        return Sys.toBoolean(value) ? 1 : 0;
     }
     /** Returns the comparisons available to a client for the given field type. */
     protected EnumSet<ConditionOp> getFilterConditionOps(DataFieldType dataType) {

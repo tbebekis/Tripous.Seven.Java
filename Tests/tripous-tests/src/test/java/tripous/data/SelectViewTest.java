@@ -224,6 +224,34 @@ public class SelectViewTest {
             Db.settings().setDefaultRowLimit(limit);
         }
     }
+    /** Distinguishes an omitted filter from a false filter over nullable integer flags. */
+    @ParameterizedTest
+    @EnumSource(DbServerType.class)
+    void filtersIntegerBooleans(DbServerType type, @TempDir Path directory) throws SQLException {
+        var store = connect(type, directory);
+        store.createTable("create table " + table + " (Id integer primary key, ActiveFlag integer)");
+        try {
+            int id = 0;
+            for (String value : List.of("null", "0", "1", "2", "-1")) {
+                store.execSql("insert into " + table + " values (" + ++id + ", " + value + ")");
+            }
+            String sql = "select Id as OrderId, ActiveFlag from " + table + " order by Id";
+            var definition = DataRegistry.addSelectView(name, sql).setConnectionName(info.name());
+            definition.select().addFilter("Flag", "ActiveFlag", DataFieldType.Boolean);
+            definition.select().addFilter("Number", "ActiveFlag", DataFieldType.Integer);
+            var view = definition.create();
+            checkRows(view.execute(), 1, 2, 3, 4, 5);
+            checkRows(view.executeFiltered(filters(input("Flag", null))), 1, 2, 3, 4, 5);
+            for (var flag : List.of(1, 2, -1, true, Long.MIN_VALUE)) {
+                checkRows(view.executeFiltered(filters(input("Flag", flag))), 3, 4, 5);
+            }
+            checkRows(view.execute(Map.of("Flag", "0")), 1, 2);
+            checkRows(view.executeFiltered(filters(input("Flag", false))), 1, 2);
+            checkRows(view.execute(Map.of("Number", "2")), 4);
+        } finally {
+            store.execSql("drop table " + table + (type == DbServerType.Oracle ? " purge" : ""));
+        }
+    }
     /** Checks projected aliases, declared conditions and sorting inside and outside a row limit. */
     @ParameterizedTest
     @EnumSource(DbServerType.class)

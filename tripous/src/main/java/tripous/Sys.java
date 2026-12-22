@@ -8,6 +8,8 @@
 
 package tripous;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -44,6 +46,33 @@ public final class Sys {
     //  ● Construction
     /** Prevents instantiation. */
     private Sys() {
+    }
+
+    //  ● Values
+    /**
+     * Reads an integer-backed Boolean. Null and numeric zero are false.
+     * Accepts Boolean literals and signed integer text from controls and filters.
+     * @throws IllegalArgumentException for unsupported types or malformed text
+     */
+    public static boolean toBoolean(Object value) {
+        return switch (value) {
+            case null -> false;
+            case Boolean flag -> flag;
+            case BigInteger number -> number.signum() != 0;
+            case BigDecimal number -> number.signum() != 0;
+            case Number number -> number.doubleValue() != 0;
+            case String text -> {
+                String literal = text.strip();
+                if ("true".equalsIgnoreCase(literal)) {
+                    yield true;
+                }
+                if ("false".equalsIgnoreCase(literal)) {
+                    yield false;
+                }
+                yield new BigInteger(literal).signum() != 0;
+            }
+            default -> throw new IllegalArgumentException("Expected a Boolean or numeric value.");
+        };
     }
 
     //  ● Files

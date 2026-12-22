@@ -8,6 +8,8 @@
 
 package tripous.data;
 
+import tripous.Sys;
+
 import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.List;
@@ -85,9 +87,15 @@ public final class SqlWhereFilterFormatter {
             case None -> throw new IllegalStateException("Missing filter connector.");
         };
     }
-    /** Formats a validated condition using placeholders for all runtime values. */
+    /** Uses fixed predicates for Boolean equality and binds ordinary comparisons. */
     private static String condition(SqlFilterDef filter, Bindings bindings) {
         Object value = filter.value();
+        if (filter.filterDataType() == DataFieldType.Boolean && filter.conditionOp() == ConditionOp.Equal) {
+            String field = filter.fieldName();
+            return Sys.toBoolean(value)
+                    ? field + " is not null and " + field + " <> 0"
+                    : field + " is null or " + field + " = 0";
+        }
         return filter.fieldName() + switch (filter.conditionOp()) {
             case Equal -> " = " + bindings.bind(value);
             case NotEqual -> " <> " + bindings.bind(value);

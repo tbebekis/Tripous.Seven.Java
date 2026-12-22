@@ -309,7 +309,7 @@ class CodeProviderCommitTest {
             assertTrue(error.getMessage().contains("inactive"));
             assertNull(module.currentRow().get("OrderNumber"));
             assertEquals(2, nextNumber());
-            store.execSql("update " + series + " set IsActive=1");
+            store.execSql("update " + series + " set IsActive=-1");
         }
     }
     /** Two separate modules start their transactions together and must persist consecutive values. */

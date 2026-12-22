@@ -69,8 +69,8 @@ class DataModuleJsonListTest {
     /** Creates three rows with distinct alphabetical and key order. */
     private void populate(SqlStore store, String name) throws SQLException {
         store.execSql("insert into " + name + " values ('a', 'Alice', 0, 5)");
-        store.execSql("insert into " + name + " values ('b', 'Zoe', 1, 20)");
-        store.execSql("insert into " + name + " values ('c', 'Bob', 1, 10)");
+        store.execSql("insert into " + name + " values ('b', 'Zoe', -1, 20)");
+        store.execSql("insert into " + name + " values ('c', 'Bob', 2, 10)");
     }
     /** Registers the local SQLite table. */
     private void seed() throws SQLException {
@@ -178,7 +178,7 @@ class DataModuleJsonListTest {
             assertEquals(LocalDate.of(2026, 12, 22), module.convertSelectFilterValue("2026-12-22", DataFieldType.Date));
             assertEquals(LocalDateTime.of(2026, 12, 22, 10, 30),
                     module.convertSelectFilterValue("2026-12-22T10:30:00", DataFieldType.DateTime));
-            for (var value : List.of(true, "True", -1, "2")) {
+            for (var value : List.of(true, "True", -1, "2", 1L << 32)) {
                 assertEquals(1, module.convertSelectFilterValue(value, DataFieldType.Boolean));
             }
             for (var value : List.of(false, "FALSE", "0")) {

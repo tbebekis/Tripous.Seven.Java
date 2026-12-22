@@ -17,6 +17,8 @@ import tripous.Sys;
 import tripous.SysConfig;
 
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -31,6 +33,23 @@ class SysTest {
     private final String originalFileName = Sys.sysGlobalSettingsFileName();
     private final String originalName = SysConfig.appName();
     private final boolean originalDebug = Sys.debugMode();
+
+    //  ● Values
+    /** Preserves nonzero flags even outside the range of Java integral primitives. */
+    @Test
+    void readsIntegerBooleans() {
+        assertFalse(Sys.toBoolean(null));
+        for (var value : List.of(false, 0, 0L, " 0 ", "False", BigInteger.ZERO, BigDecimal.ZERO)) {
+            assertFalse(Sys.toBoolean(value));
+        }
+        for (var value : List.of(true, -1, 2, Long.MIN_VALUE, 1L << 32, " -1 ", "TRUE", "+2",
+                "18446744073709551615", BigInteger.ONE.shiftLeft(100), new BigDecimal("2.0"))) {
+            assertTrue(Sys.toBoolean(value));
+        }
+        for (var value : List.of("", "invalid", "0.5", "1e2", new Object())) {
+            assertThrows(IllegalArgumentException.class, () -> Sys.toBoolean(value));
+        }
+    }
 
     //  ● Test isolation
     /** Restores the startup settings after each test. */

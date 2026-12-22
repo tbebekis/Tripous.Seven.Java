@@ -21,6 +21,18 @@ import static tripous.data.SqlWhereFilterFormatter.*;
 /** Verifies generated SQL and parameter binding for list queries. */
 class SqlWhereFilterFormatterTest {
     //  ● Conditions
+    /** Groups nullable Boolean predicates under negation and binds only the numeric equality. */
+    @Test
+    void distinguishesLogicalAndNumericEquality() {
+        var filters = new SqlFilterDefs();
+        filters.add("Enabled", null, DataFieldType.Boolean).setValue(0);
+        filters.add("Other", null, DataFieldType.Boolean, BoolOp.AndNot).setValue(-1);
+        filters.add("Number", null, DataFieldType.Integer).setValue(2);
+        var params = new SqlParams();
+        assertEquals("(Enabled is null or Enabled = 0) and not (Other is not null and Other <> 0)"
+                + " and (Number = :Filter1)", formatParameterized(filters, params, ""));
+        assertEquals(List.of(new SqlParam("Filter1", 2)), params.items());
+    }
     /** Skips names in either source and keeps all values out of the SQL text. */
     @Test
     void avoidsExistingNames() {

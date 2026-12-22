@@ -8,6 +8,8 @@
 
 package tripous.data;
 
+import tripous.Sys;
+
 import java.lang.reflect.Array;
 import java.math.BigDecimal;
 import java.sql.SQLException;
@@ -69,22 +71,11 @@ public class SelectView {
                 }
                 yield number;
             }
-            case Boolean -> convertBoolean(value);
+            case Boolean -> Sys.toBoolean(value) ? 1 : 0;
             case Date -> filterDateTime(value).toLocalDate();
             case DateTime -> filterDateTime(value);
             default -> throw new IllegalArgumentException("Unsupported filter data type: " + dataType);
         };
-    }
-    /** Normalizes Boolean names and integer flags to the Tripous storage values. */
-    private static int convertBoolean(Object value) {
-        String text = value.toString().strip();
-        if ("true".equalsIgnoreCase(text)) {
-            return 1;
-        }
-        if ("false".equalsIgnoreCase(text)) {
-            return 0;
-        }
-        return filterNumber(value).intValueExact() == 0 ? 0 : 1;
     }
     /** Converts each member of an IN list, including primitive array elements. */
     private static Object[] convertItems(Object value, SqlFilterDef source) {
