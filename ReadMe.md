@@ -362,6 +362,35 @@ and `AfterCommitFailed` update `lastDeletedId()`. Only success calls
 `deleted(rowId)`. The load and delete use separate transactions without
 a row version check, so a concurrent change between them can go undetected.
 
+## Reading item FactBoxes
+
+Declare FactBoxes before creating the module. Register custom subclasses of
+`ItemFactBoxProvider` with `TypeStore`. The two built-in providers are
+registered automatically.
+
+```java
+definition.factBoxes().findOrAdd("Info")
+        .setProviderClassName(ItemInfoFactBoxProvider.class.getName());
+definition.factBoxes().findOrAdd("Structure")
+        .setProviderClassName(DataModuleStructureFactBoxProvider.class.getName());
+
+try (var module = definition.create()) {
+    if (module.edit(rowId)) {
+        List<JsonItemFactBox> boxes = module.getFactBoxes();
+    }
+}
+```
+
+Each request creates a fresh provider for each visible declaration in order.
+Providers see the current row, including pending edits, or a null row if no
+item is selected. The module does not reload the item. Each result contains
+the name, resolved title and provider data. Desktop control and web view
+names remain on the declaration. Descriptor validation includes hidden boxes.
+
+The item summary preserves the key type. The structure provider describes
+all detail levels, including hidden tables, and reports separate visibility
+counts. Joins contribute to the join count of their owning table.
+
 ## Saving an item with DataModule
 
 Call `commit(false)` to save the tree and return its primary key. Use

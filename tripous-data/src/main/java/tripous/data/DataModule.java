@@ -818,6 +818,27 @@ public class DataModule implements IDataModule, AutoCloseable {
         return tableSet.hasChanges();
     }
 
+    //  ● Item FactBoxes
+    /** Collects visible FactBoxes in declaration order, even when there is no current item. */
+    public List<JsonItemFactBox> getFactBoxes() throws SQLException {
+        if (!isInitialized()) {
+            throw new IllegalStateException("The data module must be initialized before obtaining FactBoxes.");
+        }
+        var result = new ArrayList<JsonItemFactBox>();
+        var row = currentRow();
+        for (var definition : moduleDef.factBoxes()) {
+            if (definition.isVisible()) {
+                var context = new ItemFactBoxContext(definition, this, row);
+                var box = new JsonItemFactBox();
+                box.setName(definition.name());
+                box.setTitle(definition.title());
+                box.setData(definition.createProvider().getData(context));
+                result.add(box);
+            }
+        }
+        return result;
+    }
+
     //  ● Batch operations
     /**
      * Posts callback-prepared items in transaction groups. Each requested post completes edits,

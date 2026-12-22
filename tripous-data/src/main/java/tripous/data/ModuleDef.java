@@ -10,6 +10,7 @@ package tripous.data;
 
 import tripous.AppUser;
 import tripous.BaseDef;
+import tripous.DefList;
 import tripous.JsonIgnore;
 import tripous.JsonProperty;
 import tripous.TypeStore;
@@ -34,6 +35,7 @@ public class ModuleDef extends BaseDef {
     private TableDef table = new TableDef();
     private SelectDefs selectList = new SelectDefs();
     private SelectDefs stocks = new SelectDefs();
+    private DefList<ItemFactBoxDef> factBoxes = new DefList<>(ItemFactBoxDef.class);
     private EnumSet<UserLevel> securityLevel = EnumSet.noneOf(UserLevel.class);
     private final Map<String, List<String>> detailOrder = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private String connectionName;
@@ -109,6 +111,7 @@ public class ModuleDef extends BaseDef {
         table.checkDescriptor();
         selectList.checkDescriptors();
         stocks.checkDescriptors();
+        factBoxes.checkDescriptors();
         if (!blank(rowVersionFieldName)) {
             var field = checkGeneratedField(rowVersionFieldName, "Row version");
             if (field.maxLength() != -1 && field.maxLength() < 36) {
@@ -228,6 +231,18 @@ public class ModuleDef extends BaseDef {
         if (stocks != value) {
             stocks = value == null ? new SelectDefs() : value;
             notifyPropertyChanged("stocks");
+        }
+        return this;
+    }
+    /** Returns the item FactBoxes in presentation order. */
+    public DefList<ItemFactBoxDef> factBoxes() {
+        return factBoxes;
+    }
+    /** Replaces the item FactBoxes, treating null as an empty collection. */
+    public ModuleDef setFactBoxes(DefList<ItemFactBoxDef> value) {
+        if (factBoxes != value) {
+            factBoxes = value == null ? new DefList<>(ItemFactBoxDef.class) : value;
+            notifyPropertyChanged("factBoxes");
         }
         return this;
     }
