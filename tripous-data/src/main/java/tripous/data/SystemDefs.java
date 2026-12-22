@@ -77,6 +77,40 @@ public final class SystemDefs {
     private SystemDefs() {
     }
 
+    //  ● System log
+    /** Creates an independent log definition without adding it to the application registry. */
+    public static ModuleDef createSysLogModule(String connectionName) {
+        var schema = SystemSchemaVersion1.createLogTable();
+        TypeStore.register(SysLogDataModule.class);
+        var definition = createSingleTableModule(schema, "SysLog", "System log", SysLogDataModule.class, connectionName);
+        definition.table().getField("LogMessage").setMaxLength(-1).setLargeMemo();
+        var select = definition.selectList().add("Default", """
+                select Id, LogTime, LogUser, LogHost, LogLevel, LogSource, LogScope, LogEventId,
+                       LogYear, LogMonth, LogDayOfMonth
+                from %s
+                order by LogTime desc, Id""".formatted(schema.name()));
+        select.addFilter("LogTime").setConditionOp(ConditionOp.Between).setTitleKey("UTC timestamp");
+        select.addFilter("Level", "LogLevel");
+        select.addFilter("LogUser").setTitleKey("User");
+        select.addFilter("Source", "LogSource");
+        select.addFilter("Host", "LogHost");
+        select.addFilter("Scope", "LogScope");
+        select.addFilter("Year", "LogYear", DataFieldType.Integer);
+        select.addFilter("Month", "LogMonth", DataFieldType.Integer);
+        select.addFilter("DayOfMonth", "LogDayOfMonth", DataFieldType.Integer).setTitleKey("Day of Month");
+        return definition;
+    }
+    /** Registers the system log on the default connection. */
+    public static ModuleDef registerSysLogModule() {
+        return registerSysLogModule(null);
+    }
+    /** Registers the administrative log reader with timestamp and source filters. */
+    public static ModuleDef registerSysLogModule(String connectionName) {
+        var definition = createSysLogModule(connectionName);
+        DataRegistry.modules().add(definition);
+        return definition;
+    }
+
     //  ● Companies and configuration
     /** Registers companies on the default connection. */
     public static ModuleDef registerCompanyModule() {

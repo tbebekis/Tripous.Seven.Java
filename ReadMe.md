@@ -292,6 +292,42 @@ Otherwise it creates an enum lookup using the same numeric values as the
 list projection. The query trims the CASE result so that fixed-width
 padding on Firebird does not change the names sent to clients.
 
+## Reading and appending system log entries
+
+Use `SystemDefs.registerSysLogModule("Main")` to register the administrative
+`SysLog` reader. Its list orders entries by descending UTC timestamp and
+then by ID. Load the item to read the full `LogMessage`. The module rejects
+ordinary insertion, deletion, commits and list saves.
+
+`SystemDefs.createSysLogModule("Main")` creates an independent definition
+without changing the registry. Both definitions require administrator
+access by default. A trusted writer can use a separate module instance.
+
+```java
+var definition = SystemDefs.createSysLogModule("Main");
+try (var log = (SysLogDataModule) definition.create(adminContext)) {
+    log.append(row -> {
+        row.set("Id", UUID.randomUUID().toString());
+        row.set("LogTime", "2026-12-22 13:14:15.123");
+        row.set("LogYear", 2026);
+        row.set("LogMonth", 12);
+        row.set("LogDayOfMonth", 22);
+        row.set("LogLevel", "Info");
+        row.set("LogMessage", "Import completed");
+    });
+}
+```
+
+The callback fills a detached row before the transaction begins. The module
+truncates bounded strings without splitting a UTF-16 surrogate pair and
+leaves the current item unchanged. It executes the generated INSERT through
+the provider in its own transaction so that SQL statement and error logging
+in `SqlStore` cannot enqueue another entry for this command.
+
+Use `LogTime` with `Between` for inclusive ranges in the fixed-width UTC
+format shown above. Other filters are `Level`, `LogUser`, `Source`, `Host`,
+`Scope`, `Year`, `Month` and `DayOfMonth`.
+
 ## Initializing a local data module
 
 Register the connection named by the definition in `Db.connections()`.
@@ -1608,7 +1644,8 @@ The standard `mvn verify` does not require a display.
 
 ## Data module and select view integration tests
 
-`SystemDefsTest.runsSystemModules`, `SelectViewTest.executesView`,
+`SysLogDataModuleTest.writesAndReadsLog`, `SystemDefsTest.runsSystemModules`,
+`SelectViewTest.executesView`,
 `DataModuleSchemaTest.completesAndLoadsStocks`,
 `DataModuleListTest.selectsAndSavesList`,
 `DataModuleItemTest.loadsAndDeletesTree`, `DataModuleDeleteTest.deletesByVersion`,
