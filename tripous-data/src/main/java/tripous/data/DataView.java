@@ -322,6 +322,16 @@ public final class DataView implements AutoCloseable {
         requireOpen();
         return rows;
     }
+    /** Returns an unmodifiable snapshot of matching visible row references in display order. */
+    public List<DataRow> selectRows(Predicate<DataRow> predicate) {
+        requireOpen();
+        Objects.requireNonNull(predicate, "predicate");
+        return rows.stream().filter(predicate).toList();
+    }
+    /** Selects visible rows in display order. Null or blank text selects all visible rows. */
+    public List<DataRow> selectRows(String expression) {
+        return tbl.selectMatchingRows(rows(), expression);
+    }
     /** Returns the current row, or null when no row is selected. */
     public DataRow current() {
         requireOpen();

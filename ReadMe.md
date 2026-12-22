@@ -1414,6 +1414,34 @@ populated table needs a non-null default to initialize existing rows.
 As with length and uniqueness constraints, a failed load requires correction
 or replacement of the loaded data.
 
+## Selecting rows once
+
+Both `DataTable` and `DataView` accept a string expression or a
+`Predicate<DataRow>` for one-time selection.
+
+```java
+var allMatches = tbl.selectRows("Amount BETWEEN 100 AND 500");
+var visibleMatches = ds.selectRows("Name LIKE 'Α%'");
+var selected = ds.selectRows(row -> row.get(colAmount) != null && row.get(colAmount) > 100);
+```
+
+A table scans active rows in table order using current values, including
+pending additions and edits. A view scans only its visible rows in display
+order, respecting the current master, filter and sort. Selection leaves
+the current row and view settings unchanged and publishes no events.
+The returned list has fixed membership and order. Its elements are the
+original rows, so later edits are visible through those references.
+
+String expressions are parsed and bound once per call, even on an empty
+source. A true result or a nonzero integer includes the row. False, zero
+and null exclude it. For example, `tbl.selectRows("IsActive")` accepts
+integer flags directly. Use `IsActive IS NOT NULL AND IsActive <> 0` for
+a condition shared with System.Data.
+
+Null or blank text selects the whole source. A null predicate is invalid.
+Use `rows()` for all rows or `selectRows((String) null)` when specifying
+the overload explicitly. An untyped `selectRows(null)` is ambiguous.
+
 ## Comparing table values
 
 Text comparisons ignore case by default. A new `DataTable` captures

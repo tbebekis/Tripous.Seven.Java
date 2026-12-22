@@ -11,6 +11,7 @@ package tripous.data;
 import tripous.data.internal.DataValueComparer;
 import tripous.data.internal.expressions.DataExpression;
 import tripous.data.internal.expressions.ExpressionManager;
+import tripous.data.internal.expressions.RowFilterExpression;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -24,6 +25,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /** Holds typed columns and rows independently of a UI toolkit. */
 public class DataTable implements AutoCloseable {
@@ -1000,6 +1002,23 @@ public class DataTable implements AutoCloseable {
             }
         }
         return null;
+    }
+    /** Returns an unmodifiable snapshot of matching active row references in table order. */
+    public List<DataRow> selectRows(Predicate<DataRow> predicate) {
+        Objects.requireNonNull(predicate, "predicate");
+        return rows().stream().filter(predicate).toList();
+    }
+    /** Selects active rows in table order, ignoring view filters. Null or blank text selects all. */
+    public List<DataRow> selectRows(String expression) {
+        return selectMatchingRows(rows, expression);
+    }
+    /** Applies a one-time expression to a table or view without changing its selection or order. */
+    List<DataRow> selectMatchingRows(List<DataRow> source, String expression) {
+        if (expression == null || expression.isBlank()) {
+            return List.copyOf(source);
+        }
+        var filter = new RowFilterExpression(this, expression);
+        return source.stream().filter(row -> filter.matches(row, comparer)).toList();
     }
     /** Returns all active rows matching a named column value. */
     public List<DataRow> selectRows(String columnName, Object value) {
