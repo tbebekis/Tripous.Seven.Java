@@ -326,6 +326,10 @@ public class LocatorDef extends BaseDef {
     /** Writes the named C# flags including the composite All and empty None. */
     @JsonProperty("AllowedActions")
     public String jsonAllowedActions() {
+        return formatActions(allowedActions);
+    }
+    /** Formats the flags shared by declarations and locator packets. */
+    static String formatActions(EnumSet<LocatorActions> allowedActions) {
         if (allowedActions.equals(LocatorActions.all())) {
             return "All";
         }
@@ -335,6 +339,10 @@ public class LocatorDef extends BaseDef {
     }
     /** Reads comma-separated action names without silently accepting unknown actions. */
     public void setJsonAllowedActions(String value) {
+        setAllowedActions(parseActions(value));
+    }
+    /** Parses the named flags shared by declarations and locator packets. */
+    static EnumSet<LocatorActions> parseActions(String value) {
         var actions = LocatorActions.none();
         if (value != null) {
             for (String part : value.split(",", -1)) {
@@ -348,6 +356,6 @@ public class LocatorDef extends BaseDef {
                 }
             }
         }
-        setAllowedActions(actions);
+        return actions;
     }
 }

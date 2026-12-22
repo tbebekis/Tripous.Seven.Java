@@ -362,6 +362,35 @@ and `AfterCommitFailed` update `lastDeletedId()`. Only success calls
 `deleted(rowId)`. The load and delete use separate transactions without
 a row version check, so a concurrent change between them can go undetected.
 
+## Capturing a DataModule as JSON
+
+Create a packet from an initialized module to capture the list, item tables,
+stock tables and current editing mode. This reads the in-memory session,
+including pending edits, without issuing queries or accepting changes.
+
+```java
+var packet = new JsonDataModule(module);
+String json = Json.serialize(packet);
+var copy = Json.deserialize(json, JsonDataModule.class);
+```
+
+Each `JsonDataTable` contains ordered columns, relationship metadata and
+locator plans. In each `JsonDataRow`, the position in `Data` matches the
+position in `Columns`. The `Rows` array includes unchanged, added and modified
+rows. The `Deleted` array carries original values in table order. Deserializing
+the packet creates transfer objects. It leaves the editing session untouched.
+
+For a standalone SELECT, use `new JsonDataTable(tbl, null, select)` to
+apply display labels and column types. A SQLite expression with no observed
+values may need a single explicit presentation type, such as
+`select.setColumnType("Total", DataColumnType.Decimal)`. Once SQLite supplies
+a concrete type, the packet uses it for storage and retains the presentation
+override.
+
+Int64 keys are JSON numbers. JavaScript clients that require exact keys
+outside the safe integer range must preserve the numeric tokens before
+conversion to JavaScript Number values.
+
 ## Reading item FactBoxes
 
 Declare FactBoxes before creating the module. Register custom subclasses of
