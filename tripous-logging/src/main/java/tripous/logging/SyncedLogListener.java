@@ -57,7 +57,7 @@ public class SyncedLogListener extends LogListener {
     @Override
     public void processLog(LogEntry entry) {
         Objects.requireNonNull(entry, "entry");
-        executor.execute(() -> onEntryEvent(entry));
+        executor.execute(Logger.captureDelivery(() -> onEntryEvent(entry)));
     }
     /** Override to handle the entry on the executor before subscribers are called. */
     public void processLogSynced(LogEntry entry) {

@@ -23,6 +23,20 @@ import java.util.concurrent.Executors;
 
 /** Delivers log entries asynchronously in submission order on one daemon worker. */
 public final class Logger {
+    /** One immutable branch of listener calls that led to a nested entry. */
+    private record DeliveryPath(LogListener listener, DeliveryPath parent) {
+        /** Compares listener identities even when a listener overrides equals. */
+        private boolean contains(LogListener target) {
+            for (var node = this; node != null; node = node.parent) {
+                if (node.listener == target) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    private static final ScopedValue<DeliveryPath> deliveryPath = ScopedValue.newInstance();
     private static final Object lock = new Object();
     private static final List<LogListener> listeners = new ArrayList<>();
     private static volatile Thread worker;
@@ -42,11 +56,18 @@ public final class Logger {
     private static final LogGlobalSettings settings = new LogGlobalSettings();
 
     //  ● Private methods
+    /** Returns the current branch or null for an independent submission. */
+    private static DeliveryPath currentPath() {
+        return deliveryPath.isBound() ? deliveryPath.get() : null;
+    }
     /** Invokes application code outside the registry lock and isolates failures per listener. */
-    private static void deliver(LogEntry entry, List<LogListener> targets) {
+    private static void deliver(LogEntry entry, List<LogListener> targets, DeliveryPath path) {
         for (var listener : targets) {
             try {
-                listener.processLog(entry);
+                ScopedValue.where(deliveryPath, new DeliveryPath(listener, path)).call(() -> {
+                    listener.processLog(entry);
+                    return null;
+                });
             } catch (Exception failure) {
                 try {
                     System.getLogger(Logger.class.getName()).log(System.Logger.Level.DEBUG,
@@ -61,6 +82,14 @@ public final class Logger {
     //  ● Construction
     /** Prevents construction of this utility class. */
     private Logger() {
+    }
+
+    //  ● Delivery context
+    /** Carries the captured branch to a callback, restoring the executing thread's scope on exit. */
+    static Runnable captureDelivery(Runnable action) {
+        Objects.requireNonNull(action, "action");
+        var context = ScopedValue.where(deliveryPath, currentPath());
+        return () -> context.run(action);
     }
 
     //  ● Subscriptions
@@ -99,7 +128,7 @@ public final class Logger {
     public static LogSource createSource(String name) {
         return LogSource.create(name);
     }
-    /** Queues the entry for the listeners registered at the time of submission. */
+    /** Queues the entry for registered listeners outside the current delivery path. */
     public static void log(LogEntry entry) {
         Objects.requireNonNull(entry, "entry");
         synchronized (lock) {
@@ -107,8 +136,12 @@ public final class Logger {
                     || listeners.isEmpty()) {
                 return;
             }
-            var targets = List.copyOf(listeners);
-            queue.execute(() -> deliver(entry, targets));
+            var path = currentPath();
+            var targets = path == null ? List.copyOf(listeners)
+                    : listeners.stream().filter(listener -> !path.contains(listener)).toList();
+            if (!targets.isEmpty()) {
+                queue.execute(() -> deliver(entry, targets, path));
+            }
         }
     }
     /** Captures a structured event on the caller's thread and queues it for delivery. */

@@ -11,6 +11,9 @@ package tripous.data;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tripous.Sys;
+import tripous.logging.LogEntry;
+import tripous.logging.LogListener;
+import tripous.logging.Logger;
 
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
@@ -185,6 +188,47 @@ class SqlTransactionContextTest {
             Sys.setLogExceptionProc(previous);
         }
         assertEquals(List.of("autoCommit=false", "rollback", "close"), probe.calls);
+    }
+
+    /** Cleanup errors reach other listeners without returning to the failing writer. */
+    @Test
+    void excludesWriterFromCleanupErrors() {
+        var probe = new Probe();
+        probe.failures.addAll(List.of("rollback", "close"));
+        var writes = new ArrayList<String>();
+        var received = new ArrayList<String>();
+        var previous = Sys.logExceptionProc();
+        var writer = new LogListener(false) {
+            /** Fails cleanup only for the initial event to bound deliveries even on regression. */
+            @Override
+            public void processLog(LogEntry entry) throws SQLException {
+                writes.add(entry.text());
+                if (entry.text().equals("write")) {
+                    probe.beginTransactionContext(info).close();
+                }
+            }
+        };
+        var other = new LogListener(false) {
+            /** Collects the independently delivered diagnostics. */
+            @Override
+            public void processLog(LogEntry entry) {
+                received.add(entry.text());
+            }
+        };
+        try {
+            Sys.setLogExceptionProc(Logger::error);
+            writer.register();
+            other.register();
+            Logger.info("write");
+            Logger.flush();
+            Logger.flush();
+            assertEquals(List.of("write"), writes);
+            assertEquals(List.of("write", "rollback", "close"), received);
+        } finally {
+            writer.unregister();
+            other.unregister();
+            Sys.setLogExceptionProc(previous);
+        }
     }
 
     //  ● Test provider

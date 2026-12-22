@@ -29,6 +29,13 @@ public abstract class LogListener {
     //  ● Delivery
     /** Processes one event. An exception does not prevent delivery to subsequent listeners. */
     public abstract void processLog(LogEntry entry) throws Exception;
+    /**
+     * Captures the current logger delivery path for work submitted to an executor.
+     * Wrap the action during processLog so nested entries exclude the originating listeners.
+     */
+    protected final Runnable captureContext(Runnable action) {
+        return Logger.captureDelivery(action);
+    }
 
     //  ● Subscriptions
     /** Starts receiving new events. Repeated registration has no effect. */

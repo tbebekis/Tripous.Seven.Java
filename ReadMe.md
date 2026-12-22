@@ -1434,6 +1434,38 @@ Call `Logger.flush()` during controlled shutdown, outside the worker. It waits
 for earlier listener calls to return. A listener can fail or schedule further
 work, so completion alone does not guarantee durable storage.
 
+### Logging from a listener
+
+Each queued entry carries the path of listener instances that produced it.
+If A logs while processing an entry, the nested entry skips A. If B handles
+that nested entry and logs again, the next entry skips both A and B. Other
+branches and independent callers can still reach both listeners. Identity
+checks use the listener instance even when two listeners compare equal.
+This prevents cycles along a delivery path without limiting message volume.
+
+`SyncedLogListener` carries the path into its hook and event subscribers.
+In a custom listener, call the protected `captureContext` inside
+`processLog` before submitting work to an executor. For example, a listener
+with an application-owned `executor` can report a failed write as follows.
+
+```java
+@Override
+public void processLog(LogEntry entry) {
+    executor.execute(captureContext(() -> {
+        try {
+            writeEntry(entry);
+        } catch (IOException failure) {
+            Logger.error(failure);
+        }
+    }));
+}
+```
+
+Ordinary executor submissions do not automatically carry the logger path.
+The wrapper restores the previous path even when the action throws.
+`Logger.flush()` waits for deliveries already queued when called. Posted
+tasks and entries queued later can still be pending.
+
 ### Global log settings
 
 `Logger.settings()` returns a shared view of the logger. Subscribers receive
