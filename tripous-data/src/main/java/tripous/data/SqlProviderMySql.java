@@ -75,6 +75,13 @@ public final class SqlProviderMySql extends SqlProvider {
         };
     }
 
+    //  ● SQL errors
+    /** Recognizes duplicate primary and unique keys reported by MySQL. */
+    @Override
+    public boolean isUniqueConstraintViolation(SQLException error) {
+        return matchesSqlError(error, sql -> sql.getErrorCode() == 1062);
+    }
+
     //  ● Properties
     /** Selects MySQL syntax during SQL scanning. */
     @Override

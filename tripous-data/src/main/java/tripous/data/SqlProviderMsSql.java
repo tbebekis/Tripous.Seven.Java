@@ -59,6 +59,13 @@ public final class SqlProviderMsSql extends SqlProvider {
         };
     }
 
+    //  ● SQL errors
+    /** Recognizes duplicate primary and unique keys reported by SQL Server. */
+    @Override
+    public boolean isUniqueConstraintViolation(SQLException error) {
+        return matchesSqlError(error, sql -> sql.getErrorCode() == 2601 || sql.getErrorCode() == 2627);
+    }
+
     //  ● Properties
     /** Selects SQL Server syntax during SQL scanning. */
     @Override

@@ -86,6 +86,13 @@ public final class SqlProviderFirebird extends SqlProvider {
         };
     }
 
+    //  ● SQL errors
+    /** Recognizes duplicate primary and unique keys reported by Firebird. */
+    @Override
+    public boolean isUniqueConstraintViolation(SQLException error) {
+        return matchesSqlError(error, sql -> sql.getErrorCode() == 335544665 || sql.getErrorCode() == 335544349);
+    }
+
     //  ● Properties
     /** Selects Firebird syntax during SQL scanning. */
     @Override

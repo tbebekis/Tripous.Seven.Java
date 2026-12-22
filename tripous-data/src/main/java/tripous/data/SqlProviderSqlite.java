@@ -40,6 +40,24 @@ public final class SqlProviderSqlite extends SqlProvider {
     private EnumSet<AlterTableType> alterations;
 
     //  ● Private methods
+    /** Reads Xerial's extended result without a compile-time dependency on the runtime driver. */
+    private static boolean isDuplicateKey(SQLException error) {
+        int code = error.getErrorCode();
+        if (code == 1555 || code == 2067) {
+            return true;
+        }
+        if (code != 19 || !error.getClass().getName().equals("org.sqlite.SQLiteException")) {
+            return false;
+        }
+        try {
+            Object result = error.getClass().getMethod("getResultCode").invoke(error);
+            return result instanceof Enum<?> value && (value.name().equals("SQLITE_CONSTRAINT_PRIMARYKEY")
+                    || value.name().equals("SQLITE_CONSTRAINT_UNIQUE"));
+        } catch (ReflectiveOperationException | SecurityException ignored) {
+            // The generic constraint code alone cannot identify a duplicate.
+            return false;
+        }
+    }
     /** Extracts the SQLite data source, including any JDBC query options. */
     private static String source(JdbcConnectionSettings settings) {
         if (!settings.url().regionMatches(true, 0, prefix, 0, prefix.length())) {
@@ -127,6 +145,13 @@ public final class SqlProviderSqlite extends SqlProvider {
             case "BOOL", "BOOLEAN" -> DataFieldType.Boolean;
             default -> DataFieldType.Decimal;
         };
+    }
+
+    //  ● SQL errors
+    /** Recognizes duplicate primary and unique keys reported by SQLite. */
+    @Override
+    public boolean isUniqueConstraintViolation(SQLException error) {
+        return matchesSqlError(error, SqlProviderSqlite::isDuplicateKey);
     }
 
     //  ● Properties

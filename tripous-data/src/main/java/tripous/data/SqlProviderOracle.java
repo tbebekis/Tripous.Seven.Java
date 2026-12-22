@@ -96,6 +96,13 @@ public final class SqlProviderOracle extends SqlProvider {
         };
     }
 
+    //  ● SQL errors
+    /** Recognizes duplicate primary and unique keys reported by Oracle. */
+    @Override
+    public boolean isUniqueConstraintViolation(SQLException error) {
+        return matchesSqlError(error, sql -> sql.getErrorCode() == 1);
+    }
+
     //  ● Properties
     /** Selects Oracle syntax during SQL scanning. */
     @Override

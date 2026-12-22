@@ -1590,6 +1590,22 @@ The `SQL Statement` entry contains the original SQL even when statement
 logging is off. Only `logSqlParameterValues()` enables `Parameter: Name`
 entries in exception data. Binary values there appear as `byte[n]`.
 
+### Duplicate key errors
+
+Use `info.getSqlProvider().isUniqueConstraintViolation(error)` with a
+`SQLException` from that connection. Each provider checks its own driver
+codes, including chained JDBC exceptions and wrapped causes. A general
+integrity constraint error is insufficient. SQLite needs the extended
+result because JDBC code 19 also covers other constraints.
+
+Ordinary `execSql()` calls log and throw duplicate key errors as usual.
+The package-private `SqlStore.insertOrGetDuplicate()` lets a caller that
+can resolve a conflict defer error logging. It returns null on success
+or a `TripousSqlException` with the driver cause and SQL diagnostics on a
+duplicate. The caller owns the transaction, must roll it back before
+recovery and must report any unresolved duplicate. Other failures are
+logged and thrown immediately.
+
 ### Asynchronous delivery
 
 Call `Logger.initialize()` once at startup to connect the logging callbacks in

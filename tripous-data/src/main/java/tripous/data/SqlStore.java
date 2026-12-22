@@ -93,8 +93,8 @@ public final class SqlStore {
             default -> value.toString();
         };
     }
-    /** Adds diagnostics before reporting the same exception that the caller receives. */
-    private static <E extends Exception & IExceptionData> E logFailure(E error, String sqlText, SqlParams params) {
+    /** Attaches SQL context independently of when the caller reports the failure. */
+    private static void addDiagnostics(IExceptionData error, String sqlText, SqlParams params) {
         try {
             var data = error.data();
             data.put("SQL Statement", Objects.requireNonNullElse(sqlText, ""));
@@ -108,6 +108,10 @@ public final class SqlStore {
         } catch (RuntimeException ignored) {
             // Diagnostics must not replace the operation failure.
         }
+    }
+    /** Reports the same exception that the caller receives. */
+    private static <E extends Exception & IExceptionData> E logFailure(E error, String sqlText, SqlParams params) {
+        addDiagnostics(error, sqlText, params);
         Sys.logError(error);
         return error;
     }
@@ -304,6 +308,31 @@ public final class SqlStore {
     }
 
     //  ● Execution in a caller-owned transaction
+    /**
+     * Returns null on success or the duplicate key error without logging it.
+     * The caller must roll back before recovery and report any unresolved duplicate.
+     */
+    TripousSqlException insertOrGetDuplicate(SqlTransactionContext context, String sqlText, SqlParams params)
+            throws SQLException {
+        try (var command = provider.createCommand(context, sqlText, params, connectionInfo.commandTimeoutSeconds())) {
+            logSql(command);
+            try {
+                provider.executeUpdate(command);
+                return null;
+            } catch (SQLException ex) {
+                if (!provider.isUniqueConstraintViolation(ex)) {
+                    throw ex;
+                }
+                var duplicate = TripousSqlException.wrap(ex);
+                addDiagnostics(duplicate, sqlText, params);
+                return duplicate;
+            }
+        } catch (SQLException ex) {
+            throw logFailure(TripousSqlException.wrap(ex), sqlText, params);
+        } catch (RuntimeException ex) {
+            throw logFailure(TripousRuntimeException.wrap(ex), sqlText, params);
+        }
+    }
     /** Executes SQL without parameters using the configured timeout. */
     public int execSql(SqlTransactionContext context, String sqlText) throws SQLException {
         return execSql(context, sqlText, connectionInfo.commandTimeoutSeconds(), new SqlParams());

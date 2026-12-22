@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.StringJoiner;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /** Database-specific entry point for JDBC access. JDBC connections stay inside the data package. */
@@ -118,6 +119,23 @@ public abstract class SqlProvider {
     DataFieldType getMetadataFieldType(DbMetaColumn column) {
         throw new UnsupportedOperationException("Column '" + column.name() + "' uses unsupported " + description()
                 + " type '" + column.dataType() + "' (precision " + column.precision() + ", scale " + column.scale() + ").");
+    }
+
+    //  ● SQL errors
+    /** Tests JDBC errors, including chained exceptions and wrapped driver causes. */
+    static boolean matchesSqlError(SQLException error, Predicate<SQLException> matches) {
+        if (error != null) {
+            for (Throwable cause : error) {
+                if (cause instanceof SQLException sql && matches.test(sql)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    /** Returns true only for a recognized duplicate primary or unique key. */
+    public boolean isUniqueConstraintViolation(SQLException error) {
+        return false;
     }
 
     //  ● Properties

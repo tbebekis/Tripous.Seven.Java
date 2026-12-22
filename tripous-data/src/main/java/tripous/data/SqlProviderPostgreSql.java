@@ -86,6 +86,13 @@ public final class SqlProviderPostgreSql extends SqlProvider {
         };
     }
 
+    //  ● SQL errors
+    /** Recognizes duplicate primary and unique keys reported by PostgreSQL. */
+    @Override
+    public boolean isUniqueConstraintViolation(SQLException error) {
+        return matchesSqlError(error, sql -> "23505".equals(sql.getSQLState()));
+    }
+
     //  ● Properties
     /** Selects PostgreSQL syntax during SQL scanning. */
     @Override
