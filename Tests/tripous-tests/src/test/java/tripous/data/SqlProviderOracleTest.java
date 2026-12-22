@@ -9,6 +9,7 @@
 package tripous.data;
 
 import org.junit.jupiter.api.Test;
+import tripous.TripousRuntimeException;
 
 import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
@@ -213,7 +214,8 @@ class SqlProviderOracleTest {
             assertEquals(2.5d, row.get("D"));
             assertEquals(new BigDecimal("9223372036854775808"), row.get("WideNumber"));
         }
-        assertThrows(ArithmeticException.class, () -> store.select(
+        var error = assertThrows(TripousRuntimeException.class, () -> store.select(
                 "SELECT CAST(9223372036854775808 AS NUMBER(19,0)) AS TooBig FROM DUAL"));
+        assertInstanceOf(ArithmeticException.class, error.getCause());
     }
 }
