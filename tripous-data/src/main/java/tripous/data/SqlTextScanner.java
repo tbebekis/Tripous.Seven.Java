@@ -8,8 +8,155 @@
 
 package tripous.data;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
 /** SQL regions whose contents are opaque to parameter and token scanners. */
 final class SqlTextScanner {
+    /** Outer SQL token with its starting offset in the original statement. */
+    private record Token(int start, String text) {
+        //  ● Matching
+        /** Matches an unquoted keyword or punctuation mark. */
+        private boolean is(String word) {
+            return text.equalsIgnoreCase(word);
+        }
+    }
+
+    /** The inner SELECT and the optional ordering to append after filtering. */
+    record OrderByResult(String sql, String orderBy) {
+    }
+
+    //  ● Outer SQL tokens
+    /** Recognizes identifier characters following a word or parameter prefix. */
+    private static boolean identifierPart(char ch) {
+        return Character.isLetterOrDigit(ch) || ch == '_' || ch == '$';
+    }
+    /** Treats quoted regions and nested expressions as opaque and comments as whitespace. */
+    private static List<Token> outerTokens(String sql, DbServerType type) {
+        var tokens = new ArrayList<Token>();
+        boolean pg = type == DbServerType.PostgreSql;
+        int depth = 0;
+        for (int i = 0; i < sql.length();) {
+            int start = i;
+            int end = skipProtectedRegion(sql, start, type);
+            if (end > start) {
+                if (depth == 0 && !sql.startsWith("/*", start)
+                        && !startsLineComment(sql, start, type == DbServerType.MySql)) {
+                    tokens.add(new Token(start, sql.substring(start, end)));
+                }
+                i = end;
+                continue;
+            }
+            char ch = sql.charAt(i++);
+            if (ch == '(' || (pg && ch == '[')) {
+                depth++;
+            } else if (ch == ')' || (pg && ch == ']')) {
+                depth--;
+            }
+            if (depth != 0 || Character.isWhitespace(ch)) {
+                continue;
+            }
+            if (identifierPart(ch) || ch == '@' || ch == ':') {
+                while (i < sql.length() && identifierPart(sql.charAt(i))) {
+                    i++;
+                }
+            }
+            tokens.add(new Token(start, sql.substring(start, i)));
+        }
+        return tokens;
+    }
+    /** Removes identifier delimiters for comparison while retaining the original token for output. */
+    private static String identifier(String text) {
+        return text.length() > 1 && "\"[`".indexOf(text.charAt(0)) >= 0
+                ? text.substring(1, text.length() - 1) : text;
+    }
+    /** Compares identifier spellings with or without delimiters. */
+    private static boolean sameIdentifier(String left, String right) {
+        return identifier(left).equalsIgnoreCase(identifier(right));
+    }
+    /** Finds the last component of a qualified name before the exclusive end index. */
+    private static int lastComponent(List<Token> tokens, int start, int end) {
+        int last = start;
+        while (last + 2 < end && tokens.get(last + 1).is(".")) {
+            last += 2;
+        }
+        return last;
+    }
+    /** Resolves a simple sort key against projected names, source aliases and wildcards. */
+    private static String projectedField(List<Token> tokens, int first, int from, int key, int last) {
+        String name = tokens.get(last).text();
+        String candidate = null;
+        for (int end = first; end <= from; end++) {
+            if (end != from && !tokens.get(end).is(",")) {
+                continue;
+            }
+            if (end <= first) {
+                return null;
+            }
+            String output = tokens.get(end - 1).text();
+            if (output.equals("*") || sameIdentifier(output, name)) {
+                if (key == last) {
+                    return name;
+                }
+                candidate = name;
+            }
+            int column = lastComponent(tokens, first, end);
+            int extra = end - column - 1;
+            boolean alias = extra == 1 || (extra == 2 && tokens.get(column + 1).is("as"));
+            if (alias && sameIdentifier(tokens.get(column).text(), name)) {
+                if (key == last || column == first) {
+                    candidate = output;
+                } else if (sameIdentifier(tokens.get(column - 2).text(), tokens.get(last - 2).text())) {
+                    return output;
+                }
+            }
+            first = end + 1;
+        }
+        return candidate;
+    }
+    /** Rewrites sort keys from right to left so replacements preserve earlier source offsets. */
+    private static String outerOrderBy(String sql, List<Token> tokens, int first, int from, int order,
+                                       DbServerType type) {
+        int start = tokens.get(order).start();
+        var sort = new StringBuilder(sql.substring(start));
+        int end = tokens.size();
+        for (int i = end - 1; i > order; i--) {
+            if (i != order + 1 && !tokens.get(i).is(",")) {
+                continue;
+            }
+            int key = i + 1;
+            if (key >= end) {
+                return "";
+            }
+            int last = lastComponent(tokens, key, end);
+            Token word = tokens.get(key);
+            boolean simple = last + 1 == end || switch (tokens.get(last + 1).text().toUpperCase(Locale.ROOT)) {
+                case "ASC", "DESC", "NULLS", "COLLATE" -> true;
+                default -> false;
+            };
+            if (!simple && type != DbServerType.MsSql) {
+                return "";
+            }
+            if (simple && !Character.isDigit(word.text().charAt(0)) && from > first) {
+                String field = projectedField(tokens, first, from, key, last);
+                Token column = tokens.get(last);
+                if (field == null) {
+                    if (type == DbServerType.MsSql) {
+                        throw new IllegalStateException("Include the ORDER BY field '" + column.text()
+                                + "' in the filtered SELECT or use its output alias.");
+                    }
+                    return "";
+                }
+                if (last > key || !field.equals(word.text())) {
+                    sort.replace(word.start() - start, column.start() + column.text().length() - start, field);
+                }
+            }
+            end = i;
+        }
+        return "\n" + sort;
+    }
+
     //  ● Private methods
     /** Skips a quoted string or identifier, including doubled terminators. */
     private static int quotedEnd(String text, int start, boolean escapes) {
@@ -96,6 +243,42 @@ final class SqlTextScanner {
     }
 
     //  ● Scanning
+    /** Moves the final order only when it does not determine which rows the inner SELECT returns. */
+    static OrderByResult extractOrderBy(String sql, DbServerType type) {
+        var unchanged = new OrderByResult(sql, "");
+        var tokens = outerTokens(sql, type);
+        int select = -1, from = -1, order = -1;
+        for (int i = 0; i < tokens.size(); i++) {
+            Token token = tokens.get(i);
+            if (select < 0 && token.is("select")) {
+                select = i;
+            }
+            if (from < 0 && token.is("from")) {
+                from = i;
+            }
+            if (token.is("order") && i + 1 < tokens.size() && tokens.get(i + 1).is("by")) {
+                order = i;
+            }
+            if (order >= 0 && (token.is("limit") || token.is("offset") || token.is("fetch")
+                    || (type == DbServerType.Firebird && token.is("rows")))) {
+                return unchanged;
+            }
+        }
+        if (select < 0 || select + 1 >= order) {
+            return unchanged;
+        }
+        int first = select + 1;
+        if (tokens.get(first).is("distinct") || tokens.get(first).is("all")) {
+            first++;
+        }
+        Token lead = tokens.get(first);
+        if ((type == DbServerType.MsSql && lead.is("top"))
+                || (type == DbServerType.Firebird && (lead.is("first") || lead.is("skip")))) {
+            return unchanged;
+        }
+        String sort = outerOrderBy(sql, tokens, first, from, order, type);
+        return sort.isEmpty() ? unchanged : new OrderByResult(sql.substring(0, tokens.get(order).start()) + "\n", sort);
+    }
     /** Removes the final terminator and ends any line comment before appending SQL. */
     static String prepareForAppend(String text, DbServerType type) {
         int last = 0;

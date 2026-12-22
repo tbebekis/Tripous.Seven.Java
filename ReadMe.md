@@ -336,6 +336,58 @@ Call `checkDescriptor()` to require both SELECT and FROM.
 the composed statement as `Text` alongside the descriptor identity. Parsing
 that text restores the combined condition in `where()` and clears `whereUser()`.
 
+## Declaring SQL filters
+
+Use the filter name for lookup and the field name for the SELECT output column.
+If the field name is missing or blank, it follows the filter name.
+
+```java
+var filters = new SqlFilterDefs();
+var years = filters.add("Year", "LogYear", DataFieldType.Integer,
+        BoolOp.And, ConditionOp.Between);
+filters.checkDescriptors();
+years.setValue(2025).setValue2(2026);
+years.checkDescriptorWithValues();
+```
+
+Named `add` overloads default to `And`. A standalone `SqlFilterDef` defaults
+to `Or` and keeps that setting when added as an existing object. Both
+default to `Equal`, the only comparison allowed for Boolean filters.
+
+JSON stores the declaration and omits both runtime values. Supply two
+values for `Between`, an iterable or array for `In`, and no value for
+`Null`. Validation checks the shape of the input for `In` without iterating it.
+
+## Formatting SQL filters
+
+Use application-defined field names and operators. Bind search values through
+`SqlParams`. The formatter treats field names as trusted SQL expressions.
+
+```java
+var filters = new SqlFilterDefs();
+filters.add("Name").setConditionOp(ConditionOp.Contains).setValue("O'Brien");
+String sql = "select Id, Name from Customer where Active = :Active";
+var params = new SqlParams().add("Active", 1);
+String condition = SqlWhereFilterFormatter.formatParameterized(filters, params, sql);
+var tbl = store.select(sql + " and " + condition, params);
+```
+
+The result is `(Name like :Filter1)` without a WHERE keyword. The parameter
+value is `%O'Brien%`. Existing wildcard characters retain their SQL meaning.
+Generated names skip those in the supplied parameters and the optional SQL
+text, ignoring case. The public formatter scans SQL with SQLite quoting rules.
+An empty filter list returns an empty string. An empty `In` collection fails.
+If formatting fails, the caller's parameters remain unchanged.
+
+The internal list and view helper uses the selected provider's scanning rules.
+With active filters it wraps the query, filters its output columns and moves
+the final ORDER BY outside when possible. For example, projecting
+`C.Name AS CustomerName` lets the helper rewrite `ORDER BY C.Name` as
+`ORDER BY CustomerName`. Project simple sort columns explicitly on SQL Server.
+Use output aliases for complex sorts that depend on inner table names.
+An explicit row limit keeps its ordering inside the query. Without filters
+the helper returns the original statement unchanged.
+
 ## Required columns in memory
 
 `DataColumn.allowDbNull()` defaults to true. Use `col.setAllowDbNull(false)`
@@ -823,7 +875,8 @@ connection because ALTER TABLE commits implicitly.
 ## SQL Server integration tests
 
 Set `TRIPOUS_TEST_MSSQL_CONNECTION_STRING` to an existing test database
-for a read-only scalar check. Set `TRIPOUS_TEST_MSSQL_NEW_DATABASE_CONNECTION_STRING`
+for a read-only scalar check and a filtered SELECT with an aliased sort key.
+Set `TRIPOUS_TEST_MSSQL_NEW_DATABASE_CONNECTION_STRING`
 separately to a new catalog name on a disposable server. The second test requires
 access to `master` and permission to create a database. It leaves the new
 database on the server. Each test is skipped when its variable is absent.
