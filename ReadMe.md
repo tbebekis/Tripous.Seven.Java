@@ -268,13 +268,14 @@ SystemDefs.registerCompanyModule("Main");
 SystemDefs.registerConfigModule("Main");
 SystemDefs.registerLanguagesModule("Main");
 SystemDefs.registerNumberSeriesModule("Main");
+SystemDefs.registerAppUsersModule("Main");
 
 try (var module = DataRegistry.createModule("SysLang", adminContext)) {
     module.listSelect(module.moduleDef().selectList().get("Default"));
 }
 ```
 
-All four definitions require administrator access and use a single list
+All five definitions require administrator access and use a single list
 named `Default`. Their string keys have length 40 regardless of the
 application's primary key convention. Duplicate registration fails.
 
@@ -284,6 +285,7 @@ application's primary key convention. Duplicate registration fails.
 | `SysConfig` | Orders by scope, owner and name. The item includes `TextValue` while the list omits it. |
 | `SysLang` | Marks the code as read-only during editing. Editors may set it during insertion. |
 | `SysNumberSeries` | Stores `ResetPeriodId` and exposes the period name as `ResetPeriod` for display and filtering. |
+| `SysAppUsers` | Edits existing profiles. The list displays and filters by the user level name. |
 
 `SysConfig` uses the ordinary writable `DataModule`. A configuration
 inspection form must provide its own read-only behavior.
@@ -291,6 +293,24 @@ Number series registration preserves an existing `ResetPeriod` lookup.
 Otherwise it creates an enum lookup using the same numeric values as the
 list projection. The query trims the CASE result so that fixed-width
 padding on Firebird does not change the names sent to clients.
+
+### Editing application users
+
+`SysAppUserDataModule` excludes `Password` and `Salt` even when schema
+completion is enabled. Account creation, deletion and list saves are
+unavailable. The editor can update `FullName`, `UserLevelId`, `CultureCode`,
+`Email`, `Phone`, `IsActive` and `Remarks`. The language lookup offers a
+null choice and active languages with a nonblank culture name.
+
+Local changes to `UserName`, `LastLoginAt` or `PasswordChangedAt` fail
+validation. JSON updates require a complete item structure with one
+modified row and no deletions. The server reloads the account and copies
+only the seven editable values. Concurrent profile edits use last writer
+wins. The generated UPDATE leaves account timestamps untouched.
+
+Only active administrators or God users can change activation. They
+cannot deactivate themselves or assign God privileges. Only a God user
+can edit a God account, which must stay active and retain its level.
 
 ## Reading and appending system log entries
 
@@ -1709,6 +1729,7 @@ The standard `mvn verify` does not require a display.
 
 ## Data module and select view integration tests
 
+`SysAppUserDataModuleTest.updatesProfiles`,
 `DbLogListenerTest.deliversEntries`, `SysLogDataModuleTest.writesAndReadsLog`,
 `SystemDefsTest.runsSystemModules`,
 `SelectViewTest.executesView`,

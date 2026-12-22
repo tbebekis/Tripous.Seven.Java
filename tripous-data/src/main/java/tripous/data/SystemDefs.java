@@ -111,6 +111,75 @@ public final class SystemDefs {
         return definition;
     }
 
+    //  ● Application users
+    /** Registers the profile editor on the default connection. */
+    public static ModuleDef registerAppUsersModule() {
+        return registerAppUsersModule(null);
+    }
+    /** Registers the administrative profile projection, user levels and active language choices. */
+    public static ModuleDef registerAppUsersModule(String connectionName) {
+        var schema = SystemSchemaVersion1.createAppUserTable();
+        schema.fields().removeIf(col -> col.name().equalsIgnoreCase("Password") || col.name().equalsIgnoreCase("Salt"));
+        TypeStore.register(SysAppUserDataModule.class);
+        var definition = createSingleTableModule(schema, "SysAppUsers", "Application users",
+                SysAppUserDataModule.class, connectionName);
+        TypeStore.register(UserLevel.class);
+        var levels = DataRegistry.lookups().find("UserLevel");
+        if (levels == null) {
+            levels = DataRegistry.addLookup("UserLevel");
+            levels.setEnumTypeName(UserLevel.class.getName());
+        }
+        var level = definition.table().getField("UserLevelId");
+        level.setTitleKey("User Level");
+        level.setLookupSource(levels.name());
+        var cultures = DataRegistry.lookups().find("AppUserCulture");
+        if (cultures == null) {
+            cultures = DataRegistry.addLookup("AppUserCulture");
+        }
+        cultures.setConnectionName(connectionName).setValueField("CultureName").setDisplayField("Name")
+                .setUseNullItem(true).setSqlText("""
+                        select CultureName, Name
+                        from %s
+                        where IsActive = 1 and trim(CultureName) like '_%%'
+                        order by IsDefault desc, Name""".formatted(DbConfig.sysLangTableName()));
+        var culture = definition.table().getField("CultureCode");
+        culture.setTitleKey("Language");
+        culture.setLookupSource(cultures.name());
+        for (var field : definition.table().fields()) {
+            if (!SysAppUserDataModule.isEditableProfileField(field.name())) {
+                field.addFlags(FieldFlags.ReadOnlyUI);
+                if (!field.name().equalsIgnoreCase(definition.table().keyField())) {
+                    field.addFlags(FieldFlags.NoInsertUpdate);
+                }
+            }
+        }
+        definition.table().getField("Remarks").setMaxLength(-1).setLargeMemo();
+        var select = definition.selectList().add("Default", """
+                select Id, UserName, FullName,
+                    trim(case UserLevelId
+                %s
+                        else ''
+                    end) as UserLevel,
+                    CultureCode, Email, Phone, LastLoginAt, PasswordChangedAt, IsActive
+                from %s
+                order by UserName""".formatted(buildEnumCases(UserLevel.values(), UserLevel::value), schema.name()));
+        select.setColumnType("UserLevel", DataColumnType.Text);
+        select.setColumnType("LastLoginAt", DataColumnType.DateTime);
+        select.setColumnType("PasswordChangedAt", DataColumnType.DateTime);
+        select.setColumnType("IsActive", DataColumnType.Boolean);
+        select.addFilter("UserName");
+        select.addFilter("FullName");
+        select.addFilter("UserLevel").setTitleKey("User Level");
+        select.addFilter("CultureCode");
+        select.addFilter("Email");
+        select.addFilter("Phone");
+        select.addFilter("LastLoginAt", null, DataFieldType.DateTime);
+        select.addFilter("PasswordChangedAt", null, DataFieldType.DateTime);
+        select.addFilter("IsActive", null, DataFieldType.Boolean);
+        DataRegistry.modules().add(definition);
+        return definition;
+    }
+
     //  ● Companies and configuration
     /** Registers companies on the default connection. */
     public static ModuleDef registerCompanyModule() {
