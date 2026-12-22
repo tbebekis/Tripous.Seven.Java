@@ -320,6 +320,40 @@ edits. Both operations preserve item edits. Selection and saving clear
 before propagating its exception. An `AfterCommitFailed` result means the
 database already committed the changes. Cancellation preserves the result.
 
+## Editing an item with DataModule
+
+`insert()` prepares a new root row in memory. Override `setDefaultValues()`
+for this row and `setDefaultValues(MemTable, DataRow)` for new detail rows.
+The main row receives its defaults and audit values in mode `None`. The
+`inserted()` hook runs in mode `Insert`. If preparation fails, the module
+clears the tree and preserves any cleanup failure as a suppressed exception.
+
+The default `setAuditValues()` uses one UTC timestamp for the declared
+`CreatedAt` and `ModifiedAt` columns. Creation fields apply to added rows
+only. Declaring either `CreatedBy` or `ModifiedBy` requires a current user
+ID even when updating a row with only a creation user field.
+
+`edit(rowId)` loads the requested tree and enters mode `Edit` on success.
+An invalid or missing key returns false and leaves the module in mode
+`None`. Loading errors propagate to the caller. `lastEditedId()` retains
+the last successfully loaded key.
+
+`hasChanges()` includes every detail level. By default, pending item
+changes block insert, edit and delete. The overridable `checkCanInsert()`,
+`checkCanEdit(rowId)` and `checkCanDelete(rowId)` run before the corresponding
+operation flag becomes active. The flags track nested calls independently
+of the session mode.
+
+`cancel()` discards pending item changes in memory. It removes a new item
+and returns to `None`, keeps an existing item in `Edit` with its current
+detail selection, and does nothing in `None`. List edits remain independent.
+
+`delete(rowId)` reloads the target and deletes it through `TableSet`.
+Inspect `lastTableSetResult()` for an invalid or missing key. Both success
+and `AfterCommitFailed` update `lastDeletedId()`. Only success calls
+`deleted(rowId)`. The load and delete use separate transactions without
+a row version check, so a concurrent change between them can go undetected.
+
 ## Completing table definitions from database metadata
 
 `DbConfig.allowUpdatingTableSchema()` defaults to `false`. When enabled,
@@ -1111,14 +1145,17 @@ The standard `mvn verify` does not require a display.
 
 ## Data module integration tests
 
-`DataModuleSchemaTest.completesAndLoadsStocks` and
-`DataModuleListTest.selectsAndSavesList` always run on SQLite.
+`DataModuleSchemaTest.completesAndLoadsStocks`,
+`DataModuleListTest.selectsAndSavesList` and
+`DataModuleItemTest.loadsAndDeletesTree` always run on SQLite.
 To exercise an external provider, set a dedicated writable test connection
 using `TRIPOUS_TEST_<PROVIDER>_MODULE_CONNECTION_STRING`, where the provider
 is `POSTGRESQL`, `MYSQL`, `FIREBIRD`, `MSSQL` or `ORACLE`. Each test creates
-and drops its own uniquely named table. The schema test checks inferred
+and drops its own uniquely named tables. The schema test checks inferred
 fields and both stock query forms. The list test checks parameter binding,
-filtering, sorting, row limits, cancellation and saving an update. Use an
+filtering, sorting, row limits, cancellation and saving an update. The
+item test creates three linked tables, loads and cancels edits on a selected
+branch, then deletes one tree and verifies the other survives. Use an
 isolated test database. Read-only connection variables do not enable these tests.
 
 ## PostgreSQL integration tests

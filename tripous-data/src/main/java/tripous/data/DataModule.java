@@ -12,6 +12,8 @@ import tripous.TripousRuntimeException;
 import tripous.UserContext;
 
 import java.sql.SQLException;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -36,6 +38,9 @@ public class DataModule implements AutoCloseable {
     private TableList stocks;
     private MemTable tblItem;
     private MemTable tblList;
+    private int insertingCount;
+    private int editingCount;
+    private int deletingCount;
     private DataMode state = DataMode.None;
     private TableSetResult lastTableSetResult;
     private Object lastEditedId;
@@ -414,6 +419,181 @@ public class DataModule implements AutoCloseable {
     /** Rejects pending list changes without replacing the last operation result. */
     public void listCancel() {
         tableSet.listCancel();
+    }
+
+    //  ● Item checks
+    /** Prevents a new item from displacing pending changes anywhere in the current tree. */
+    public void checkCanInsert() throws SQLException {
+        if (hasChanges()) {
+            throw new IllegalStateException("Cannot insert while the current item has unsaved changes.");
+        }
+    }
+    /** Protects the current item before loading another one, including a reload of the same key. */
+    public void checkCanEdit(Object rowId) throws SQLException {
+        if (hasChanges()) {
+            throw new IllegalStateException("Cannot edit while the current item has unsaved changes.");
+        }
+    }
+    /** Protects the current item before deletion reloads its target. */
+    public void checkCanDelete(Object rowId) throws SQLException {
+        if (hasChanges()) {
+            throw new IllegalStateException("Cannot delete while the current item has unsaved changes.");
+        }
+    }
+
+    //  ● Item hooks
+    /** Runs before the previous editing mode is cleared for insertion. */
+    protected void inserting() throws SQLException {
+    }
+    /** Assigns application defaults to the new main row before its audit values. */
+    protected void setDefaultValues() throws SQLException {
+    }
+    /** Stamps the single live main row in UTC, preserving creation fields on existing rows. */
+    protected void setAuditValues() throws SQLException {
+        if (tblItem == null || tblItem.rowCount() != 1) {
+            return;
+        }
+        var row = tblItem.rows().getFirst();
+        if (row.state() == DataRowState.Deleted) {
+            return;
+        }
+        String userId = currentUserId();
+        boolean createdBy = row.containsColumn("CreatedBy");
+        boolean modifiedBy = row.containsColumn("ModifiedBy");
+        if ((createdBy || modifiedBy) && (userId == null || userId.isBlank())) {
+            throw new IllegalStateException("A current user ID is required for the item audit fields.");
+        }
+        var now = LocalDateTime.now(ZoneOffset.UTC);
+        if (row.state() == DataRowState.Added) {
+            if (createdBy) {
+                row.set("CreatedBy", userId);
+            }
+            if (row.containsColumn("CreatedAt")) {
+                row.set("CreatedAt", now);
+            }
+        }
+        if (modifiedBy) {
+            row.set("ModifiedBy", userId);
+        }
+        if (row.containsColumn("ModifiedAt")) {
+            row.set("ModifiedAt", now);
+        }
+    }
+    /** Runs after a new item has entered insert mode. */
+    protected void inserted() throws SQLException {
+    }
+    /** Runs before the previous editing mode is cleared for loading. */
+    protected void editing(Object rowId) throws SQLException {
+    }
+    /** Runs after the requested item has entered edit mode. */
+    protected void edited(Object rowId) throws SQLException {
+    }
+    /** Runs before the previous editing mode is cleared for deletion. */
+    protected void deleting(Object rowId) throws SQLException {
+    }
+    /** Runs after deletion and its transaction notifications have succeeded. */
+    protected void deleted(Object rowId) throws SQLException {
+    }
+
+    //  ● Item operations
+    /** Prepares one new item in memory and clears the tree if preparation fails. */
+    public void insert() throws SQLException {
+        lastTableSetResult = null;
+        checkCanInsert();
+        insertingCount++;
+        try {
+            inserting();
+            setState(DataMode.None);
+            try {
+                tableSet.processInsert();
+                setDefaultValues();
+                setAuditValues();
+            } catch (Exception ex) {
+                try {
+                    tableSet.processEmpty();
+                } catch (Exception cleanup) {
+                    if (cleanup != ex) {
+                        ex.addSuppressed(cleanup);
+                    }
+                }
+                throw ex;
+            }
+            setState(DataMode.Insert);
+            inserted();
+        } finally {
+            insertingCount--;
+        }
+    }
+    /** Loads the item tree for editing. Returns false for an invalid or missing key. */
+    public boolean edit(Object rowId) throws SQLException {
+        lastTableSetResult = null;
+        checkCanEdit(rowId);
+        editingCount++;
+        try {
+            editing(rowId);
+            setState(DataMode.None);
+            var result = tableSet.load(rowId);
+            checkTableSetResult(result);
+            if (result.status() != TableSetResultStatus.Success) {
+                return false;
+            }
+            setLastEditedId(rowId);
+            setState(DataMode.Edit);
+            edited(rowId);
+            return true;
+        } finally {
+            editingCount--;
+        }
+    }
+    /** Deletes the requested tree and records a confirmed deletion even if a later callback fails. */
+    public void delete(Object rowId) throws SQLException {
+        lastTableSetResult = null;
+        checkCanDelete(rowId);
+        deletingCount++;
+        try {
+            deleting(rowId);
+            setState(DataMode.None);
+            var result = tableSet.delete(rowId);
+            if (result.status() == TableSetResultStatus.Success
+                    || result.status() == TableSetResultStatus.AfterCommitFailed) {
+                setLastDeletedId(rowId);
+            }
+            checkTableSetResult(result);
+            if (result.status() == TableSetResultStatus.Success) {
+                deleted(rowId);
+            }
+        } finally {
+            deletingCount--;
+        }
+    }
+    /** Discards pending item changes in memory, leaving an existing item in edit mode. */
+    public void cancel() {
+        var previous = state();
+        if (previous == DataMode.None) {
+            return;
+        }
+        tableSet.rejectChanges();
+        if (previous == DataMode.Insert) {
+            setState(DataMode.None);
+        }
+    }
+    /** Reports changes in the item tree independently of the list and stocks. */
+    public boolean hasChanges() {
+        return tableSet.hasChanges();
+    }
+
+    //  ● Operation flags
+    /** Returns whether an insert is active, including nested calls. */
+    public boolean isInserting() {
+        return insertingCount > 0;
+    }
+    /** Returns whether an edit is active, including nested calls. */
+    public boolean isEditing() {
+        return editingCount > 0;
+    }
+    /** Returns whether a delete is active, including nested calls. */
+    public boolean isDeleting() {
+        return deletingCount > 0;
     }
 
     //  ● Properties
