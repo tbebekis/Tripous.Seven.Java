@@ -55,6 +55,14 @@ public final class DataExpression {
             switch (pending.pop()) {
                 case ConstantNode ignored -> {
                 }
+                case DateNode ignored -> {
+                }
+                case PredicateNode predicate -> {
+                    for (var argument : predicate.arguments().reversed()) {
+                        pending.push(argument);
+                    }
+                    pending.push(predicate.operand());
+                }
                 case ColumnNode column -> result.add(column);
                 case UnaryNode unary -> pending.push(unary.operand());
                 case NullTestNode test -> pending.push(test.operand());

@@ -1511,6 +1511,37 @@ The evaluator supports arithmetic, comparisons, SQL three-valued logic, `IS NULL
 `IS NOT NULL`, `LEN`, `TRIM`, `SUBSTRING`, `IIF` and `ISNULL`.
 `SUBSTRING` uses one-based positions. Text comparisons follow the table settings.
 
+### Patterns, lists and ranges
+
+```java
+colMatch.setExpression("Name LIKE 'Α%' AND CountryId IN (1, 2, 3)");
+colActive.setExpression("Day BETWEEN #2026-01-01# AND #2026-12-31#");
+```
+
+- `LIKE` and `NOT LIKE` accept `%` and `*` at the beginning or end of
+  a pattern, including both ends. An interior wildcard such as `A%B`
+  raises an evaluation error. An underscore is literal. Use `[%]`, `[*]`,
+  `[[]` and `[]]` for literal wildcards and brackets. A text column can
+  supply the pattern. A null left operand produces null.
+- `IN` and `NOT IN` require a nonempty list of constant expressions.
+  For example, `Amount IN (-1, 5 + 15)` is valid. Following System.Data,
+  a null operand yields null and null list entries are skipped. Thus
+  `2 NOT IN (1, NULL)` is true.
+- `BETWEEN` and `NOT BETWEEN` are Java extensions. The range includes
+  both endpoints and evaluates the tested expression once. The result
+  follows the three-valued logic of `value >= lower AND value <= upper`.
+  Use those comparisons for expressions shared with System.Data.
+
+Write dates as `#2026-12-22#`. The parser also accepts invariant US dates
+such as `#12/22/2026#`. A space or `T` can introduce a local time with
+minutes and optional seconds, as in `#2026-12-22 14:30#` or
+`#2026-12-22T14:30:45#`. The table locale does not affect parsing.
+Quoted strings are never implicitly parsed as dates. A `LocalDate` compares
+at midnight against a `LocalDateTime`. For an entire month of timestamps,
+use a half-open interval such as `Stamp >= #2026-12-01# AND Stamp < #2027-01-01#`.
+
+### Numeric and logical evaluation
+
 Numeric promotion follows `Integer`, `Long`, `BigDecimal`, then `Double`.
 Integer division produces a `Double`. Remainder requires integer operands.
 Conversion to integral columns rounds ties to the nearest even integer and

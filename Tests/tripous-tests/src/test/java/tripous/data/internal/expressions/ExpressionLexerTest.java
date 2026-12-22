@@ -121,10 +121,17 @@ class ExpressionLexerTest {
     /** Unsupported constructs cannot masquerade as ordinary identifiers. */
     @Test
     void rejectsUnsupportedSyntax() {
-        for (String op : List.of("==", "!=", "=>", "=<", "^", "&&", "||", "LIKE", "in", "Between")) {
+        for (String op : List.of("==", "!=", "=>", "=<", "^", "&&", "||")) {
             checkError("X " + op + " 1", 2);
         }
         checkError("Parent.Id", 0);
-        checkError("#2026-01-01#", 0);
+        checkError("#2026-01-01", 0);
+    }
+    /** Predicate keywords remain available as bracketed names and dates retain their source span. */
+    @Test
+    void scansPredicates() {
+        checkKinds("Like iN BETWEEN #2026-01-01#", Like, In, Between, DateLiteral, End);
+        checkKinds("[Like] [IN] [Between]", QuotedIdentifier, QuotedIdentifier, QuotedIdentifier, End);
+        assertEquals(new ExpressionToken(DateLiteral, "2026-01-01", 2, 14), scan("  #2026-01-01#").getFirst());
     }
 }

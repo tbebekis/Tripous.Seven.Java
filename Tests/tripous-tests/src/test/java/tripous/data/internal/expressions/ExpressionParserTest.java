@@ -21,6 +21,9 @@ class ExpressionParserTest {
     /** Displays the grouping of every operator without relying on evaluation. */
     private static String tree(ExpressionNode node) {
         return switch (node) {
+            case DateNode date -> date.value().toString();
+            case PredicateNode test -> "(" + tree(test.operand()) + (test.negated() ? " NOT " : " ")
+                    + test.token().text() + test.arguments().stream().map(ExpressionParserTest::tree).toList() + ")";
             case ConstantNode value -> value.token().text();
             case ColumnNode column -> column.token().text();
             case UnaryNode unary -> "(" + unary.token().text() + " " + tree(unary.operand()) + ")";
@@ -76,6 +79,14 @@ class ExpressionParserTest {
         assertEquals("(NOT (NOT TRUE))", tree(parse("NOT NOT TRUE")));
         assertInstanceOf(BinaryNode.class, parse("X = NULL"));
         assertInstanceOf(NullTestNode.class, parse("X IS NULL"));
+    }
+    /** Infix NOT belongs to the predicate and a range consumes exactly one separator. */
+    @Test
+    void groupsPredicates() {
+        assertEquals("(((X + 1) NOT BETWEEN[2, (Y * 3)]) AND (Z IN[1, 2]))",
+                tree(parse("X + 1 NOT BETWEEN 2 AND Y * 3 AND Z IN (1, 2)")));
+        assertEquals("(NOT (Name LIKE[(Code + %)]))", tree(parse("NOT Name LIKE Code + '%'")));
+        assertEquals("(D IN[2026-01-02, 2026-01-03])", tree(parse("D IN (#1/2/2026#, #2026-01-03#)")));
     }
     /** Unresolved column names survive parsing with their exact source coordinates. */
     @Test

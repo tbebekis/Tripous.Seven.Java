@@ -83,6 +83,12 @@ final class ExpressionConversions {
         if (left instanceof LocalDate a && right instanceof LocalDate b) {
             return a.compareTo(b);
         }
+        if (left instanceof LocalDate a && right instanceof LocalDateTime b) {
+            return a.atStartOfDay().compareTo(b);
+        }
+        if (left instanceof LocalDateTime a && right instanceof LocalDate b) {
+            return a.compareTo(b.atStartOfDay());
+        }
         if (left instanceof LocalDateTime a && right instanceof LocalDateTime b) {
             return a.compareTo(b);
         }
@@ -97,6 +103,9 @@ final class ExpressionConversions {
     static Object convert(Object value, DataFieldType target) {
         if (value == null) {
             return null;
+        }
+        if (target == DataFieldType.DateTime && value instanceof LocalDate day) {
+            return day.atStartOfDay();
         }
         return switch (target) {
             case Boolean -> condition(value) ? 1 : 0;

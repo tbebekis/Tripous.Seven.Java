@@ -31,11 +31,19 @@ public final class DataValueComparer {
     }
     /** Ignores trailing DataTable padding and folds case without losing Greek accents. */
     private String prepare(String text) {
+        return fold(trimPadding(text));
+    }
+    /** Removes padding without changing internal spaces used for pattern searches. */
+    private static String trimPadding(String text) {
         int end = text.length();
         while (end > 0 && (text.charAt(end - 1) == ' ' || text.charAt(end - 1) == '\u3000')) {
             end--;
         }
-        String value = text.substring(0, end);
+        return text.substring(0, end);
+    }
+    /** Folds case and width while leaving the supplied boundaries intact. */
+    private String fold(String value) {
+        int end = value.length();
         if (caseSensitive) {
             return value;
         }
@@ -74,6 +82,15 @@ public final class DataValueComparer {
     /** Orders two non-null text values. */
     public int compare(String left, String right) {
         return left.equals(right) ? 0 : collator().compare(prepare(left), prepare(right));
+    }
+    /** Searches canonically equivalent text, treating trailing padding as significant inside a pattern. */
+    public boolean containsText(String text, String literal, boolean atStart, boolean atEnd) {
+        String source = Normalizer.normalize(prepare(text), Normalizer.Form.NFC);
+        String part = Normalizer.normalize(atEnd ? prepare(literal) : fold(literal), Normalizer.Form.NFC);
+        if (atStart) {
+            return source.startsWith(part);
+        }
+        return atEnd ? source.endsWith(part) : source.contains(part);
     }
     /** Preserves ordinary equality for nulls and non-text values. */
     public boolean matches(Object left, Object right) {

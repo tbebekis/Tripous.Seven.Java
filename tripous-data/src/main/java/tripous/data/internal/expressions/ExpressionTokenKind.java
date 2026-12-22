@@ -12,9 +12,9 @@ package tripous.data.internal.expressions;
 enum ExpressionTokenKind {
     End,
     Identifier, QuotedIdentifier,
-    IntegerLiteral, DecimalLiteral, RealLiteral, StringLiteral,
+    IntegerLiteral, DecimalLiteral, RealLiteral, StringLiteral, DateLiteral,
     True, False, Null,
-    And, Or, Not, Is,
+    And, Or, Not, Is, Like, In, Between,
     Plus, Minus, Multiply, Divide, Modulo,
     Equal, NotEqual, Less, LessOrEqual, Greater, GreaterOrEqual,
     OpenParen, CloseParen, Comma

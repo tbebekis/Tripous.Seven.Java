@@ -8,6 +8,7 @@
 
 package tripous.data.internal.expressions;
 
+import java.time.temporal.TemporalAccessor;
 import java.util.List;
 
 /** Immutable syntax tree. Names and literals are resolved after parsing. */
@@ -17,6 +18,10 @@ sealed interface ExpressionNode {
 
     /** A literal with its original numeric spelling or decoded string value. */
     record ConstantNode(ExpressionToken token) implements ExpressionNode {
+    }
+
+    /** A date or timestamp validated once when parsing the expression. */
+    record DateNode(ExpressionToken token, TemporalAccessor value) implements ExpressionNode {
     }
 
     /** A reference to a local column, including bracketed names. */
@@ -29,6 +34,16 @@ sealed interface ExpressionNode {
 
     /** An arithmetic, comparison or logical operation. */
     record BinaryNode(ExpressionToken token, ExpressionNode left, ExpressionNode right) implements ExpressionNode {
+    }
+
+    /** A LIKE pattern, IN list or inclusive BETWEEN range applied to one operand. */
+    record PredicateNode(ExpressionToken token, ExpressionNode operand, boolean negated,
+                         List<ExpressionNode> arguments) implements ExpressionNode {
+        //  ● Construction
+        /** Preserves argument order independently of the parser. */
+        public PredicateNode {
+            arguments = List.copyOf(arguments);
+        }
     }
 
     /** An IS NULL or IS NOT NULL test, distinct from comparison with NULL. */

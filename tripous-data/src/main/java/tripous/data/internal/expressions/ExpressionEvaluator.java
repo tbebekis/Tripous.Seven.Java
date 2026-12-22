@@ -88,12 +88,58 @@ final class ExpressionEvaluator {
             default -> ExpressionNumbers.calculate(op, ExpressionNumbers.require(left), ExpressionNumbers.require(right));
         };
     }
+    /** Checks a text pattern, including a pattern supplied by another column. */
+    private boolean like(Object value, ExpressionNode pattern) {
+        if (!(value instanceof String text) || !(evaluate(pattern) instanceof String source)) {
+            throw new IllegalArgumentException("LIKE requires text and a non-null text pattern");
+        }
+        return LikePattern.parse(source).matches(text, comparer);
+    }
+    /** System.Data ignores null list elements for a non-null operand. */
+    private boolean in(Object value, PredicateNode node) {
+        for (var item : node.arguments()) {
+            Object candidate = evaluate(item);
+            if (candidate != null && ExpressionConversions.compare(value, candidate, comparer) == 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+    /** Uses inclusive bounds and three-valued AND with a single read of the tested value. */
+    private Boolean between(Object value, PredicateNode node) {
+        Object lower = evaluate(node.arguments().getFirst());
+        if (lower != null && ExpressionConversions.compare(value, lower, comparer) < 0) {
+            return false;
+        }
+        Object upper = evaluate(node.arguments().getLast());
+        if (upper != null && ExpressionConversions.compare(value, upper, comparer) > 0) {
+            return false;
+        }
+        return lower == null || upper == null ? null : Boolean.TRUE;
+    }
+    /** Negates only known predicate results. */
+    private Boolean predicate(PredicateNode node, Object value) {
+        if (value == null) {
+            return null;
+        }
+        Boolean result = switch (node.token().kind()) {
+            case Like -> like(value, node.arguments().getFirst());
+            case In -> in(value, node);
+            case Between -> between(value, node);
+            default -> throw new IllegalArgumentException("Invalid predicate");
+        };
+        return result == null ? null : result != node.negated();
+    }
     /** Evaluates long left-associated chains on an explicit stack instead of the Java call stack. */
     private Object chain(ExpressionNode node) {
         var pending = new ArrayDeque<ExpressionNode>();
-        while (node instanceof BinaryNode || node instanceof NullTestNode) {
+        while (node instanceof BinaryNode || node instanceof NullTestNode || node instanceof PredicateNode) {
             pending.push(node);
-            node = node instanceof BinaryNode binary ? binary.left() : ((NullTestNode) node).operand();
+            node = switch (node) {
+                case BinaryNode binary -> binary.left();
+                case PredicateNode predicate -> predicate.operand();
+                default -> ((NullTestNode) node).operand();
+            };
         }
         Object value = evaluate(node);
         while (!pending.isEmpty()) {
@@ -101,6 +147,8 @@ final class ExpressionEvaluator {
             try {
                 if (operation instanceof NullTestNode test) {
                     value = (value == null) != test.negated();
+                } else if (operation instanceof PredicateNode test) {
+                    value = predicate(test, value);
                 } else {
                     value = binary((BinaryNode) operation, value);
                 }
@@ -197,6 +245,8 @@ final class ExpressionEvaluator {
         try {
             return switch (node) {
                 case ConstantNode value -> literal(value.token());
+                case DateNode date -> date.value();
+                case PredicateNode test -> chain(test);
                 case ColumnNode column -> {
                     Object value = readColumn.apply(column);
                     if (value instanceof Double d) {

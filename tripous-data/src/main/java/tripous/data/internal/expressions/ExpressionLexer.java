@@ -96,11 +96,24 @@ final class ExpressionLexer {
             case "OR" -> Or;
             case "NOT" -> Not;
             case "IS" -> Is;
-            case "BETWEEN", "IN", "LIKE", "PARENT", "CHILD" ->
+            case "LIKE" -> Like;
+            case "IN" -> In;
+            case "BETWEEN" -> Between;
+            case "PARENT", "CHILD" ->
                     throw new ExpressionSyntaxException("Unsupported reserved word " + text, start);
             default -> Identifier;
         };
         return new ExpressionToken(kind, text, start, offset);
+    }
+    /** Reads the invariant date or timestamp between two hash marks. */
+    private ExpressionToken dateLiteral() {
+        int end = source.indexOf('#', offset);
+        if (end < 0) {
+            throw new ExpressionSyntaxException("Unterminated date literal", start);
+        }
+        String text = source.substring(offset, end);
+        offset = end + 1;
+        return new ExpressionToken(DateLiteral, text, start, offset);
     }
     /** Decodes doubled apostrophes inside a single-quoted string. */
     private ExpressionToken stringLiteral() {
@@ -157,6 +170,7 @@ final class ExpressionLexer {
         }
         return switch (source.charAt(offset++)) {
             case '\'' -> stringLiteral();
+            case '#' -> dateLiteral();
             case '[' -> quotedName();
             case '(' -> token(OpenParen);
             case ')' -> token(CloseParen);
