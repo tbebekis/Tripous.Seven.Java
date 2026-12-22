@@ -82,7 +82,8 @@ class BaseDefTest {
         descriptor.setTitleKey("CustomerTitle");
         descriptor.setTitleKey("CustomerTitle");
         assertEquals(List.of("titleKey", "title"), changes);
-        assertEquals("CustomerTitle", descriptor.title());
+        assertEquals("CustomerTitle", descriptor.titleKey());
+        assertEquals("Customer Title", descriptor.title());
     }
 
     //  ● Copying

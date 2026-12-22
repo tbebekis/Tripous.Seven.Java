@@ -154,6 +154,29 @@ before the reader attempts its own update. If upgrading the read fails
 with `SQLITE_BUSY` or `SQLITE_BUSY_SNAPSHOT`, roll back before retrying
 the whole operation.
 
+## Localizing display text
+
+Install an `ILocalizer` with `Texts.setCurrent(localizer)`. Pass null to
+use fallback text alone. The historical methods `Texts.L()` and `Texts.GS()`
+look up the original resource key in the current UI language.
+
+```java
+String caption = Texts.L("CustomerVATNumber");
+String action = Texts.GS("SaveOrder", "Save this order");
+String translated = Texts.L(languageId, "SaveOrder", "Save this order");
+```
+
+The three-argument overload takes a language identifier. With no explicit
+fallback, the default `splitKeys` setting turns `CustomerVATNumber` into
+"Customer VAT Number". Call `Texts.setSplitKeys(false)` to disable word
+splitting. Double underscores still become spaces in the displayed text.
+
+`BaseDef.title()` resolves the current title key on each call. Joined fields
+without an explicit title key use `Alias__FieldName` in
+`TableDef.findAnyFieldTitle()`. A SELECT display label becomes the JSON
+column's `TitleKey`, and its translation becomes `Title` when the packet
+is created.
+
 ## Declaring a module field
 
 `FieldDef` describes a field used by a data module. Use `DataFieldDef` for

@@ -116,7 +116,8 @@ class TableDefTest {
         assertNull(table.findColumnField("C__Id"));
         assertSame(region, table.findAnyField("regioncode").table());
         assertSame(code, table.findColumnField("RegionCode"));
-        assertEquals("R__Code", table.findAnyFieldTitle("RegionCode"));
+        assertEquals("R Code", table.findAnyFieldTitle("RegionCode"));
+        assertEquals("R Code", region.findAnyFieldTitle("RegionCode"));
         code.setTitleKey("Region");
         assertEquals("Region", table.findAnyFieldTitle("RegionCode"));
     }
@@ -208,7 +209,8 @@ class TableDefTest {
             assertTrue(tbl.details().tables().isEmpty());
             assertEquals("", tbl.sqls().selectSql());
             var colName = tbl.findColumn("Name");
-            assertEquals("CustomerName", colName.caption());
+            assertEquals("Name", colName.name());
+            assertEquals("Customer Name", colName.caption());
             assertEquals(32, colName.maxLength());
             assertFalse(colName.readOnly());
             assertEquals(-1, tbl.findColumn("ExtraValue").maxLength());
@@ -239,7 +241,7 @@ class TableDefTest {
             assertEquals(List.of("Id", "CountryId", "Code", "CountryName", "Region__Name"),
                     tbl.columns().stream().map(DataColumn::name).toList());
             var col = tbl.findColumn("CountryName");
-            assertEquals("C__Name", col.caption());
+            assertEquals("C Name", col.caption());
             assertEquals(20, col.maxLength());
             assertNull(col.defaultValue());
         }

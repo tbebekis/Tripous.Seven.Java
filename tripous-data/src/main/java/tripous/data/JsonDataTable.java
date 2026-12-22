@@ -9,6 +9,7 @@
 package tripous.data;
 
 import tripous.JsonProperty;
+import tripous.Texts;
 
 import java.math.BigDecimal;
 import java.time.DateTimeException;
@@ -50,8 +51,7 @@ public class JsonDataTable {
         if (select != null && select.displayLabels().containsKey(col.name())) {
             String label = select.displayLabels().get(col.name());
             packet.setTitleKey(label);
-            // TODO: Resolve the label through Texts.L when localization is available.
-            packet.setTitle(label);
+            packet.setTitle(Texts.L(label));
         }
         if (hints != null) {
             packet.setColumnType(DataColumnType.toMask(hints));

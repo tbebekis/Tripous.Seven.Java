@@ -12,6 +12,7 @@ import tripous.BaseDef;
 import tripous.DefList;
 import tripous.JsonIgnore;
 import tripous.JsonProperty;
+import tripous.Texts;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -466,8 +467,8 @@ public class TableDef extends BaseDef {
         if (match == null) {
             return nameOrAlias;
         }
-        if (match.field().isTitleKeyEmpty() && match.table() != this) {
-            return match.table().alias() + "__" + match.field().name();
+        if (match.field().isTitleKeyEmpty() && (match.table().isJoin() || match.table() != this)) {
+            return Texts.L(match.table().alias() + "__" + match.field().name());
         }
         return match.field().title();
     }

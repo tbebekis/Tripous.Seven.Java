@@ -125,8 +125,7 @@ public class BaseDef extends PropertyChangedSupport implements IDef, IJsonLoadab
     @Override
     @JsonIgnore
     public String title() {
-        // TODO: Resolve the title key through Texts.L when localization is available.
-        return titleKey();
+        return Texts.L(titleKey());
     }
     /** Returns the runtime application data. */
     @Override
