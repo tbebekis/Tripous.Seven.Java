@@ -391,6 +391,34 @@ Int64 keys are JSON numbers. JavaScript clients that require exact keys
 outside the safe integer range must preserve the numeric tokens before
 conversion to JavaScript Number values.
 
+## Restoring rows from a JSON packet
+
+Prepare the destination schema first. The destination column order and types
+determine how the packet values are read. Each row needs a slot for every
+column, including calculated columns whose values are recomputed locally.
+
+```java
+var packet = Json.deserialize(json, JsonDataTable.class);
+packet.rowsTo(tblTarget);
+```
+
+`rowsTo` appends to existing rows. It checks row states, value counts and
+type conversions for both `Rows` and `Deleted` before inserting anything.
+A constraint or event handler can still fail during insertion. Earlier
+insertions remain in the table. For a `MemTable`, the method opens and closes
+a data load only when the caller has no load in progress.
+
+The packet contains one set of values per row. A restored modified row keeps
+its `Modified` state and uses the incoming values as its baseline. Rejecting
+changes cannot recover edits made before the packet was created. Deleted
+rows retain their original values in `deletedRows()`.
+
+Integer columns accept exact numeric values and numeric strings. Binary
+columns accept Base64. Dates and local timestamps use ISO text. A Java
+`LocalDate` can read a .NET midnight timestamp. The C# packet in
+`Tests/tripous-tests/src/test/resources/csharp/item-rows.json` exercises
+all four transferable states and a key outside the JavaScript safe integer range.
+
 ## Reading item FactBoxes
 
 Declare FactBoxes before creating the module. Register custom subclasses of

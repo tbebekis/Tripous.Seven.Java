@@ -220,6 +220,14 @@ public final class DataRow {
     public void acceptChanges() {
         tbl.acceptRowChanges(this);
     }
+    /** Marks a restored baseline as modified without inventing earlier values. */
+    void setModified() {
+        if (state != DataRowState.Unchanged) {
+            throw new IllegalStateException("Only an unchanged row can be marked as modified.");
+        }
+        markModified();
+        tbl.changed();
+    }
     /** Makes the current values the baseline for subsequent edits. */
     void acceptValues() {
         originalValues = values.clone();
