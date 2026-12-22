@@ -680,6 +680,29 @@ master to detail. Generated integer keys replace temporary values in the
 matching child rows. A confirmed rollback restores these keys, references
 and version values while retaining user edits for a retry.
 
+### Detail ownership during item saves
+
+`commit()` and `commitBatch()` use the same checks for local edits and
+restored JSON rows. Each detail needs a unique, non-null key and exactly
+one parent in the item tree. A new row may refer to a temporary parent
+key. An existing row cannot belong to a newly added parent. Deleted rows
+participate using their original keys and links.
+
+Before posting, the transaction verifies the stored links of modified
+and deleted details and the existing ancestors of every changed detail.
+For example, adding a note to an unchanged address requires verifying
+that the stored address belongs to the current customer. The check reads
+from the root down in batches of up to 100 keys using the provider's
+locking query. SQLite retains its configured transaction mode.
+
+A missing row or mismatched link fails the save and rolls back the
+current transaction group. A single save reports `CommitFailed`.
+Moving an existing detail between parents requires a dedicated business
+operation. The application remains responsible for authorizing access to
+the top item.
+
+### Item versions and completion
+
 An optional string version field on the item enables optimistic concurrency.
 Use the standard 36-character UUID format. Every commit of an existing
 item checks and advances its version, including detail-only changes and

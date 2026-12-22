@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tripous.Json;
 
 import java.nio.file.Path;
@@ -282,6 +283,58 @@ public class DataModuleJsonTest {
             assertFalse(module.itemTable().isLoadingData());
             assertFalse(module.getTable("Lines").isLoadingData());
             assertNull(module.lastTableSetResult());
+        }
+    }
+
+    //  ● Packet ownership
+    /** A well-formed packet cannot claim a foreign line or use it as an unchanged ancestor. */
+    @ParameterizedTest
+    @ValueSource(strings = {"update", "delete", "added child", "orphan", "reparent"})
+    void rejectsInvalidOwnership(String change) throws SQLException {
+        definition.table().addStringId();
+        var store = seed("text", "'A'");
+        var address = definition.table().addDetail("Address", "Id", "CustomerId");
+        address.addStringId();
+        address.addString("CustomerId", 40);
+        address.addString("City", 40);
+        var note = address.addDetail("AddressNote", "Id", "AddressId");
+        note.addStringId();
+        note.addString("AddressId", 40);
+        store.execSql("create table Address(Id text primary key, CustomerId text, City text)");
+        store.execSql("create table AddressNote(Id text primary key, AddressId text)");
+        store.execSql("insert into Customer values('B','Other')");
+        store.execSql("insert into Address values('X','A','Athens'),('Y','B','Patras'),('Z','A','Rome')");
+        store.execSql("insert into AddressNote values('N','X')");
+        try (var client = definition.create(); var server = definition.create()) {
+            assertTrue(client.edit("A"));
+            client.currentRow().set("Caption", "Pending");
+            var tblAddress = client.getTable("Address");
+            var tblNote = client.getTable("AddressNote");
+            switch (change) {
+                case "update" -> tblAddress.loadRow("Y", "A", "Patras").set("City", "Changed");
+                case "delete" -> tblAddress.loadRow("Y", "A", "Patras").remove();
+                case "added child", "orphan" -> {
+                    if (change.equals("added child")) {
+                        tblAddress.loadRow("Y", "A", "Patras");
+                    }
+                    // Set the submitted link after MemTable assigns the current parent's key.
+                    var noteRow = tblNote.addNewRow();
+                    noteRow.set("AddressId", change.equals("orphan") ? "Missing" : "Y");
+                }
+                case "reparent" -> tblNote.rows().getFirst().set("AddressId", "Z");
+                default -> fail(change);
+            }
+            var packet = Json.deserialize(Json.serialize(client.jsonInitialize()), JsonDataModule.class);
+            var error = assertThrows(IllegalStateException.class, () -> server.jsonCommit(packet));
+            assertEquals(TableSetResultStatus.CommitFailed, server.lastTableSetResult().status());
+            assertSame(error, server.lastTableSetResult().exception());
+            assertTrue(error.getMessage().contains(change.equals("orphan") ? "Invalid parent" : "ownership"),
+                    error::getMessage);
+            assertEquals("First", store.stringResult("select Caption from Customer where Id='A'"));
+            assertEquals("Patras", store.stringResult("select City from Address where Id='Y'"));
+            assertEquals("B", store.stringResult("select CustomerId from Address where Id='Y'"));
+            assertEquals("X", store.stringResult("select AddressId from AddressNote where Id='N'"));
+            assertEquals(1, store.integerResult("select count(*) from AddressNote", -1));
         }
     }
 

@@ -13,9 +13,13 @@ import tripous.Sys;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -248,6 +252,122 @@ public class TableSet {
         }
     }
 
+    //  ● Item ownership
+    /** Includes pending deletions in the same checks as active rows, regardless of view filters. */
+    private static List<DataRow> itemRows(MemTable tbl) {
+        if (tbl.deletedRows().isEmpty()) {
+            return tbl.rows();
+        }
+        var rows = new ArrayList<>(tbl.rows());
+        rows.addAll(tbl.deletedRows());
+        return rows;
+    }
+    /** Reads the version that will be posted, including the original link for a deletion. */
+    private static Object relationValue(DataRow row, DataColumn<?> col) {
+        return row.state() == DataRowState.Deleted ? row.getOriginal(col) : row.get(col);
+    }
+    /** Checks every detail link and collects changed rows and their ancestors from the leaves up. */
+    private static Set<DataRow> checkItemRelations(List<MemTable> tables) {
+        Set<DataRow> required = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (int i = tables.size() - 1; i > 0; i--) {
+            var tbl = tables.get(i);
+            var rows = itemRows(tbl);
+            if (rows.isEmpty()) {
+                continue;
+            }
+            var colMaster = tbl.relationMasterColumn();
+            var colDetail = tbl.relationDetailColumn();
+            var colKey = tbl.keyFieldColumn();
+            var parents = new HashMap<Object, DataRow>();
+            for (var parent : itemRows(tbl.master())) {
+                Object value = relationValue(parent, colMaster);
+                if (value != null && parents.putIfAbsent(value, parent) != null) {
+                    throw new IllegalStateException("Ambiguous parent for table '" + tbl.name() + "'.");
+                }
+            }
+            var keys = new HashSet<>();
+            for (var row : rows) {
+                Object key = relationValue(row, colKey);
+                if (key == null || !keys.add(key)) {
+                    throw new IllegalStateException("Missing or duplicate key in table '" + tbl.name() + "'.");
+                }
+                var parent = parents.get(relationValue(row, colDetail));
+                if (parent == null
+                        || (parent.state() == DataRowState.Deleted && row.state() != DataRowState.Deleted)
+                        || (parent.state() == DataRowState.Added && row.state() != DataRowState.Added)) {
+                    throw new IllegalStateException("Invalid parent for a row in table '" + tbl.name() + "'.");
+                }
+                if (row.state() != DataRowState.Unchanged || required.contains(row)) {
+                    required.add(row);
+                    required.add(parent);
+                }
+            }
+        }
+        return required;
+    }
+    /** Locks existing rows from the root down and checks both sides of non-key relations. */
+    private void checkStoredOwnership(SqlTransactionContext context, List<MemTable> tables, Set<DataRow> required)
+            throws SQLException {
+        if (required.isEmpty()) {
+            return;
+        }
+        for (var tbl : tables) {
+            var rows = itemRows(tbl).stream()
+                    .filter(row -> required.contains(row) && row.state() != DataRowState.Added).toList();
+            if (rows.isEmpty()) {
+                continue;
+            }
+            var columns = new LinkedHashSet<DataColumn<?>>();
+            columns.add(tbl.keyFieldColumn());
+            if (tbl.master() != null) {
+                columns.add(tbl.relationDetailColumn());
+            }
+            for (var tblChild : tbl.details().tables()) {
+                if (itemRows(tblChild).stream().anyMatch(required::contains)) {
+                    columns.add(tblChild.relationMasterColumn());
+                }
+            }
+            var projection = List.copyOf(columns);
+            for (int start = 0; start < rows.size(); start += detailBatchSize) {
+                checkOwnershipBatch(context, tbl, projection, rows.subList(start, Math.min(start + detailBatchSize, rows.size())));
+            }
+        }
+    }
+    /** Matches stored rows by typed key because providers may return different widths and orders. */
+    private void checkOwnershipBatch(SqlTransactionContext context, MemTable tbl, List<DataColumn<?>> columns,
+            List<DataRow> batch) throws SQLException {
+        var colKey = columns.getFirst();
+        var fields = columns.stream().map(DataColumn::name).toList();
+        String sql = store.selectRowsForUpdateSql(tbl.name(), colKey.name(), fields, batch.size());
+        var params = new SqlParams();
+        var expected = new HashMap<Object, DataRow>();
+        for (var row : batch) {
+            Object key = relationValue(row, colKey);
+            params.add("Key" + expected.size(), key);
+            expected.put(key, row);
+        }
+        try (var tblStored = store.select(context, sql, params)) {
+            for (var stored : tblStored.rows()) {
+                Object key = store.convertColumnValue(stored.get(0), colKey.type());
+                var row = expected.remove(key);
+                if (row == null) {
+                    throw new IllegalStateException("Unexpected key in table '" + tbl.name() + "'.");
+                }
+                for (int i = 1; i < columns.size(); i++) {
+                    var col = columns.get(i);
+                    Object value = store.convertColumnValue(stored.get(i), col.type());
+                    if (!Objects.equals(value, relationValue(row, col))) {
+                        throw new IllegalStateException("Stored ownership does not match the item tree for table '"
+                                + tbl.name() + "'.");
+                    }
+                }
+            }
+        }
+        if (!expected.isEmpty()) {
+            throw new IllegalStateException("Missing item tree row in table '" + tbl.name() + "'.");
+        }
+    }
+
     //  ● Item posting
     /** Records assignments made by posting so a rollback can retain the caller's edits. */
     private static final class ItemChanges {
@@ -346,8 +466,10 @@ public class TableSet {
     private void postItem(SqlTransactionContext context, ItemChanges changes) throws SQLException {
         var tables = tblItem.getTreeAsFlatList();
         checkItemSaveTables(tables);
+        var required = checkItemRelations(tables);
         var item = tblItem.rows().getFirst();
         boolean versionOnly = prepareRowVersion(context, item, changes);
+        checkStoredOwnership(context, tables, required);
         for (var tbl : getDeleteOrder(tables)) {
             postDeletes(context, tbl, tbl.deletedRows());
         }

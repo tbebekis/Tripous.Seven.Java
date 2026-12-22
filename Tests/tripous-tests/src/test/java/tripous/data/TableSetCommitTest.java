@@ -245,6 +245,109 @@ class TableSetCommitTest {
         }
     }
 
+    //  ● Item ownership
+    /** Missing and duplicate keys include deleted rows and must fail before advancing the version. */
+    @Test
+    void checksAllDetailKeys() throws SQLException {
+        var item = insert();
+        save(false);
+        var version = item.get("Version");
+        tblLine.loadRow(10, 1, "Deleted").remove();
+        tblLine.loadRow(10, 1, "Duplicate");
+        assertInvalidTree("duplicate key");
+        tblLine.clearAll();
+        tblLine.loadRow(null, 1, "Missing");
+        assertInvalidTree("Missing");
+        assertEquals(version, store.stringResult("select Version from Item"));
+    }
+    /** A live child cannot reference a deleted or absent parent, nor an existing child a new parent. */
+    @Test
+    void checksParentStates() {
+        insert();
+        tblLine.loadRow(7, -1, "Existing");
+        assertInvalidTree("Invalid parent");
+        set.processEmpty();
+        tblItem.loadRow(1, "Item", UUID.randomUUID().toString());
+        var line = tblLine.loadRow(10, 1, "Line");
+        tblPart.loadRow(20, 10, "Child");
+        line.remove();
+        assertInvalidTree("Invalid parent");
+        tblLine.clearAll();
+        tblLine.loadRow(11, 99, "Orphan");
+        assertInvalidTree("Invalid parent");
+    }
+    /** An ownership failure must undo the tentative version but retain the detail edit. */
+    @Test
+    void restoresVersionOnMissingOrForeignDetail() throws SQLException {
+        var item = insert();
+        save(false);
+        var previous = item.get("Version");
+        var line = tblLine.loadRow(21, 1, "Original");
+        line.set("Name", "Pending");
+        assertInvalidTree("Missing item tree row");
+        store.execSql("insert into Item values(2,'Other','other')");
+        store.execSql("insert into Line values(21,2,'Other line')");
+        assertInvalidTree("ownership");
+        assertEquals(previous, item.get("Version"));
+        assertEquals(previous, store.stringResult("select Version from Item where Id=1"));
+        assertEquals(DataRowState.Unchanged, item.state());
+        assertEquals(DataRowState.Modified, line.state());
+        assertEquals("Pending", line.get("Name"));
+        assertEquals("Other line", store.stringResult("select Name from Line where Id=21"));
+    }
+    /** A deleted row uses its original parent even if the last edited link was invalid. */
+    @Test
+    void deletesUsingStoredLink() throws SQLException {
+        insert();
+        tblLine.addNewRow().set("Name", "First");
+        save(false);
+        var line = tblLine.rows().getFirst();
+        line.set("ParentId", 99);
+        line.remove();
+        save(false);
+        assertEquals(0, store.integerResult("select count(*) from Line", -1));
+    }
+    /** Checks the stored master link as well as the child link for relations using a non-key column. */
+    @Test
+    void checksNonKeyRelations() throws SQLException {
+        store.execSql("create table Branch(Id integer primary key, ParentId integer, RefCode text)");
+        store.execSql("create table Leaf(Id integer primary key, BranchCode text, Qty integer)");
+        insert();
+        save(false);
+        store.execSql("insert into Branch values(10,1,'A')");
+        store.execSql("insert into Leaf values(20,'B',1)");
+        try (var tblBranch = new MemTable("Branch"); var tblLeaf = new MemTable("Leaf")) {
+            tblBranch.addColumn(new DataColumn<>("Id", Integer.class));
+            tblBranch.addColumn(new DataColumn<>("ParentId", Integer.class));
+            tblBranch.addColumn(new DataColumn<>("RefCode", String.class));
+            tblLeaf.addColumn(new DataColumn<>("Id", Integer.class));
+            tblLeaf.addColumn(new DataColumn<>("BranchCode", String.class));
+            tblLeaf.addColumn(new DataColumn<>("Qty", Integer.class));
+            tblItem.details().add(tblBranch, tblItem.findColumn("Id"), tblBranch.findColumn("ParentId"));
+            tblBranch.details().add(tblLeaf, tblBranch.findColumn("RefCode"), tblLeaf.findColumn("BranchCode"));
+            tblLeaf.sqls().setUpdateRowSql("update Leaf set Qty=:Qty where Id=:Id");
+            tblBranch.loadRow(10, 1, "B");
+            tblLeaf.loadRow(20, "B", 1).set("Qty", 2);
+            assertInvalidTree("ownership");
+            tblBranch.loadRow(11, 1, "B");
+            assertInvalidTree("Ambiguous parent");
+            tblBranch.clearAll();
+            tblBranch.loadRow(10, 1, "A");
+            tblLeaf.loadRow(20, "A", 1).set("Qty", 2);
+            assertInvalidTree("ownership");
+            store.execSql("update Leaf set BranchCode='A'");
+            save(false);
+            assertEquals(2, store.integerResult("select Qty from Leaf", -1));
+        }
+    }
+    /** Distinguishes ownership failures from version conflicts and SQL errors. */
+    private void assertInvalidTree(String message) {
+        var result = set.commit(false);
+        assertEquals(TableSetResultStatus.CommitFailed, result.status());
+        var failure = assertInstanceOf(IllegalStateException.class, result.exception());
+        assertTrue(failure.getMessage().contains(message), failure::getMessage);
+    }
+
     //  ● Optimistic concurrency
     /** Even an unchanged commit advances the version and invalidates a second reader. */
     @Test
