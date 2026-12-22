@@ -1610,6 +1610,16 @@ use a half-open interval such as `Stamp >= #2026-12-01# AND Stamp < #2027-01-01#
 
 ### Numeric and logical evaluation
 
+Expressions read `Byte` and `Short` columns as signed `Integer` operands.
+The original values and column types stay unchanged.
+
+An integer literal uses `Integer` or `Long` when its magnitude fits.
+Larger magnitudes use `BigDecimal` because the parser applies a leading
+minus sign separately. For example, `[K] = -9223372036854775808` matches
+`Long.MIN_VALUE` and excludes its neighbor. Use integer literals for exact
+key comparisons. An exponent or an explicit `Double` operand introduces
+floating-point arithmetic.
+
 Numeric promotion follows `Integer`, `Long`, `BigDecimal`, then `Double`.
 Integer division produces a `Double`. Remainder requires integer operands.
 Conversion to integral columns rounds ties to the nearest even integer and

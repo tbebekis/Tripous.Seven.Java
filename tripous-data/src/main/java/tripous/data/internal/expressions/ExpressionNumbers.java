@@ -15,18 +15,25 @@ import static tripous.data.internal.expressions.ExpressionTokenKind.*;
 
 /** Checked arithmetic and common numeric promotion for expressions. */
 final class ExpressionNumbers {
+    private static final BigDecimal maxLong = BigDecimal.valueOf(Long.MAX_VALUE);
+
     //  ● Private methods
-    /** Preserves the narrowest supported integer type before falling back to Double. */
+    /** Preserves the unsigned magnitude until unary minus can produce Long.MIN_VALUE exactly. */
     private static Number integerLiteral(String text) {
-        try {
-            long value = Long.parseLong(text);
-            if (value <= Integer.MAX_VALUE) {
-                return (int) value;
+        long value;
+        if (text.length() < maxLong.precision()) {
+            value = Long.parseLong(text);
+        } else {
+            var magnitude = new BigDecimal(text);
+            if (magnitude.compareTo(maxLong) > 0) {
+                return magnitude;
             }
-            return value;
-        } catch (NumberFormatException ex) {
-            return finite(Double.parseDouble(text));
+            value = magnitude.longValueExact();
         }
+        if (value <= Integer.MAX_VALUE) {
+            return (int) value;
+        }
+        return value;
     }
     /** Applies a checked 32-bit operation. Integer division is promoted before dispatch. */
     private static int integers(ExpressionTokenKind op, int a, int b) {

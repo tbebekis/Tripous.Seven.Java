@@ -247,12 +247,15 @@ final class ExpressionEvaluator {
                 case ConstantNode value -> literal(value.token());
                 case DateNode date -> date.value();
                 case PredicateNode test -> chain(test);
+                // Promote narrow columns once at the read boundary, including direct flag conditions.
                 case ColumnNode column -> {
                     Object value = readColumn.apply(column);
-                    if (value instanceof Double d) {
-                        ExpressionNumbers.finite(d);
-                    }
-                    yield value;
+                    yield switch (value) {
+                        case Byte b -> b.intValue();
+                        case Short s -> s.intValue();
+                        case Double d -> ExpressionNumbers.finite(d);
+                        case null, default -> value;
+                    };
                 }
                 case UnaryNode sign -> unary(sign, evaluate(sign.operand()));
                 case BinaryNode binary -> chain(binary);
