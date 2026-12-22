@@ -1,0 +1,34 @@
+[
+  {
+    "DisplayLabels": {
+      "Active": "Is active"
+    },
+    "ColumnTypes": {
+      "Active": "Boolean",
+      "Name": "Text, Lookup",
+      "Code": "None"
+    },
+    "UseFilters": true,
+    "FilterDefs": [
+      {
+        "FieldName": "Active",
+        "FilterDataType": "Boolean",
+        "BoolOp": "And",
+        "ConditionOp": "Equal",
+        "Name": "Enabled",
+        "TitleKey": "Enabled"
+      }
+    ],
+    "SqlText": "select Name, Active from Customer",
+    "Name": "Customers",
+    "TitleKey": "Customer list"
+  },
+  {
+    "DisplayLabels": {},
+    "ColumnTypes": {},
+    "UseFilters": false,
+    "FilterDefs": [],
+    "Name": "Country",
+    "TitleKey": "Country"
+  }
+]

@@ -336,6 +336,48 @@ Call `checkDescriptor()` to require both SELECT and FROM.
 the composed statement as `Text` alongside the descriptor identity. Parsing
 that text restores the combined condition in `where()` and clears `whereUser()`.
 
+## Registering named SELECT statements
+
+`SelectDefs` holds named queries in registration order. A `SelectDef` describes
+the query, presentation of its output columns and filters available to callers.
+
+```java
+var selects = new SelectDefs();
+var customers = selects.add("DEFAULT",
+        "select Id, Name, Active as IsActive from Customer", "Customers");
+customers.displayLabels().put("Name", "Customer name");
+customers.setColumnType("IsActive", DataColumnType.Boolean);
+customers.columnTypes().put("Name", EnumSet.of(DataColumnType.Text, DataColumnType.Lookup));
+customers.addFilter("CustomerName", "Name").setConditionOp(ConditionOp.Contains);
+customers.addFilter("Enabled", "IsActive", DataFieldType.Boolean);
+selects.checkDescriptors();
+customers.validateBooleanFilterTypes(store);
+```
+
+Look up a query with `selects.get("default")`. Query names and output map
+keys ignore case and retain their original spelling. Both maps are live.
+`setColumnType` replaces a column's presentation flags with a single flag.
+Use `DataColumnType.none()` for an explicit empty set. JSON represents the
+flags as C# names such as `"Text, Lookup"` or `"None"`.
+
+Descriptor validation checks names and filter definitions in memory. SQL
+may be absent when a consumer supplies it later. The separate Boolean check
+requires an integer result column for each Boolean filter. It uses the output
+alias and skips metadata access when there are no Boolean filters. Passing a
+`FieldDef` to `addFilter` carries over its title key and logical Boolean flag.
+
+`defineFilters(store)` returns a new list of suggestions using the Avalon
+output names Code, Name, Description, LastName, FirstName, Product, Customer,
+Country, City, Date, Amount and Price. Name comes first, followed by the other
+matches in alphabetical order. Unknown types, blobs and strings longer than
+256 characters are excluded. Use distinct aliases for matching columns.
+Integer columns alone do not imply Boolean filters.
+
+For parameterized queries use `defineFilters(store, params)` and
+`validateBooleanFilterTypes(store, filters, params)`. Pass null for
+`filters` to check the registered filters. Keep search values in a separate
+collection for each request so the shared definitions stay unchanged.
+
 ## Declaring SQL filters
 
 Use the filter name for lookup and the field name for the SELECT output column.
