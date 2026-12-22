@@ -110,6 +110,11 @@ public class DataModuleJsonTest {
             assertThrows(NumberFormatException.class, () -> module.jsonGetFactBoxes("2147483648"));
             assertNull(module.lastTableSetResult());
             assertThrows(NumberFormatException.class, () -> module.jsonDelete("42.5"));
+            String version = UUID.randomUUID().toString();
+            assertThrows(IllegalArgumentException.class, () -> module.jsonDelete(" ", version));
+            assertThrows(NumberFormatException.class, () -> module.jsonDelete("42.5", version));
+            assertThrows(IllegalStateException.class, () -> module.jsonDelete("42", version));
+            assertNull(module.lastTableSetResult());
             assertEquals(42, module.id());
             assertEquals(42, summary(module, "42").get("Key"));
         }
@@ -141,6 +146,35 @@ public class DataModuleJsonTest {
             module.cancel();
             module.jsonDelete("1");
             assertEquals("C1", module.lastDeletedId());
+        }
+    }
+    /** Both adapters dispatch to the versioned overload and preserve the original version. */
+    @Test
+    void dispatchesVersionedDelete() throws SQLException {
+        definition.table().addIntegerId();
+        seed("integer", "42");
+        String version = UUID.randomUUID().toString();
+        try (var module = new DataModule() {
+            private int calls;
+
+            //  ● Delete overrides
+            /** Detects any loss of the version in the adapters. */
+            @Override
+            public void delete(Object rowId) {
+                fail("The expected version was discarded.");
+            }
+            /** Checks that JSON text IDs are converted before dispatch. */
+            @Override
+            public void delete(Object rowId, String expectedRowVersion) {
+                assertEquals(42, rowId);
+                assertEquals(version, expectedRowVersion);
+                calls++;
+            }
+        }) {
+            module.initialize(definition);
+            module.jsonDelete("42", version);
+            module.deleteAsync(42, version).toCompletableFuture().join();
+            assertEquals(2, module.calls);
         }
     }
     /** A SQL failure must retain its status instead of becoming a missing-item exception. */

@@ -186,6 +186,9 @@ class IDataModuleTest {
         try (var source = new Source()) {
             IDataModule module = source;
             assertThrows(SQLException.class, () -> module.getListFilterDefinitions(new SelectDef()));
+            var versioned = module.deleteAsync(1L, "01a168cb-0892-4c7a-90cf-768761dbcb78").toCompletableFuture();
+            assertInstanceOf(UnsupportedOperationException.class,
+                    assertThrows(CompletionException.class, versioned::join).getCause());
             var result = module.deleteAsync(1L).toCompletableFuture();
             var error = assertThrows(CompletionException.class, result::join);
             assertInstanceOf(SQLException.class, error.getCause());

@@ -10,6 +10,7 @@ package tripous.data;
 
 import java.sql.SQLException;
 import java.util.NoSuchElementException;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 
 /**
@@ -48,6 +49,11 @@ public interface IDataModule {
     CompletionStage<DataRow> addDetailAsync(MemTable tbl);
     /** Deletes the item identified by the given key. */
     CompletionStage<Void> deleteAsync(Object rowId);
+    /** Deletes only a matching version. Sources without this capability must fail the request. */
+    default CompletionStage<Void> deleteAsync(Object rowId, String expectedRowVersion) {
+        return CompletableFuture.failedFuture(
+                new UnsupportedOperationException("This data source does not support versioned deletes."));
+    }
     /** Loads the item identified by the given key for editing. */
     CompletionStage<Void> editAsync(Object rowId);
     /** Saves the current item and its detail changes. */

@@ -431,6 +431,22 @@ and `AfterCommitFailed` update `lastDeletedId()`. Only success calls
 `deleted(rowId)`. Loading and deleting share one transaction. This
 overload does not compare the version previously seen by the caller.
 
+Use `delete(rowId, expectedRowVersion)` to check the version the user saw.
+A stale version raises `RowVersionConflictException` and leaves the tree
+intact. The same overloads are available on `deleteAsync` and `jsonDelete`.
+An explicitly supplied version must be a valid 36-character UUID, even
+when version checking is optional. An `IDataModule` implementation without
+version support returns a failed stage for the two-argument call.
+
+`ModuleDef.setRequireRowVersionOnDelete(true)` requires a configured
+`rowVersionFieldName` and rejects deletion by ID alone before application
+hooks run. The default is false. The server enforces the module definition
+and publishes `RowVersionFieldName` and `RequireRowVersionOnDelete` in
+`JsonDataModule`. When the version is required, include its field in the
+handwritten list SELECT. Capture the version from the selected row before
+confirmation and pass it with the delete request. Fetching a new version
+would miss changes since the list was loaded.
+
 ## Capturing a DataModule as JSON
 
 Create a packet from an initialized module to capture the list, item tables,
@@ -480,8 +496,9 @@ try (var module = definition.create()) {
   `NoSuchElementException`.
 - `jsonGetFactBoxes(id)` loads the requested item first. A null or blank ID
   uses the current context, including pending edits.
-- `jsonDelete(id)` deletes through the normal item workflow. Repeating the
-  deletion leaves a `NotFound` status in `lastTableSetResult()`.
+- `jsonDelete(id)` and `jsonDelete(id, expectedRowVersion)` follow the module
+  deletion policy. Repeating a successful request leaves a `NotFound`
+  status in `lastTableSetResult()`.
 
 Edit and delete require a nonblank ID. The protected `jsonConvertRowId(id)`
 hook parses integer keys at the declared width and preserves string keys
@@ -1522,7 +1539,7 @@ The standard `mvn verify` does not require a display.
 
 `DataModuleSchemaTest.completesAndLoadsStocks`,
 `DataModuleListTest.selectsAndSavesList`,
-`DataModuleItemTest.loadsAndDeletesTree`,
+`DataModuleItemTest.loadsAndDeletesTree`, `DataModuleDeleteTest.deletesByVersion`,
 `DataModuleCommitTest.commitsTree`, `CodeProviderCommitTest.reservesCodes`
 and `DataModuleBatchTest.postsGroups` always run on SQLite.
 To exercise an external provider, set a dedicated writable test connection

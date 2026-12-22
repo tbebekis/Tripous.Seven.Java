@@ -23,6 +23,8 @@ public class JsonDataModule {
     private boolean isSingleSelect;
     private boolean useFilters = true;
     private List<String> securityLevel = new ArrayList<>();
+    private String rowVersionFieldName;
+    private boolean requireRowVersionOnDelete;
     private String itemCaptionField;
     private String name;
     private String title;
@@ -59,6 +61,8 @@ public class JsonDataModule {
                 securityLevel.add(level.name());
             }
         }
+        rowVersionFieldName = definition.rowVersionFieldName();
+        requireRowVersionOnDelete = definition.requireRowVersionOnDelete();
         itemCaptionField = definition.itemCaptionField();
         definition.detailOrder().forEach((key, order) ->
                 detailOrder.put(key, order == null ? new ArrayList<>() : new ArrayList<>(order)));
@@ -123,6 +127,22 @@ public class JsonDataModule {
     /** Sets the names of the required access levels. */
     public void setSecurityLevel(List<String> value) {
         securityLevel = value;
+    }
+    /** Returns the list field containing the version seen by the client. */
+    public String rowVersionFieldName() {
+        return rowVersionFieldName;
+    }
+    /** Sets the name of the version field in this packet. */
+    public void setRowVersionFieldName(String value) {
+        rowVersionFieldName = value;
+    }
+    /** Returns whether the server requires a version for deletion. */
+    public boolean requireRowVersionOnDelete() {
+        return requireRowVersionOnDelete;
+    }
+    /** Sets the advertised deletion policy in this packet. */
+    public void setRequireRowVersionOnDelete(boolean value) {
+        requireRowVersionOnDelete = value;
     }
     /** Returns the item caption field. */
     public String itemCaptionField() {

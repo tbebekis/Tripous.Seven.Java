@@ -329,6 +329,27 @@ public class DataModule implements IDataModule, AutoCloseable {
             default -> throw new TripousRuntimeException(result.exception());
         }
     }
+    /** Runs the common hooks and records confirmed deletions even if a later callback fails. */
+    private void deleteItem(Object rowId, String expectedRowVersion) throws SQLException {
+        checkCanDelete(rowId);
+        deletingCount++;
+        try {
+            deleting(rowId);
+            setState(DataMode.None);
+            var result = expectedRowVersion == null
+                    ? tableSet.delete(rowId) : tableSet.delete(rowId, expectedRowVersion);
+            if (result.status() == TableSetResultStatus.Success
+                    || result.status() == TableSetResultStatus.AfterCommitFailed) {
+                setLastDeletedId(rowId);
+            }
+            checkTableSetResult(result);
+            if (result.status() == TableSetResultStatus.Success) {
+                deleted(rowId);
+            }
+        } finally {
+            deletingCount--;
+        }
+    }
     /** Checks the selected parent before creating a detail row for a local or JSON request. */
     private DataRow addDetailRow(MemTable tbl) {
         if (!canAddDetailLine(tbl)) {
@@ -619,6 +640,14 @@ public class DataModule implements IDataModule, AutoCloseable {
             return null;
         });
     }
+    /** Deletes through the version-aware local operation. */
+    @Override
+    public final CompletionStage<Void> deleteAsync(Object rowId, String expectedRowVersion) {
+        return completeLocal(() -> {
+            delete(rowId, expectedRowVersion);
+            return null;
+        });
+    }
     /** Completes normally for invalid or missing keys. Inspect lastTableSetResult for the status. */
     @Override
     public final CompletionStage<Void> editAsync(Object rowId) {
@@ -843,26 +872,19 @@ public class DataModule implements IDataModule, AutoCloseable {
             editingCount--;
         }
     }
-    /** Deletes the requested tree and records a confirmed deletion even if a later callback fails. */
+    /** Deletes the current stored item if the module permits deletion without a version. */
     public void delete(Object rowId) throws SQLException {
         lastTableSetResult = null;
-        checkCanDelete(rowId);
-        deletingCount++;
-        try {
-            deleting(rowId);
-            setState(DataMode.None);
-            var result = tableSet.delete(rowId);
-            if (result.status() == TableSetResultStatus.Success
-                    || result.status() == TableSetResultStatus.AfterCommitFailed) {
-                setLastDeletedId(rowId);
-            }
-            checkTableSetResult(result);
-            if (result.status() == TableSetResultStatus.Success) {
-                deleted(rowId);
-            }
-        } finally {
-            deletingCount--;
+        if (moduleDef != null && moduleDef.requireRowVersionOnDelete()) {
+            throw new IllegalStateException("This module requires an expected row version for deletion.");
         }
+        deleteItem(rowId, null);
+    }
+    /** Deletes only if the supplied version matches the stored row. */
+    public void delete(Object rowId, String expectedRowVersion) throws SQLException {
+        lastTableSetResult = null;
+        tableSet.checkDeleteVersion(expectedRowVersion);
+        deleteItem(rowId, expectedRowVersion);
     }
     /**
      * Saves the item tree and returns its key, optionally reloading it from the database.
@@ -974,6 +996,12 @@ public class DataModule implements IDataModule, AutoCloseable {
         lastTableSetResult = null;
         checkJsonId(id);
         delete(jsonConvertRowId(id));
+    }
+    /** Deletes by text ID using the version supplied by the client. */
+    public void jsonDelete(String id, String expectedRowVersion) throws SQLException {
+        lastTableSetResult = null;
+        checkJsonId(id);
+        delete(jsonConvertRowId(id), expectedRowVersion);
     }
 
     //  ● JSON item reconstruction

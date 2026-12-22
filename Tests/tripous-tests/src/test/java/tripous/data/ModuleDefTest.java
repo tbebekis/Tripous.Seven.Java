@@ -14,6 +14,7 @@ import tripous.Json;
 import tripous.UserContext;
 import tripous.UserLevel;
 
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -34,6 +35,29 @@ class ModuleDefTest {
     /** Builds a user with only the supplied levels. */
     private static AppUser user(UserLevel level, UserLevel... other) {
         return AppUser.builder().userLevel(EnumSet.of(level, other)).build();
+    }
+
+    //  ● Delete policy
+    /** A mandatory version needs a field and survives cloning and JSON transfer. */
+    @Test
+    void requiresVersionFieldForDelete() {
+        var definition = module();
+        assertFalse(definition.requireRowVersionOnDelete());
+        var changes = new ArrayList<String>();
+        definition.addPropertyChangedListener(event -> changes.add(event.propertyName()));
+        assertSame(definition, definition.setRequireRowVersionOnDelete(true));
+        definition.setRequireRowVersionOnDelete(true);
+        assertEquals(List.of("requireRowVersionOnDelete"), changes);
+        assertThrows(IllegalStateException.class, definition::checkDescriptor);
+        definition.setRowVersionFieldName(" ");
+        assertThrows(IllegalStateException.class, definition::checkDescriptor);
+        definition.table().addString("Stamp", 36);
+        definition.setRowVersionFieldName("Stamp");
+        definition.checkDescriptor();
+        for (var copy : List.of(definition.clone(), Json.deserialize(Json.serialize(definition), ModuleDef.class))) {
+            assertTrue(copy.requireRowVersionOnDelete());
+            assertEquals("Stamp", copy.rowVersionFieldName());
+        }
     }
 
     //  ● Defaults

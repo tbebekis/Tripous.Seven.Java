@@ -44,6 +44,7 @@ public class ModuleDef extends BaseDef {
     private String description;
     private String itemCaptionField;
     private String rowVersionFieldName;
+    private boolean requireRowVersionOnDelete;
     private String codeProvider;
     private String codeFieldName;
     private boolean isSingleSelect;
@@ -112,6 +113,9 @@ public class ModuleDef extends BaseDef {
         selectList.checkDescriptors();
         stocks.checkDescriptors();
         factBoxes.checkDescriptors();
+        if (requireRowVersionOnDelete && blank(rowVersionFieldName)) {
+            throw new IllegalStateException("RequireRowVersionOnDelete requires RowVersionFieldName.");
+        }
         if (!blank(rowVersionFieldName)) {
             var field = checkGeneratedField(rowVersionFieldName, "Row version");
             if (field.maxLength() != -1 && field.maxLength() < 36) {
@@ -363,6 +367,18 @@ public class ModuleDef extends BaseDef {
         if (!Objects.equals(rowVersionFieldName, value)) {
             rowVersionFieldName = value;
             notifyPropertyChanged("rowVersionFieldName");
+        }
+        return this;
+    }
+    /** Returns whether the caller must supply the version seen before deletion. */
+    public boolean requireRowVersionOnDelete() {
+        return requireRowVersionOnDelete;
+    }
+    /** Requires an expected version on every module deletion when enabled. */
+    public ModuleDef setRequireRowVersionOnDelete(boolean value) {
+        if (requireRowVersionOnDelete != value) {
+            requireRowVersionOnDelete = value;
+            notifyPropertyChanged("requireRowVersionOnDelete");
         }
         return this;
     }
