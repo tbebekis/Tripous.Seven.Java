@@ -328,6 +328,42 @@ edits. Both operations preserve item edits. Selection and saving clear
 before propagating its exception. An `AfterCommitFailed` result means the
 database already committed the changes. Cancellation preserves the result.
 
+## Selecting a list with JSON filters
+
+Declare each client filter on the registered SELECT. For example, a query
+named `ByCustomer` that projects a column named `Customer` can expose the
+filter `select.addFilter("Search", "Customer")`. On an initialized module,
+request the list with the filter name and its operand.
+
+```java
+var search = new JsonSelectFilter();
+search.setName("Search");
+search.setConditionOp("Contains");
+search.setValue("Smith");
+var filters = new JsonSelectFilters();
+filters.add(search);
+
+var result = module.jsonSelectList("ByCustomer", filters);
+String selectedName = result.selectedName();
+JsonDataTable packet = result.table();
+```
+
+A blank SELECT name picks the first declaration. The result retains the
+registered name, display labels and column types. A filter may specify a
+matching SELECT name. Only declared filters are accepted. The server supplies
+the SQL field name and logical type, and binds values as parameters.
+
+An omitted connector means `And`. Repeated names and `Or` are supported.
+An omitted comparison uses the declaration's condition. Boolean fields
+accept equality. String fields accept equality, contains, starts with and
+ends with. Numeric and date fields accept equality, inclusive lower and upper
+bounds and `Between`. A null operand or incomplete range omits the predicate.
+The list row limit applies after filtering and ordering.
+
+Override `buildListSelectSql()` to supply a custom `FilteredSql` with its
+bindings. An unchanged statement with no bindings goes through
+`listSelect(SelectDef)`. Other statements use `listSelect(String, SqlParams)`.
+
 ## Editing an item with DataModule
 
 `insert()` prepares a new root row in memory. Override `setDefaultValues()`

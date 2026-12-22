@@ -12,6 +12,7 @@ import tripous.ExecTime;
 import tripous.TripousRuntimeException;
 import tripous.UserContext;
 
+import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -28,6 +29,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
+import java.util.function.ToIntFunction;
 
 /** Owns the list, item tree and independent stock tables for one editing session. */
 public class DataModule implements IDataModule, AutoCloseable {
@@ -227,7 +229,42 @@ public class DataModule implements IDataModule, AutoCloseable {
 
     //  ● List query preparation
     /** Keeps generated placeholders together with their values. */
-    private record FilteredSql(String sqlText, SqlParams params) {
+    protected record FilteredSql(String sqlText, SqlParams params) {
+        //  ● Construction
+        /** Allows application subclasses in other packages to supply their query and bindings. */
+        public FilteredSql {
+            Objects.requireNonNull(sqlText, "sqlText");
+            Objects.requireNonNull(params, "params");
+        }
+    }
+
+    /** Resolves a case-insensitive operator name or its numeric C# code. */
+    private static <T extends Enum<T>> T filterOperator(String text, T fallback, T[] operators, ToIntFunction<T> code) {
+        if (text == null || text.isBlank()) {
+            return fallback;
+        }
+        String token = text.strip();
+        for (var operator : operators) {
+            if (operator.name().equalsIgnoreCase(token) || Integer.toString(code.applyAsInt(operator)).equals(token)) {
+                return operator;
+            }
+        }
+        throw new IllegalArgumentException("Invalid filter operator: " + text);
+    }
+    /** Reads exact decimal operands independently of the application locale. */
+    private static BigDecimal filterNumber(Object value) {
+        return value instanceof BigDecimal decimal ? decimal : new BigDecimal(value.toString().strip());
+    }
+    /** Accepts a calendar date or an ISO local timestamp supplied by a client. */
+    private static LocalDateTime filterDateTime(Object value) {
+        if (value instanceof LocalDateTime stamp) {
+            return stamp;
+        }
+        if (value instanceof LocalDate date) {
+            return date.atStartOfDay();
+        }
+        String text = value.toString().strip().replace(' ', 'T');
+        return text.contains("T") ? LocalDateTime.parse(text) : LocalDate.parse(text).atStartOfDay();
     }
     /** Validates the original outer limit before wrapping the SELECT for filtering. */
     private FilteredSql buildFilteredListSql(String sqlText, SqlFilterDefs filters) {
@@ -898,6 +935,125 @@ public class DataModule implements IDataModule, AutoCloseable {
         lastTableSetResult = null;
         checkJsonId(id);
         delete(jsonConvertRowId(id));
+    }
+
+    //  ● JSON list filters
+    /** Converts an operand according to the registered logical type. */
+    protected Object convertSelectFilterValue(Object value, DataFieldType dataType) {
+        if (value == null) {
+            return null;
+        }
+        return switch (dataType) {
+            case String -> value instanceof Boolean flag ? (flag ? "True" : "False") : value.toString();
+            case Integer -> filterNumber(value).intValueExact();
+            case Int64 -> filterNumber(value).longValueExact();
+            case Decimal, Decimal_ -> filterNumber(value);
+            case Double -> {
+                double number = filterNumber(value).doubleValue();
+                if (!Double.isFinite(number)) {
+                    throw new IllegalArgumentException("Filter value exceeds the Double range.");
+                }
+                yield number;
+            }
+            case Boolean -> convertSelectFilterBoolean(value);
+            case Date -> filterDateTime(value).toLocalDate();
+            case DateTime -> filterDateTime(value);
+            default -> throw new IllegalArgumentException("Unsupported filter data type: " + dataType);
+        };
+    }
+    /** Normalizes Boolean names and integer flags to the Tripous storage values. */
+    protected int convertSelectFilterBoolean(Object value) {
+        String text = value.toString().strip();
+        if ("true".equalsIgnoreCase(text)) {
+            return 1;
+        }
+        if ("false".equalsIgnoreCase(text)) {
+            return 0;
+        }
+        return filterNumber(value).intValueExact() == 0 ? 0 : 1;
+    }
+    /** Returns the comparisons available to a client for the given field type. */
+    protected EnumSet<ConditionOp> getFilterConditionOps(DataFieldType dataType) {
+        return switch (dataType) {
+            case Boolean -> EnumSet.of(ConditionOp.Equal);
+            case String -> EnumSet.of(ConditionOp.Equal, ConditionOp.Contains, ConditionOp.StartsWith, ConditionOp.EndsWith);
+            case Integer, Int64, Decimal, Decimal_, Double, Date, DateTime ->
+                    EnumSet.of(ConditionOp.Equal, ConditionOp.GreaterOrEqual, ConditionOp.LessOrEqual, ConditionOp.Between);
+            default -> EnumSet.noneOf(ConditionOp.class);
+        };
+    }
+    /** Resolves one declared filter and returns null when a required operand is absent. */
+    protected SqlFilterDef createSelectFilter(SelectDef select, JsonSelectFilter filter) {
+        if (filter == null || filter.name() == null || filter.name().isBlank()) {
+            throw new IllegalArgumentException("A filter name is required.");
+        }
+        if (filter.selectName() != null && !filter.selectName().isBlank()
+                && !filter.selectName().equalsIgnoreCase(select.name())) {
+            throw new IllegalArgumentException("Filter SELECT does not match '" + select.name() + "'.");
+        }
+        var source = select.filterDefs().find(filter.name());
+        if (source == null) {
+            throw new IllegalArgumentException("Unknown filter '" + filter.name() + "' for SELECT '" + select.name() + "'.");
+        }
+        var connector = filterOperator(filter.boolOp(), BoolOp.And, BoolOp.values(), BoolOp::value);
+        if (connector != BoolOp.And && connector != BoolOp.Or) {
+            throw new IllegalArgumentException("Unsupported filter connector: " + connector);
+        }
+        var condition = filterOperator(filter.conditionOp(), source.conditionOp(), ConditionOp.values(), ConditionOp::value);
+        var type = source.filterDataType();
+        if (!getFilterConditionOps(type).contains(condition)) {
+            throw new IllegalArgumentException("Unsupported condition " + condition + " for filter '" + source.name() + "'.");
+        }
+        Object value = convertSelectFilterValue(filter.value(), type);
+        Object value2 = condition == ConditionOp.Between ? convertSelectFilterValue(filter.value2(), type) : null;
+        if (value == null || (condition == ConditionOp.Between && value2 == null)) {
+            return null;
+        }
+        var result = new SqlFilterDef();
+        result.setName(source.name());
+        result.setTitleKey(source.titleKey());
+        return result.setFieldName(source.fieldName()).setFilterDataType(type).setBoolOp(connector)
+                .setConditionOp(condition).setValue(value).setValue2(value2);
+    }
+    /** Collects active predicates in request order, retaining repeated filter names. */
+    protected SqlFilterDefs createSelectFilters(SelectDef select, JsonSelectFilters filters) {
+        var result = new SqlFilterDefs();
+        result.setAllowDuplicateNames(true);
+        if (filters != null) {
+            for (var filter : filters) {
+                var active = createSelectFilter(select, filter);
+                if (active != null) {
+                    result.add(active);
+                }
+            }
+        }
+        return result;
+    }
+    /** Builds a parameterized query from the registered SQL and active filters. */
+    protected FilteredSql buildListSelectSql(SelectDef select, JsonSelectFilters filters) {
+        if (select.sqlText() == null || select.sqlText().isBlank()) {
+            throw new IllegalStateException("List SELECT '" + select.name() + "' has no SQL statement.");
+        }
+        return buildFilteredListSql(select.sqlText(), createSelectFilters(select, filters));
+    }
+
+    //  ● JSON list selection
+    /** Loads an unfiltered list, using the first declared query for a blank name. */
+    public JsonSelectListResult jsonSelectList(String selectName) throws SQLException {
+        return jsonSelectList(selectName, null);
+    }
+    /** Uses the normal list workflow and returns the selected query's presentation metadata. */
+    public JsonSelectListResult jsonSelectList(String selectName, JsonSelectFilters filters) throws SQLException {
+        lastTableSetResult = null;
+        var select = getListSelectDef(selectName);
+        String selectedName = select.name();
+        var query = buildListSelectSql(select, filters);
+        if (query.params().count() == 0 && query.sqlText().equals(select.sqlText())) {
+            listSelect(select);
+        } else {
+            listSelect(query.sqlText(), query.params());
+        }
+        return new JsonSelectListResult(new JsonDataTable(listTable(), null, select), selectedName);
     }
 
     //  ● Batch operations
