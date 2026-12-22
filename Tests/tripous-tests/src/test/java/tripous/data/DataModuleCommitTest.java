@@ -18,6 +18,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import tripous.AppUser;
 import tripous.ExecTime;
 import tripous.Json;
+import tripous.TripousRuntimeException;
 import tripous.UserContext;
 
 import java.nio.file.Path;
@@ -168,6 +169,74 @@ class DataModuleCommitTest {
             assertNull(module.lastCommittedId());
             assertFalse(module.isCommitting());
             assertEquals(DataMode.None, module.state());
+        }
+    }
+    /** Keeps user-facing text separate from the cause and diagnostic context. */
+    @Test
+    void preservesBusinessExceptionDetails() {
+        assertNull(new TripousBusinessException().getMessage());
+        var message = "Enter a document date before saving.";
+        assertEquals(message, new TripousBusinessException(message).getMessage());
+        var cause = new SQLException("Technical details");
+        var error = new TripousBusinessException(message, cause);
+        error.data().put("field", "DocumentDate");
+        var wrapped = TripousRuntimeException.wrap(error);
+        assertSame(error, wrapped);
+        assertEquals(message, wrapped.getMessage());
+        assertSame(cause, wrapped.getCause());
+        assertEquals("DocumentDate", wrapped.data().get("field"));
+    }
+    /** Rejects an edit during validation or after posting and retries the corrected row. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void preservesBusinessFailureAndPendingEdit(boolean afterPost) throws SQLException {
+        var store = createCustomers();
+        var error = new TripousBusinessException("Choose another caption.");
+        try (var module = new DataModule() {
+            private boolean started;
+
+            //  ● Commit hooks
+            /** Applies the rule before the transaction in the validation case. */
+            @Override
+            public void checkCanCommit(boolean reselect) {
+                if (!afterPost && "Pending".equals(currentRow().get("Caption"))) {
+                    throw error;
+                }
+            }
+            /** Applies the same rule after the update in the rollback case. */
+            @Override
+            protected void tableSetTransactionStageCommit(TransactionEventArgs args) {
+                if (args.stage() == TransactionStage.Start) {
+                    started = true;
+                }
+                if (afterPost && args.stage() == TransactionStage.Post && args.execTime() == ExecTime.After
+                        && "Pending".equals(currentRow().get("Caption"))) {
+                    throw error;
+                }
+            }
+        }) {
+            module.initialize(definition);
+            module.insert();
+            module.currentRow().set("Caption", "Saved");
+            var id = module.commit(false);
+            module.started = false;
+            module.currentRow().set("Caption", "Pending");
+            assertSame(error, assertThrows(TripousBusinessException.class, () -> module.commit(false)));
+            assertEquals(afterPost, module.started);
+            if (afterPost) {
+                assertEquals(TableSetResultStatus.CommitFailed, module.lastTableSetResult().status());
+                assertSame(error, module.lastTableSetResult().exception());
+            } else {
+                assertNull(module.lastTableSetResult());
+            }
+            assertFalse(module.isCommitting());
+            assertTrue(module.hasChanges());
+            assertEquals("Pending", module.currentRow().get("Caption"));
+            assertEquals("Saved", store.stringResult("select Caption from Customer"));
+            module.currentRow().set("Caption", "Corrected");
+            assertEquals(id, module.commit(false));
+            assertFalse(module.hasChanges());
+            assertEquals("Corrected", store.stringResult("select Caption from Customer"));
         }
     }
     /** A failure before posting leaves the previous successful key and the pending row intact. */

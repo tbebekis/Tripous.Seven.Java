@@ -768,6 +768,13 @@ immediately. Override `endEdit()` if an application needs to finish other
 edits before validation. Audit assignments remain in memory if validation
 fails. The default check allows the table set to validate the item tree.
 
+Throw `TripousBusinessException` from `checkCanCommit(reselect)` when a
+business rule prevents saving. Give the user a message such as
+"Enter a document date before saving." Keep technical details in the cause
+or the inherited `data()` map. The module propagates the same exception
+instance. If a transaction hook throws it after posting and before commit,
+the transaction rolls back and the user can correct the pending edits.
+
 `isCommitting()` becomes true after validation and remains true through
 `committed(reselect, rowId)`. The `committing(reselect)` hook runs before
 the transaction starts. To post related SQL atomically, override
