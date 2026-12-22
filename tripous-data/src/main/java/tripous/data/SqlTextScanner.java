@@ -279,6 +279,19 @@ final class SqlTextScanner {
         String sort = outerOrderBy(sql, tokens, first, from, order, type);
         return sort.isEmpty() ? unchanged : new OrderByResult(sql.substring(0, tokens.get(order).start()) + "\n", sort);
     }
+    /** Returns the outer SELECT offset after any CTEs, or -1 for a table source. */
+    static int outerSelectStart(String source, DbServerType type) {
+        var tokens = outerTokens(source, type);
+        if (tokens.isEmpty() || !(tokens.getFirst().is("select") || tokens.getFirst().is("with"))) {
+            return -1;
+        }
+        for (var token : tokens) {
+            if (token.is("select")) {
+                return token.start();
+            }
+        }
+        throw new IllegalArgumentException("A WITH source requires an outer SELECT.");
+    }
     /** Removes the final terminator and ends any line comment before appending SQL. */
     static String prepareForAppend(String text, DbServerType type) {
         int last = 0;

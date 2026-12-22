@@ -1361,8 +1361,56 @@ selection unless explicitly configured.
 
 The collection accessors such as `resultFields()` return live declarations.
 Methods such as `getSearchFields(true)` and `getListVisibleFields()` return
-independent copies after applying defaults. The locator execution engine is
-scheduled for a later step.
+independent copies after applying defaults.
+
+## Executing a locator
+
+Pass a definition directly or register it and set the locator name in the
+request context. The following search uses the product definition above.
+
+```java
+var request = new LocatorRequest();
+request.setSearchTerm("Coffee");
+request.setSearchField("Name");
+try (var result = Locators.execute(locator, request)) {
+    if (result.hasSingleResult()) {
+        var row = result.table().rows().getFirst();
+        System.out.println(row.get("Name"));
+    } else if (result.hasTooManyResults()) {
+        System.out.println(result.message());
+    }
+}
+```
+
+For a registered locator, use `request.setContext(new LocatorContext("Product"))`
+and call `Locators.execute(request)`. A missing registration returns
+`InvalidContext`. A non-null key takes priority over all text criteria.
+A blank term browses the source. Otherwise the engine trims the term,
+checks the minimum length and searches for literal substrings in the
+declared text fields. Use `setMultiRow(true)` for the multi-row field set.
+A short term or a field outside the allowed text fields returns
+`InvalidRequest`. The database collation determines case sensitivity.
+
+The source can be a table, a SELECT or a WITH query. Use application-defined
+SQL and put user values in the case-insensitive context map. For example,
+a source with `where CompanyId = :CompanyId` reads the value supplied by
+`request.context().params().put("CompanyId", companyId)`. The source must
+apply this restriction itself. The application can set `ConnectionName`
+to choose a registered connection. The default engine reserves
+`TripousLocatorValue` for the key or search pattern. Neither reserved name
+can be used as a parameter in the source SQL or sort expression.
+
+Use `setOrderBy("Name, Id")` for a stable order. The engine includes the key
+in the projection and reads at most one row beyond the configured maximum.
+An overflow returns `TooManyResults` without a partial table. `NoResult`
+includes an empty table. `SingleResult` and `MultipleResults` expose the
+table and its work view. Closing the result releases the table, so apply
+any mapping while the result is open.
+
+Register a public `Locator` subclass with `TypeStore` and set its class name
+on the definition to customize `createStore`, `getSql` or `execute`.
+A custom engine may supply an application-owned object list or explicitly
+report `Error`. The default engine propagates SQL exceptions.
 
 ## Mapping a locator selection
 
@@ -1749,7 +1797,7 @@ The standard `mvn verify` does not require a display.
 `SysAppUserDataModuleTest.updatesProfiles`,
 `DbLogListenerTest.deliversEntries`, `SysLogDataModuleTest.writesAndReadsLog`,
 `SystemDefsTest.runsSystemModules`,
-`SelectViewTest.executesView`, `SelectViewTest.filtersIntegerBooleans`,
+`LocatorTest.executesLocator`, `SelectViewTest.executesView`, `SelectViewTest.filtersIntegerBooleans`,
 `DataModuleSchemaTest.completesAndLoadsStocks`,
 `DataModuleListTest.selectsAndSavesList`,
 `DataModuleItemTest.loadsAndDeletesTree`, `DataModuleDeleteTest.deletesByVersion`,

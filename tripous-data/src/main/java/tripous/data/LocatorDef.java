@@ -13,6 +13,7 @@ import tripous.DefList;
 import tripous.IDef;
 import tripous.JsonIgnore;
 import tripous.JsonProperty;
+import tripous.TypeStore;
 
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -22,6 +23,10 @@ import java.util.StringJoiner;
 
 /** Describes a search source, its available fields and the results presented for selection. */
 public class LocatorDef extends BaseDef {
+    static {
+        TypeStore.register(Locator.class);
+    }
+
     private String className;
     private String source;
     private String keyField;
@@ -186,8 +191,7 @@ public class LocatorDef extends BaseDef {
     //  ● Properties
     /** Returns the locator implementation class. */
     public String className() {
-        // TODO: Use Locator.class.getName() when the runtime locator is available.
-        return className == null || className.isBlank() ? "tripous.data.Locator" : className;
+        return className == null || className.isBlank() ? Locator.class.getName() : className;
     }
     /** Sets the locator implementation class. */
     public LocatorDef setClassName(String value) {
