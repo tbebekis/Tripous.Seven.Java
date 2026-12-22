@@ -75,6 +75,10 @@ public final class DataColumn<T> {
     public Map<String, Object> extendedProperties() {
         return extendedProperties;
     }
+    /** Returns true only when the IsCheckBox extended property is Boolean.TRUE. */
+    public boolean isCheckBox() {
+        return Boolean.TRUE.equals(extendedProperties.get("IsCheckBox"));
+    }
     /** Returns the column name. */
     public String name() {
         return name;

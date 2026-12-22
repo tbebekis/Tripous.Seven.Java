@@ -63,6 +63,35 @@ Exclude protected columns when calling `fromObject()` or `copyFromRow()`
 on an attached row. Loading mode keeps this check active for ordinary edits.
 `rejectChanges()` can still restore the original values.
 
+## Column display metadata
+
+Set `col.extendedProperties().put("IsCheckBox", true)` to request a check
+box. `col.isCheckBox()` reads only this Boolean flag. A renderer can also
+consider the column's Java type and the `DataColumnType.Boolean` flag
+independently. Schema copies retain the setting in a separate metadata map.
+
+`AggregateType` describes a requested column summary. Its `value()` and
+`fromValue(int)` methods map `None`, `Sum`, `Avg`, `Count`, `Min` and `Max`
+to IDs 0 through 5 in that order. The enum performs no calculations.
+
+## Loading dashboard tables
+
+Implement `DashboardBase.load()` to return named tables in display order.
+Use `List.copyOf(tables)` to return an unmodifiable list. If loading fails,
+the implementation closes any tables it has already created. After a
+successful load, the caller owns the tables and closes them after use.
+
+```java
+var tables = dashboard.load();
+try {
+    for (var tbl : tables) {
+        System.out.println(tbl.name() + " (" + tbl.rowCount() + ")");
+    }
+} finally {
+    tables.forEach(DataTable::close);
+}
+```
+
 ## Working with data views
 
 Call `tbl.defaultView()` to share a view between controls. Call
