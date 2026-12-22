@@ -37,6 +37,11 @@ class DbTest {
         assertEquals(DataFieldType.String, DbConfig.defaultPrimaryKeyType());
         assertTrue(DbConfig.guidOids());
         assertEquals(63, DbConfig.generatedIdentifierMaxLength());
+        assertEquals(63, DbConfig.postgreSqlIdentifierMaxBytes());
+        assertEquals(64, DbConfig.mySqlIdentifierMaxCharacters());
+        assertEquals(128, DbConfig.oracleIdentifierMaxBytes());
+        assertEquals(63, DbConfig.firebirdIdentifierMaxCharacters());
+        assertEquals(128, DbConfig.msSqlIdentifierMaxCharacters());
         var settings = Db.settings();
         assertSame(settings, Db.settings());
         assertEquals(400, settings.defaultRowLimit());
@@ -73,6 +78,35 @@ class DbTest {
             }
         } finally {
             DbConfig.setGeneratedIdentifierMaxLength(previous);
+        }
+    }
+    /** Keeps each provider target independent of the shared identifier generator. */
+    @Test
+    void keepsProviderIdentifierLimitsIndependent() {
+        int generated = DbConfig.generatedIdentifierMaxLength();
+        int postgreSql = DbConfig.postgreSqlIdentifierMaxBytes();
+        int mySql = DbConfig.mySqlIdentifierMaxCharacters();
+        int oracle = DbConfig.oracleIdentifierMaxBytes();
+        int firebird = DbConfig.firebirdIdentifierMaxCharacters();
+        int msSql = DbConfig.msSqlIdentifierMaxCharacters();
+        try {
+            DbConfig.setPostgreSqlIdentifierMaxBytes(30);
+            DbConfig.setMySqlIdentifierMaxCharacters(31);
+            DbConfig.setOracleIdentifierMaxBytes(32);
+            DbConfig.setFirebirdIdentifierMaxCharacters(33);
+            DbConfig.setMsSqlIdentifierMaxCharacters(34);
+            assertEquals(30, DbConfig.postgreSqlIdentifierMaxBytes());
+            assertEquals(31, DbConfig.mySqlIdentifierMaxCharacters());
+            assertEquals(32, DbConfig.oracleIdentifierMaxBytes());
+            assertEquals(33, DbConfig.firebirdIdentifierMaxCharacters());
+            assertEquals(34, DbConfig.msSqlIdentifierMaxCharacters());
+            assertEquals(generated, DbConfig.generatedIdentifierMaxLength());
+        } finally {
+            DbConfig.setPostgreSqlIdentifierMaxBytes(postgreSql);
+            DbConfig.setMySqlIdentifierMaxCharacters(mySql);
+            DbConfig.setOracleIdentifierMaxBytes(oracle);
+            DbConfig.setFirebirdIdentifierMaxCharacters(firebird);
+            DbConfig.setMsSqlIdentifierMaxCharacters(msSql);
         }
     }
     /** Editors restore defaults for invalid input and accept both inclusive endpoints. */

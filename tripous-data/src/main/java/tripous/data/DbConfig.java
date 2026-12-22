@@ -18,6 +18,11 @@ public final class DbConfig {
     private static volatile DataFieldType defaultPrimaryKeyType = DataFieldType.String;
     private static volatile boolean allowUpdatingTableSchema;
     private static volatile int generatedIdentifierMaxLength = 63;
+    private static volatile int postgreSqlIdentifierMaxBytes = 63;
+    private static volatile int mySqlIdentifierMaxCharacters = 64;
+    private static volatile int oracleIdentifierMaxBytes = 128;
+    private static volatile int firebirdIdentifierMaxCharacters = 63;
+    private static volatile int msSqlIdentifierMaxCharacters = 128;
     private static volatile String sysAppUserTableName = "SYS_APP_USER";
     private static volatile String sysCompanyTableName = "SYS_COMPANY";
     private static volatile String sysConfigTableName = "SYS_CONFIG";
@@ -92,6 +97,48 @@ public final class DbConfig {
     /** Sets the limit checked when generating an identifier. */
     public static void setGeneratedIdentifierMaxLength(int value) {
         generatedIdentifierMaxLength = value;
+    }
+
+    //  ● Provider identifier limits
+    /** Returns the target PostgreSQL identifier limit in bytes. */
+    public static int postgreSqlIdentifierMaxBytes() {
+        return postgreSqlIdentifierMaxBytes;
+    }
+    /** Sets the target PostgreSQL identifier limit in bytes. */
+    public static void setPostgreSqlIdentifierMaxBytes(int value) {
+        postgreSqlIdentifierMaxBytes = value;
+    }
+    /** Returns the target MySQL identifier limit in characters. */
+    public static int mySqlIdentifierMaxCharacters() {
+        return mySqlIdentifierMaxCharacters;
+    }
+    /** Sets the target MySQL identifier limit in characters. */
+    public static void setMySqlIdentifierMaxCharacters(int value) {
+        mySqlIdentifierMaxCharacters = value;
+    }
+    /** Returns the target Oracle identifier limit in bytes. */
+    public static int oracleIdentifierMaxBytes() {
+        return oracleIdentifierMaxBytes;
+    }
+    /** Sets the target Oracle identifier limit in bytes. */
+    public static void setOracleIdentifierMaxBytes(int value) {
+        oracleIdentifierMaxBytes = value;
+    }
+    /** Returns the target Firebird identifier limit in characters. */
+    public static int firebirdIdentifierMaxCharacters() {
+        return firebirdIdentifierMaxCharacters;
+    }
+    /** Sets the target Firebird identifier limit in characters. */
+    public static void setFirebirdIdentifierMaxCharacters(int value) {
+        firebirdIdentifierMaxCharacters = value;
+    }
+    /** Returns the target SQL Server identifier limit in characters. */
+    public static int msSqlIdentifierMaxCharacters() {
+        return msSqlIdentifierMaxCharacters;
+    }
+    /** Sets the target SQL Server identifier limit in characters. */
+    public static void setMsSqlIdentifierMaxCharacters(int value) {
+        msSqlIdentifierMaxCharacters = value;
     }
 
     //  ● System tables

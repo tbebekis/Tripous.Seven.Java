@@ -49,7 +49,6 @@ public class FieldDef extends BaseDef {
     private String locator;
     private int decimals = -1;
     private String toolTip;
-    // TODO: Add the TableDef owner and resolve implicit join titles as Alias__Name with TableDef.
 
     /** Identifies a projected column used to populate a stored snapshot. */
     record SnapshotSource(String alias, String column) {

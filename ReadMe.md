@@ -993,6 +993,21 @@ Inspect `lastTableSetResult()` if saving throws.
   `Success` and the module remains in edit mode. The database already
   committed the item.
 
+## Identifier limits
+
+`DbConfig.generatedIdentifierMaxLength()` controls the length of generated
+ASCII identifiers and defaults to 63. The following settings record target
+limits independently. Changing them does not affect name generation or
+alter the database.
+
+| DbConfig property | Default |
+|---|---:|
+| `postgreSqlIdentifierMaxBytes()` | 63 bytes |
+| `mySqlIdentifierMaxCharacters()` | 64 characters |
+| `oracleIdentifierMaxBytes()` | 128 bytes |
+| `firebirdIdentifierMaxCharacters()` | 63 characters |
+| `msSqlIdentifierMaxCharacters()` | 128 characters |
+
 ## Completing table definitions from database metadata
 
 `DbConfig.allowUpdatingTableSchema()` defaults to `false`. When enabled,
