@@ -276,6 +276,57 @@ validation to the caller. A mismatched password returns false. Malformed
 Base64 or a nonpositive iteration count raises an exception.
 `SecTest` includes fixed C# fixtures so the Java tests run without .NET.
 
+## Application accounts
+
+Create an `AppUserAccounts` with the connection that owns the installed
+system schema. The service captures `DbConfig.sysAppUserTableName()` and
+the command timeout at construction. Each operation owns its transaction.
+Account commands bypass SQL statement and parameter logging in `SqlStore`.
+
+```java
+var accounts = new AppUserAccounts(Db.getConnectionInfo("Main"));
+var user = accounts.authenticate(userName, password, selectedCulture);
+if (user != null) {
+    var context = new UserContext(user);
+    accounts.changePassword(context, password, newPassword);
+}
+```
+
+During initial setup, `hasUsers()` counts inactive accounts as well.
+`createFirstAdministrator(userName, fullName, password)` checks the empty
+table inside its transaction and creates the initial God account with the
+shared bootstrap ID and culture `en-US`. For later accounts, call
+`createUser(context, userName, fullName, password)` with an active
+administrator or God context. The new user starts at the User level
+and inherits the caller's session culture, defaulting to `en-US` when null.
+
+Authentication returns null for missing or inactive accounts and incorrect
+credentials. The login UPDATE writes only `LastLoginAt`. It rechecks active
+status and compares the stored hash and salt with the values verified
+earlier in the transaction. A zero row count rejects the login. These
+comparisons use the database column collation. Provider errors, including
+transaction conflicts, propagate to the caller.
+
+A blank or omitted login culture selects the stored preference. A supplied
+language applies to this session only. `findActiveProfile(id)` reads the
+current profile without updating login time. Pass the session language to
+`findActiveProfile(id, sessionCultureCode)` to retain it while refreshing
+permissions. Null selects the stored language and an empty string preserves
+a session without a language. An unavailable or inactive account returns null.
+
+`changePassword` checks the current password and guards its update with
+the old hash, salt and active status. `resetPassword(context, userId, newPassword)`
+rechecks administrator permissions in the database and permits an inactive
+target. Only God can reset a God account. Both operations accept an optional
+`IPasswordChangeAction` that receives the active transaction and target ID.
+Use it for related database writes. Let the service commit. Throwing from
+the callback rolls back the password update and related writes together.
+
+Every successful assignment writes a fresh salt, the hash and UTC
+`PasswordChangedAt` together. Authentication leaves this timestamp alone,
+including legacy null values. Edit permanent preferences through
+`SysAppUserDataModule`.
+
 ## Registering system modules
 
 Call the required registration methods once at startup. Each returns a
@@ -1814,7 +1865,7 @@ The standard `mvn verify` does not require a display.
 
 ## Data module and select view integration tests
 
-`SysAppUserDataModuleTest.updatesProfiles`,
+`AppUserAccountsTest.managesAccounts`, `SysAppUserDataModuleTest.updatesProfiles`,
 `DbLogListenerTest.deliversEntries`, `SysLogDataModuleTest.writesAndReadsLog`,
 `SystemDefsTest.runsSystemModules`,
 `LocatorTest.executesLocator`, `SelectViewTest.executesView`, `SelectViewTest.filtersIntegerBooleans`,
