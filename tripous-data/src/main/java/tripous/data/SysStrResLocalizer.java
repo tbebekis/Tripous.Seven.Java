@@ -55,8 +55,7 @@ public class SysStrResLocalizer implements ILocalizer {
                     String code = (String) row.get("Code");
                     String culture = Objects.toString(row.get("CultureName"), "");
                     active.add(new Language(id, code, culture, Sys.toBoolean(row.get("IsDefault"))));
-                    if (english == null && (code.equalsIgnoreCase("en") || culture.equalsIgnoreCase("en")
-                            || culture.regionMatches(true, 0, "en-", 0, 3))) {
+                    if (english == null && ResourceTranslationService.isEnglish(code, culture)) {
                         english = id;
                     }
                 }

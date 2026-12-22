@@ -211,6 +211,34 @@ of effective translations without creating entries. Call `markDirty()`
 on each affected localizer after an external edit. The next lookup reloads
 both tables.
 
+### Editing translations
+
+`ResourceTranslationService.load(store)` returns a `ResourceTranslations`
+table with a read-only `ResKey` and one column per active language.
+Default languages appear first, then languages are ordered by code.
+Each `Lang_1`, `Lang_2` and subsequent column carries `LanguageId` and
+`IsEnglish` in its extended properties. English source columns are
+read-only in the editor. Missing translations remain null so the editor
+can distinguish them from stored text.
+
+Use the language identifier from the column when saving an edited cell.
+
+```java
+String languageId = (String) col.extendedProperties().get("LanguageId");
+String key = (String) row.get("ResKey");
+ResourceTranslationService.save(store, languageId, key, (String) row.get(col.name()));
+```
+
+A null or blank value clears just that translation. An explicit save
+can also supply English source text. If another connection inserts the
+same pair first, the editor rolls back and attempts one update in a new
+transaction. If the pair is missing, the original duplicate is reported.
+
+`ResourceTranslationService.deleteResourceKey(store, key)` removes the key
+from all languages, including inactive ones. Both operations mark the
+current `SysStrResLocalizer` dirty on success. Other instances retain
+their caches until explicitly invalidated.
+
 ## Declaring a module field
 
 `FieldDef` describes a field used by a data module. Use `DataFieldDef` for
