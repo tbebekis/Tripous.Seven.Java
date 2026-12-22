@@ -17,6 +17,7 @@ import java.util.EnumSet;
 
 /** Application-wide registry of declarative data definitions. */
 public final class DataRegistry {
+    private static final DefList<SelectViewDef> selectViews = new DefList<>(SelectViewDef.class);
     private static final DefList<ModuleDef> modules = new DefList<>(ModuleDef.class);
     private static final DefList<ConfigPropertyDef> configProperties = new DefList<>(ConfigPropertyDef.class);
     private static final DefList<CodeProviderDef> codeProviders = new DefList<>(CodeProviderDef.class);
@@ -370,5 +371,113 @@ public final class DataRegistry {
     public static LocatorDef addOrUpdateLocator(String name) {
         checkName(name, "locator");
         return locators.findOrAdd(name);
+    }
+
+    //  ● Select views
+    /** Returns the registered independent queries. */
+    public static DefList<SelectViewDef> selectViews() {
+        return selectViews;
+    }
+    /** Creates a registered view without a user context. */
+    public static SelectView createSelectView(String name) {
+        return selectViews.get(name).create();
+    }
+    /** Creates a registered view for the supplied session or request. */
+    public static SelectView createSelectView(String name, UserContext context) {
+        return selectViews.get(name).create(context);
+    }
+    /** Registers a named independent SELECT. */
+    public static SelectViewDef addSelectView(String name, String sqlText) {
+        return addSelectView(name, sqlText, null);
+    }
+    /** Registers a named independent SELECT. */
+    public static SelectViewDef addSelectView(String name, String sqlText, String titleKey) {
+        return addSelectView(name, sqlText, titleKey, null);
+    }
+    /** Registers a named independent SELECT. */
+    public static SelectViewDef addSelectView(String name, String sqlText, String titleKey,
+            String className) {
+        return addSelectView(name, sqlText, titleKey, className, null);
+    }
+    /** Registers a named independent SELECT. */
+    public static SelectViewDef addSelectView(String name, String sqlText, String titleKey,
+            String className, String connectionName) {
+        return addSelectView(name, sqlText, titleKey, className, connectionName, null);
+    }
+    /** Registers a named independent SELECT. */
+    public static SelectViewDef addSelectView(String name, String sqlText, String titleKey,
+            String className, String connectionName, EnumSet<UserLevel> securityLevel) {
+        checkName(name, "select view");
+        if (sqlText == null || sqlText.isBlank()) {
+            throw new IllegalArgumentException("A select view requires SQL text.");
+        }
+        var view = new SelectViewDef();
+        view.setName(name);
+        view.setTitleKey(titleKey);
+        view.setClassName(className).setConnectionName(connectionName);
+        if (securityLevel != null) {
+            view.setSecurityLevel(securityLevel);
+        }
+        var select = new SelectDef();
+        select.setName(name);
+        select.setSqlText(sqlText);
+        view.setSelect(select);
+        selectViews.add(view);
+        return view;
+    }
+    /** Applies supplied settings while preserving the existing filters. */
+    public static SelectViewDef addOrUpdateSelectView(String name) {
+        return addOrUpdateSelectView(name, null);
+    }
+    /** Applies supplied settings while preserving the existing filters. */
+    public static SelectViewDef addOrUpdateSelectView(String name, String sqlText) {
+        return addOrUpdateSelectView(name, sqlText, null);
+    }
+    /** Applies supplied settings while preserving the existing filters. */
+    public static SelectViewDef addOrUpdateSelectView(String name, String sqlText, String titleKey) {
+        return addOrUpdateSelectView(name, sqlText, titleKey, null);
+    }
+    /** Applies supplied settings while preserving the existing filters. */
+    public static SelectViewDef addOrUpdateSelectView(String name, String sqlText, String titleKey,
+            String className) {
+        return addOrUpdateSelectView(name, sqlText, titleKey, className, null);
+    }
+    /** Applies supplied settings while preserving the existing filters. */
+    public static SelectViewDef addOrUpdateSelectView(String name, String sqlText, String titleKey,
+            String className, String connectionName) {
+        return addOrUpdateSelectView(name, sqlText, titleKey, className, connectionName, null);
+    }
+    /** Applies supplied settings while preserving the existing filters. */
+    public static SelectViewDef addOrUpdateSelectView(String name, String sqlText, String titleKey,
+            String className, String connectionName, EnumSet<UserLevel> securityLevel) {
+        checkName(name, "select view");
+        var view = selectViews.find(name);
+        if (view == null) {
+            return addSelectView(name, sqlText, titleKey, className, connectionName, securityLevel);
+        }
+        if (sqlText != null) {
+            if (sqlText.isBlank()) {
+                throw new IllegalArgumentException("A select view requires SQL text.");
+            }
+            if (view.select() == null) {
+                var select = new SelectDef();
+                select.setName(view.name());
+                view.setSelect(select);
+            }
+            view.select().setSqlText(sqlText);
+        }
+        if (titleKey != null) {
+            view.setTitleKey(titleKey);
+        }
+        if (className != null) {
+            view.setClassName(className);
+        }
+        if (connectionName != null) {
+            view.setConnectionName(connectionName);
+        }
+        if (securityLevel != null) {
+            view.setSecurityLevel(securityLevel);
+        }
+        return view;
     }
 }

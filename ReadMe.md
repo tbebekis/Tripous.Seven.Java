@@ -979,6 +979,41 @@ For parameterized queries use `defineFilters(store, params)` and
 `filters` to check the registered filters. Keep search values in a separate
 collection for each request so the shared definitions stay unchanged.
 
+## Executing a registered SelectView
+
+Register an independent query once during startup. The view checks access
+when created and runs against the configured connection or the default one.
+
+```java
+var viewDef = DataRegistry.addSelectView("CustomersByCity",
+        "select Id, Name, City from Customer order by Name, Id");
+viewDef.setSecurityLevel(UserLevel.User);
+viewDef.select().addFilter("Town", "City");
+
+var view = DataRegistry.createSelectView("CustomersByCity", context);
+try (var tblCustomers = view.execute(Map.of("Town", "Athens"))) {
+    System.out.println(tblCustomers.rowCount());
+}
+```
+
+Use `execute()` for the original SQL or `executeFiltered(JsonSelectFilters)`
+for typed values, operators and ranges. Filters bind in declaration order
+using the registered field names and default connectors. Unknown or repeated
+names fail when filters are enabled. Declare `In` or `Null` explicitly to
+offer those conditions. A range with only one bound fails validation.
+
+On SQLite, give decimal expressions a numeric affinity when comparing
+them with bound decimal parameters. For example, project
+`cast(12.5 as numeric) as Price` instead of a bare numeric literal.
+
+Only limits written into the query apply. A final ORDER BY moves outside
+the filtered query unless it determines which rows an inner limit selects.
+Updating the registration with `addOrUpdateSelectView` preserves its filters.
+
+Register a subclass with `TypeStore` and supply its class name to customize
+`prepareResult`. The view closes the original table on replacement or failure.
+The caller closes the returned table, which carries the view name.
+
 ## Declaring SQL filters
 
 Use the filter name for lookup and the field name for the SELECT output column.
@@ -1535,9 +1570,9 @@ A second window checks that editing a quantity and reverting the edit update
 the calculated total in both a bound text field and a visible grid cell.
 The standard `mvn verify` does not require a display.
 
-## Data module integration tests
+## Data module and select view integration tests
 
-`DataModuleSchemaTest.completesAndLoadsStocks`,
+`SelectViewTest.executesView`, `DataModuleSchemaTest.completesAndLoadsStocks`,
 `DataModuleListTest.selectsAndSavesList`,
 `DataModuleItemTest.loadsAndDeletesTree`, `DataModuleDeleteTest.deletesByVersion`,
 `DataModuleCommitTest.commitsTree`, `CodeProviderCommitTest.reservesCodes`
