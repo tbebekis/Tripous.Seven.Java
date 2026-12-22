@@ -256,6 +256,26 @@ or `addLookupListModuleWithCodeAndIsActive()`. Their `addOrUpdate` variants
 append missing fields and only rewrite the unchanged default query when
 the table name changes. These operations configure descriptors in memory.
 
+## Password interoperability
+
+The core `tripous.Sec` class uses the C# Tripous.Seven account format.
+`createSalt()` returns 16 random bytes in standard Base64. `deriveKey()`
+uses PBKDF2-HMAC-SHA256 and returns 32 bytes. `hashPassword()` encodes
+that key in Base64. Supply the same salt and iteration count to verify it.
+
+```java
+int iterations = 600_000;
+String salt = Sec.createSalt();
+String hash = Sec.hashPassword(password, salt, iterations);
+boolean matches = Sec.verifyPassword(candidate, hash, salt, iterations);
+```
+
+Generate a fresh salt on each password assignment. Keep the password
+text intact, including whitespace. The low-level methods leave account
+validation to the caller. A mismatched password returns false. Malformed
+Base64 or a nonpositive iteration count raises an exception.
+`SecTest` includes fixed C# fixtures so the Java tests run without .NET.
+
 ## Registering system modules
 
 Call the required registration methods once at startup. Each returns a
