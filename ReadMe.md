@@ -163,6 +163,44 @@ name, such as `C__Code` or an explicit alias like `CountryName`. Each table
 has independent bindings. Invalid syntax, unknown columns and circular
 dependencies prevent table creation.
 
+## Registering a module definition
+
+`ModuleDef` describes an item tree, its list queries, independent stock
+queries and access requirements. Register the module once at startup.
+The registry creates the top table and a `DEFAULT` list query using
+`select * from` followed by the module name.
+
+```java
+var orders = DataRegistry.addModule("SalesOrder", "Sales orders");
+orders.table().addStringId();
+orders.table().addString("Name", 96);
+orders.table().addString("RowVersion", 36);
+orders.setRowVersionFieldName("RowVersion");
+orders.setSecurityLevel(UserLevel.User);
+orders.selectList().get("DEFAULT").addFilter("Name");
+orders.updateReferences();
+orders.checkDescriptor();
+```
+
+Call `updateReferences()` after editing the tree or query collections.
+`getTables()` also restores the links and returns the top table followed
+by its details in preorder, excluding joins. JSON loading and cloning
+rebuild these links automatically. Registration permits incomplete
+definitions. Call `checkDescriptor()` after declaring the fields and
+registering any business code provider.
+
+`canAccess(user)` requires every specified flag. Admin includes User,
+User includes Guest, and God bypasses this check. ClientApp and Service
+are independent. An empty set allows access even without a current user.
+The host remains responsible for authentication.
+
+`DataRegistry.addOrUpdateModule()` preserves omitted settings and changes
+the first list query in place when SQL is supplied. Its filters survive.
+For lookup tables, use `addLookupListModule()`, `addLookupListModuleWithCode()`
+or `addLookupListModuleWithCodeAndIsActive()`. Their `addOrUpdate` variants
+append missing fields and only rewrite the unchanged default query when
+the table name changes. These operations configure descriptors in memory.
+
 ## Completing table definitions from database metadata
 
 `DbConfig.allowUpdatingTableSchema()` defaults to `false`. This setting is

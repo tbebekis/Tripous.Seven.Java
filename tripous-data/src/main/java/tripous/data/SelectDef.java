@@ -26,6 +26,7 @@ public class SelectDef extends BaseDef {
     private static final List<String> filterNames = List.of("Code", "Name", "Description", "LastName", "FirstName",
             "Product", "Customer", "Country", "City", "Date", "Amount", "Price");
 
+    private ModuleDef owner;
     private String sqlText;
     private boolean useFilters = true;
     private SqlFilterDefs filterDefs = new SqlFilterDefs();
@@ -49,6 +50,17 @@ public class SelectDef extends BaseDef {
     //  ● Construction
     /** Creates a SELECT with filters enabled and no SQL statement. */
     public SelectDef() {
+    }
+
+    //  ● Module references
+    /** Returns the owning module or null for an independent SELECT. */
+    @JsonIgnore
+    public ModuleDef owner() {
+        return owner;
+    }
+    /** Links a list or stock SELECT to its module. */
+    void setOwner(ModuleDef value) {
+        owner = value;
     }
 
     //  ● Descriptors

@@ -9,9 +9,13 @@
 package tripous.data;
 
 import tripous.DefList;
+import tripous.UserLevel;
+
+import java.util.EnumSet;
 
 /** Application-wide registry of declarative data definitions. */
 public final class DataRegistry {
+    private static final DefList<ModuleDef> modules = new DefList<>(ModuleDef.class);
     private static final DefList<ConfigPropertyDef> configProperties = new DefList<>(ConfigPropertyDef.class);
     private static final DefList<CodeProviderDef> codeProviders = new DefList<>(CodeProviderDef.class);
     private static final DefList<LookupDef> lookups = new DefList<>(LookupDef.class);
@@ -25,9 +29,266 @@ public final class DataRegistry {
         }
     }
 
+    /** Applies a lookup schema without replacing application fields or custom list SQL. */
+    private static ModuleDef registerLookupListModule(String tableName, String name, String titleKey,
+            boolean withCode, boolean withIsActive, boolean update, DataFieldType keyType) {
+        var schema = DataTableDef.createLookup(tableName, withCode, withIsActive, keyType);
+        if (name == null) {
+            name = tableName;
+        }
+        checkName(name, "module");
+        var existing = update ? modules.find(name) : null;
+        var module = existing == null ? new ModuleDef() : existing;
+        if (existing == null) {
+            module.setName(name);
+        }
+        var table = module.table();
+        var key = table.findField(table.keyField());
+        if (keyType != null && key != null && key.dataType() != keyType) {
+            throw new IllegalStateException("Lookup module '" + name + "' already uses " + key.dataType()
+                    + " for its primary key. Requested type: " + keyType + ".");
+        }
+        String previousSql = "select * from " + table.name();
+        String sql = "select * from " + tableName;
+        table.setName(tableName);
+        if (titleKey != null) {
+            module.setTitleKey(titleKey);
+        }
+        module.setSingleSelect(true).setUseFilters(false);
+        var select = module.selectList().find("DEFAULT");
+        if (module.selectList().isEmpty()) {
+            module.selectList().add("DEFAULT", sql).setUseFilters(false).setOwner(module);
+        } else if (select != null && previousSql.equals(select.sqlText())) {
+            select.setSqlText(sql);
+        }
+        for (var col : schema.fields()) {
+            String fieldName = col.isPrimaryKey() ? table.keyField() : col.name();
+            if (table.findField(fieldName) != null) {
+                continue;
+            }
+            if (col.isPrimaryKey()) {
+                table.addId(fieldName, col.dataType(), TableDef.keyFlags(), col.length()).setNullable(false);
+            } else {
+                var flags = col.required() ? EnumSet.of(FieldFlags.Required) : EnumSet.noneOf(FieldFlags.class);
+                var field = table.addField(fieldName, col.dataType(), col.length(), flags);
+                field.setNullable(!col.required());
+                if ("IsActive".equals(col.name())) {
+                    field.setDefaultValue("true");
+                }
+            }
+        }
+        if (existing == null) {
+            modules.add(module);
+        }
+        return module;
+    }
+
     //  ● Construction
     /** Prevents construction of this utility class. */
     private DataRegistry() {
+    }
+
+    //  ● Modules
+    /** Returns the live collection of named modules. */
+    public static DefList<ModuleDef> modules() {
+        return modules;
+    }
+    /** Registers a module with a top table and a default list SELECT. */
+    public static ModuleDef addModule(String name) {
+        return addModule(name, null);
+    }
+    /** Registers a module with a top table and a default list SELECT. */
+    public static ModuleDef addModule(String name, String titleKey) {
+        return addModule(name, titleKey, null);
+    }
+    /** Registers a module with a top table and a default list SELECT. */
+    public static ModuleDef addModule(String name, String titleKey, String className) {
+        return addModule(name, titleKey, className, null);
+    }
+    /** Registers a module with a top table and a default list SELECT. */
+    public static ModuleDef addModule(String name, String titleKey, String className,
+            String listSelectSql) {
+        return addModule(name, titleKey, className, listSelectSql, false);
+    }
+    /** Registers a module with a top table and a default list SELECT. */
+    public static ModuleDef addModule(String name, String titleKey, String className,
+            String listSelectSql, boolean isSingleSelect) {
+        return addModule(name, titleKey, className, listSelectSql, isSingleSelect, null);
+    }
+    /** Registers a module with a top table and a default list SELECT. */
+    public static ModuleDef addModule(String name, String titleKey, String className,
+            String listSelectSql, boolean isSingleSelect, EnumSet<UserLevel> securityLevel) {
+        checkName(name, "module");
+        var module = new ModuleDef();
+        module.setName(name);
+        module.setTitleKey(titleKey);
+        module.setClassName(className).setSingleSelect(isSingleSelect);
+        if (securityLevel != null) {
+            module.setSecurityLevel(securityLevel);
+        }
+        module.table().setName(name);
+        String sql = listSelectSql == null || listSelectSql.isBlank() ? "select * from " + name : listSelectSql;
+        module.selectList().add("DEFAULT", sql).setOwner(module);
+        modules.add(module);
+        return module;
+    }
+    /** Updates supplied settings in place or registers a new module. */
+    public static ModuleDef addOrUpdateModule(String name) {
+        return addOrUpdateModule(name, null);
+    }
+    /** Updates supplied settings in place or registers a new module. */
+    public static ModuleDef addOrUpdateModule(String name, String titleKey) {
+        return addOrUpdateModule(name, titleKey, null);
+    }
+    /** Updates supplied settings in place or registers a new module. */
+    public static ModuleDef addOrUpdateModule(String name, String titleKey, String className) {
+        return addOrUpdateModule(name, titleKey, className, null);
+    }
+    /** Updates supplied settings in place or registers a new module. */
+    public static ModuleDef addOrUpdateModule(String name, String titleKey, String className,
+            String listSelectSql) {
+        return addOrUpdateModule(name, titleKey, className, listSelectSql, null);
+    }
+    /** Updates supplied settings in place or registers a new module. */
+    public static ModuleDef addOrUpdateModule(String name, String titleKey, String className,
+            String listSelectSql, Boolean isSingleSelect) {
+        return addOrUpdateModule(name, titleKey, className, listSelectSql, isSingleSelect, null);
+    }
+    /** Updates supplied settings in place or registers a new module. */
+    public static ModuleDef addOrUpdateModule(String name, String titleKey, String className,
+            String listSelectSql, Boolean isSingleSelect, EnumSet<UserLevel> securityLevel) {
+        checkName(name, "module");
+        var module = modules.find(name);
+        if (module == null) {
+            return addModule(name, titleKey, className, listSelectSql, Boolean.TRUE.equals(isSingleSelect), securityLevel);
+        }
+        if (titleKey != null) {
+            module.setTitleKey(titleKey);
+        }
+        if (className != null) {
+            module.setClassName(className);
+        }
+        if (isSingleSelect != null) {
+            module.setSingleSelect(isSingleSelect);
+        }
+        if (securityLevel != null) {
+            module.setSecurityLevel(securityLevel);
+        }
+        if (listSelectSql != null) {
+            if (module.selectList().isEmpty()) {
+                module.selectList().add("DEFAULT", listSelectSql).setOwner(module);
+            } else {
+                module.selectList().getFirst().setSqlText(listSelectSql);
+            }
+        }
+        return module;
+    }
+
+    //  ● Lookup list modules
+    /** Registers a lookup module with a name field. */
+    public static ModuleDef addLookupListModule(String tableName) {
+        return addLookupListModule(tableName, null);
+    }
+    /** Registers a lookup module with a name field. */
+    public static ModuleDef addLookupListModule(String tableName, String name) {
+        return addLookupListModule(tableName, name, null);
+    }
+    /** Registers a lookup module with a name field. */
+    public static ModuleDef addLookupListModule(String tableName, String name, String titleKey) {
+        return addLookupListModule(tableName, name, titleKey, null);
+    }
+    /** Registers a lookup module with a name field. */
+    public static ModuleDef addLookupListModule(String tableName, String name,
+            String titleKey, DataFieldType keyType) {
+        return registerLookupListModule(tableName, name, titleKey, false, false, false, keyType);
+    }
+    /** Registers a lookup module with code and name fields. */
+    public static ModuleDef addLookupListModuleWithCode(String tableName) {
+        return addLookupListModuleWithCode(tableName, null);
+    }
+    /** Registers a lookup module with code and name fields. */
+    public static ModuleDef addLookupListModuleWithCode(String tableName, String name) {
+        return addLookupListModuleWithCode(tableName, name, null);
+    }
+    /** Registers a lookup module with code and name fields. */
+    public static ModuleDef addLookupListModuleWithCode(String tableName, String name, String titleKey) {
+        return addLookupListModuleWithCode(tableName, name, titleKey, null);
+    }
+    /** Registers a lookup module with code and name fields. */
+    public static ModuleDef addLookupListModuleWithCode(String tableName, String name,
+            String titleKey, DataFieldType keyType) {
+        return registerLookupListModule(tableName, name, titleKey, true, false, false, keyType);
+    }
+    /** Registers a lookup module with code, name and active fields. */
+    public static ModuleDef addLookupListModuleWithCodeAndIsActive(String tableName) {
+        return addLookupListModuleWithCodeAndIsActive(tableName, null);
+    }
+    /** Registers a lookup module with code, name and active fields. */
+    public static ModuleDef addLookupListModuleWithCodeAndIsActive(String tableName, String name) {
+        return addLookupListModuleWithCodeAndIsActive(tableName, name, null);
+    }
+    /** Registers a lookup module with code, name and active fields. */
+    public static ModuleDef addLookupListModuleWithCodeAndIsActive(String tableName, String name,
+            String titleKey) {
+        return addLookupListModuleWithCodeAndIsActive(tableName, name, titleKey, null);
+    }
+    /** Registers a lookup module with code, name and active fields. */
+    public static ModuleDef addLookupListModuleWithCodeAndIsActive(String tableName, String name,
+            String titleKey, DataFieldType keyType) {
+        return registerLookupListModule(tableName, name, titleKey, true, true, false, keyType);
+    }
+    /** Completes or registers a lookup module with a name field. */
+    public static ModuleDef addOrUpdateLookupListModule(String tableName) {
+        return addOrUpdateLookupListModule(tableName, null);
+    }
+    /** Completes or registers a lookup module with a name field. */
+    public static ModuleDef addOrUpdateLookupListModule(String tableName, String name) {
+        return addOrUpdateLookupListModule(tableName, name, null);
+    }
+    /** Completes or registers a lookup module with a name field. */
+    public static ModuleDef addOrUpdateLookupListModule(String tableName, String name, String titleKey) {
+        return addOrUpdateLookupListModule(tableName, name, titleKey, null);
+    }
+    /** Completes or registers a lookup module with a name field. */
+    public static ModuleDef addOrUpdateLookupListModule(String tableName, String name,
+            String titleKey, DataFieldType keyType) {
+        return registerLookupListModule(tableName, name, titleKey, false, false, true, keyType);
+    }
+    /** Completes or registers a lookup module with code and name fields. */
+    public static ModuleDef addOrUpdateLookupListModuleWithCode(String tableName) {
+        return addOrUpdateLookupListModuleWithCode(tableName, null);
+    }
+    /** Completes or registers a lookup module with code and name fields. */
+    public static ModuleDef addOrUpdateLookupListModuleWithCode(String tableName, String name) {
+        return addOrUpdateLookupListModuleWithCode(tableName, name, null);
+    }
+    /** Completes or registers a lookup module with code and name fields. */
+    public static ModuleDef addOrUpdateLookupListModuleWithCode(String tableName, String name,
+            String titleKey) {
+        return addOrUpdateLookupListModuleWithCode(tableName, name, titleKey, null);
+    }
+    /** Completes or registers a lookup module with code and name fields. */
+    public static ModuleDef addOrUpdateLookupListModuleWithCode(String tableName, String name,
+            String titleKey, DataFieldType keyType) {
+        return registerLookupListModule(tableName, name, titleKey, true, false, true, keyType);
+    }
+    /** Completes or registers a lookup module with code, name and active fields. */
+    public static ModuleDef addOrUpdateLookupListModuleWithCodeAndIsActive(String tableName) {
+        return addOrUpdateLookupListModuleWithCodeAndIsActive(tableName, null);
+    }
+    /** Completes or registers a lookup module with code, name and active fields. */
+    public static ModuleDef addOrUpdateLookupListModuleWithCodeAndIsActive(String tableName, String name) {
+        return addOrUpdateLookupListModuleWithCodeAndIsActive(tableName, name, null);
+    }
+    /** Completes or registers a lookup module with code, name and active fields. */
+    public static ModuleDef addOrUpdateLookupListModuleWithCodeAndIsActive(String tableName, String name,
+            String titleKey) {
+        return addOrUpdateLookupListModuleWithCodeAndIsActive(tableName, name, titleKey, null);
+    }
+    /** Completes or registers a lookup module with code, name and active fields. */
+    public static ModuleDef addOrUpdateLookupListModuleWithCodeAndIsActive(String tableName, String name,
+            String titleKey, DataFieldType keyType) {
+        return registerLookupListModule(tableName, name, titleKey, true, true, true, keyType);
     }
 
     //  ● Configuration

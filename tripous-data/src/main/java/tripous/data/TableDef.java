@@ -47,6 +47,7 @@ public class TableDef extends BaseDef {
     private final DefList<TableDef> details = new DefList<>(TableDef.class);
     private final DefList<TableDef> joins = new DefList<>(TableDef.class);
     private final List<String> fieldGroups = new ArrayList<>();
+    private ModuleDef moduleDef;
     private TableDef owner;
     private TableDef master;
     private String alias;
@@ -62,7 +63,7 @@ public class TableDef extends BaseDef {
         return text == null || text.isBlank();
     }
     /** Returns the default key flags before adding UI protection. */
-    private static EnumSet<FieldFlags> keyFlags() {
+    static EnumSet<FieldFlags> keyFlags() {
         return EnumSet.of(FieldFlags.Required, FieldFlags.Hidden);
     }
     /** Tests the three supported primary key types. */
@@ -104,11 +105,13 @@ public class TableDef extends BaseDef {
         for (var detail : details) {
             detail.master = this;
             detail.owner = null;
+            detail.moduleDef = moduleDef;
             detail.linkChildren();
         }
         for (var join : joins) {
             join.owner = this;
             join.master = null;
+            join.moduleDef = moduleDef;
             join.linkChildren();
         }
     }
@@ -590,6 +593,7 @@ public class TableDef extends BaseDef {
     /** Adds a join to a specified foreign key column. */
     public TableDef addJoin(String ownKeyField, String foreignTable, String foreignAlias, String foreignPrimaryKey) {
         var join = new TableDef();
+        join.moduleDef = moduleDef;
         join.setName(foreignTable);
         join.owner = this;
         join.setAlias(foreignAlias);
@@ -601,6 +605,7 @@ public class TableDef extends BaseDef {
     /** Adds a detail table and links it to this master. */
     public TableDef addDetail(String detailTableName, String masterField, String detailField) {
         var detail = new TableDef();
+        detail.moduleDef = moduleDef;
         detail.setName(detailTableName);
         detail.master = this;
         detail.setMasterField(masterField);
@@ -913,6 +918,18 @@ public class TableDef extends BaseDef {
     }
 
     //  ● Properties
+    /** Returns the module containing this table, or null for a standalone definition. */
+    @JsonIgnore
+    public ModuleDef moduleDef() {
+        return moduleDef;
+    }
+    /** Establishes the root of a module before rebuilding child links. */
+    void linkRoot(ModuleDef module) {
+        moduleDef = module;
+        master = null;
+        owner = null;
+        updateReferences();
+    }
     /** Returns the parent of this join or null. */
     @JsonIgnore
     public TableDef owner() {
