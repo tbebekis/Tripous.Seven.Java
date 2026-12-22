@@ -271,9 +271,18 @@ public final class SqlStore {
             default -> throw new IllegalStateException("Unsupported server timestamp type: " + value.getClass());
         };
     }
+    /** Returns the dialect used by this store for SQL scanning and formatting. */
+    DbServerType serverType() {
+        return provider.serverType();
+    }
     /** Applies the provider's limit only to list queries requesting one. */
     String applyRowLimit(String sqlText, int rowLimit) {
-        return provider.applyRowLimit(sqlText, rowLimit);
+        String sql = provider.applyRowLimit(sqlText, rowLimit);
+        // PgJDBC can treat a comment after a terminator as a second result in executeQuery.
+        if (serverType() == DbServerType.PostgreSql && sql.indexOf(';') >= 0) {
+            return SqlTextScanner.prepareForAppend(sql, serverType());
+        }
+        return sql;
     }
 
     //  ● Table creation

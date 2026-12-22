@@ -289,6 +289,37 @@ An unsuccessful operation completes its stage exceptionally. Filter
 discovery through `getListFilterDefinitions(select)` is synchronous and
 can throw `SQLException` when reading database metadata.
 
+## Loading and editing a DataModule list
+
+Use `module.listSelect(select)` to load a declared SELECT. Supply a separate
+collection of active filters to bind application values. For example, given
+a SELECT that projects a string column named Customer, use
+
+```java
+var select = module.moduleDef().selectList().get("ByCustomer");
+var filters = new SqlFilterDefs();
+filters.add("Customer").setConditionOp(ConditionOp.Contains).setValue("Smith");
+int count = module.listSelect(select, filters);
+```
+
+`module.getListFilterDefinitions(select)` validates Boolean filters and
+returns the shared declarations when present. Keep input values separate
+from those declarations. For an empty definition the method returns fresh
+suggestions from the result metadata. Passing null or empty active filters
+executes the original query.
+
+The SQL overloads accept SQL text and optional `SqlParams`. Blank SQL
+returns zero and leaves the current rows in place. Omit the outer row limit
+from list SQL. The module applies `Db.settings().defaultRowLimit()` after
+filtering and ordering. The existing `listTable()` receives the rows.
+
+Configure the key and the required write statements on the list table
+before calling `listSave()`. Use `listCancel()` to discard pending list
+edits. Both operations preserve item edits. Selection and saving clear
+`lastTableSetResult()` before execution and publish the table set result
+before propagating its exception. An `AfterCommitFailed` result means the
+database already committed the changes. Cancellation preserves the result.
+
 ## Completing table definitions from database metadata
 
 `DbConfig.allowUpdatingTableSchema()` defaults to `false`. When enabled,
@@ -1080,13 +1111,15 @@ The standard `mvn verify` does not require a display.
 
 ## Data module integration tests
 
-`DataModuleSchemaTest.completesAndLoadsStocks` always runs on SQLite.
+`DataModuleSchemaTest.completesAndLoadsStocks` and
+`DataModuleListTest.selectsAndSavesList` always run on SQLite.
 To exercise an external provider, set a dedicated writable test connection
 using `TRIPOUS_TEST_<PROVIDER>_MODULE_CONNECTION_STRING`, where the provider
-is `POSTGRESQL`, `MYSQL`, `FIREBIRD`, `MSSQL` or `ORACLE`. The test creates a
-uniquely named table, inserts two rows, checks inferred fields and both
-stock query forms, then drops the table. Use an isolated test database.
-The read-only connection variables below do not enable this test.
+is `POSTGRESQL`, `MYSQL`, `FIREBIRD`, `MSSQL` or `ORACLE`. Each test creates
+and drops its own uniquely named table. The schema test checks inferred
+fields and both stock query forms. The list test checks parameter binding,
+filtering, sorting, row limits, cancellation and saving an update. Use an
+isolated test database. Read-only connection variables do not enable these tests.
 
 ## PostgreSQL integration tests
 

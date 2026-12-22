@@ -170,6 +170,33 @@ public class DataModule implements AutoCloseable {
         }
     }
 
+    //  ● List query preparation
+    /** Keeps generated placeholders together with their values. */
+    private record FilteredSql(String sqlText, SqlParams params) {
+    }
+    /** Validates the original outer limit before wrapping the SELECT for filtering. */
+    private FilteredSql buildFilteredListSql(String sqlText, SqlFilterDefs filters) {
+        var params = new SqlParams();
+        if (filters.isEmpty()) {
+            return new FilteredSql(sqlText, params);
+        }
+        store.applyRowLimit(sqlText, Db.settings().defaultRowLimit());
+        String sql = SqlWhereFilterFormatter.applyFilters(sqlText, filters, params, store.serverType());
+        return new FilteredSql(sql, params);
+    }
+
+    //  ● Operation results
+    /** Publishes the outcome before propagating a failure, including failures after commit. */
+    private void checkTableSetResult(TableSetResult result) throws SQLException {
+        lastTableSetResult = result;
+        switch (result.exception()) {
+            case null -> { }
+            case SQLException ex -> throw ex;
+            case RuntimeException ex -> throw ex;
+            default -> throw new TripousRuntimeException(result.exception());
+        }
+    }
+
     //  ● Construction
     /** Creates an uninitialized module without opening a connection. */
     public DataModule() {
@@ -317,6 +344,76 @@ public class DataModule implements AutoCloseable {
     /** Checks whether the item tree contains the named table. */
     public boolean tableExists(String tableName) {
         return findTable(tableName) != null;
+    }
+
+    //  ● List definitions
+    /** Resolves a named SELECT or returns the first declaration for a blank name. */
+    protected SelectDef getListSelectDef(String selectName) {
+        var selects = moduleDef.selectList();
+        if (selectName != null && !selectName.isBlank()) {
+            return selects.get(selectName);
+        }
+        if (selects.isEmpty()) {
+            throw new IllegalStateException("Data module '" + name() + "' has no list SELECT.");
+        }
+        return selects.getFirst();
+    }
+    /** Returns the shared declarations or fresh suggestions, validating Boolean output types. */
+    public final SqlFilterDefs getListFilterDefinitions(SelectDef select) throws SQLException {
+        Objects.requireNonNull(select, "select");
+        var filters = select.filterDefs();
+        if (filters.isEmpty()) {
+            filters = select.defineFilters(store);
+        }
+        select.validateBooleanFilterTypes(store, filters);
+        return filters;
+    }
+
+    //  ● List selection
+    /** Loads the SELECT as declared, without applying any filter definitions. */
+    public int listSelect(SelectDef select) throws SQLException {
+        lastTableSetResult = null;
+        Objects.requireNonNull(select, "select");
+        return listSelect(select.sqlText());
+    }
+    /** Loads the list using the active filters supplied by the application. */
+    public int listSelect(SelectDef select, SqlFilterDefs filters) throws SQLException {
+        lastTableSetResult = null;
+        Objects.requireNonNull(select, "select");
+        if (filters == null || filters.isEmpty()) {
+            return listSelect(select);
+        }
+        var filtered = buildFilteredListSql(select.sqlText(), filters);
+        return listSelect(filtered.sqlText(), filtered.params());
+    }
+    /** Loads the list using SQL without parameters. */
+    public int listSelect(String sqlText) throws SQLException {
+        return listSelect(sqlText, new SqlParams());
+    }
+    /** Applies the framework row limit and returns the loaded count. Blank SQL leaves the list intact. */
+    public int listSelect(String sqlText, SqlParams params) throws SQLException {
+        lastTableSetResult = null;
+        if (sqlText == null || sqlText.isBlank()) {
+            return 0;
+        }
+        int rowLimit = Db.settings().defaultRowLimit();
+        if (rowLimit <= 0) {
+            throw new IllegalStateException("The data module list row limit must be positive.");
+        }
+        var result = tableSet.listSelect(store.applyRowLimit(sqlText, rowLimit), params);
+        checkTableSetResult(result);
+        return result.rowCount();
+    }
+
+    //  ● List editing
+    /** Saves pending list changes in one transaction using the configured list SQL. */
+    public void listSave() throws SQLException {
+        lastTableSetResult = null;
+        checkTableSetResult(tableSet.listSave());
+    }
+    /** Rejects pending list changes without replacing the last operation result. */
+    public void listCancel() {
+        tableSet.listCancel();
     }
 
     //  ● Properties
