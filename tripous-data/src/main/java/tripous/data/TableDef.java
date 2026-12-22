@@ -226,7 +226,7 @@ public class TableDef extends BaseDef {
         }
     }
     /** Uses the join alias as the default output prefix. */
-    private static String joinColumnName(TableDef join, FieldDef field) {
+    static String joinColumnName(TableDef join, FieldDef field) {
         return blank(field.alias()) ? join.alias() + "__" + field.name() : field.alias();
     }
     /** Searches direct joins before their descendants. */

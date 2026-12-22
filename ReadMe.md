@@ -967,6 +967,34 @@ Methods such as `getSearchFields(true)` and `getListVisibleFields()` return
 independent copies after applying defaults. The locator execution engine is
 scheduled for a later step.
 
+## Mapping a locator selection
+
+Use the product locator above to copy a selected product into an order line.
+Build the plan once for each reference field.
+
+```java
+var line = new TableDef();
+line.setName("OrderLine");
+line.addInt64Id();
+var reference = line.addInt64("ProductId");
+line.addString("ProductName").setSnapshotOf("P.Name");
+line.addJoin("ProductId", "Product", "P").addString("Name");
+
+var mapper = new LocatorMapper();
+var plan = mapper.createPlan(locator, line, reference);
+mapper.apply(plan, productRow, lineRow);
+```
+
+The key maps to `ProductId` first. The joined `Name` maps to its local
+snapshot `ProductName`. Without a snapshot, the mapper uses the projected
+join column. Result fields outside the direct join can match local fields
+by name or alias. The first mapping to each destination wins.
+
+A missing result column leaves its destination untouched. Calling
+`mapper.apply(plan, null, lineRow)` clears writable, nullable destinations.
+Assignments use ordinary row setters in plan order. If a setter fails,
+earlier assignments remain in the row.
+
 ## Log entries
 
 The optional Maven module `tripous-logging` exports `tripous.logging` and depends
