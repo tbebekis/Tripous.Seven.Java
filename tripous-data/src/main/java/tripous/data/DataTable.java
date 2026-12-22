@@ -164,9 +164,13 @@ public class DataTable implements AutoCloseable {
             deletedRows.add(row);
         }
     }
+    /** Releases filter bindings before the table discards its schema. */
+    void resetRowFilters() {
+        openViews.forEach(DataView::resetRowFilter);
+    }
     /** Detaches existing rows and clears the internal collections. */
     private void resetContents() {
-        openViews.forEach(DataView::resetRowFilter);
+        resetRowFilters();
         resetRows();
         columns.forEach(DataColumn::unregister);
         expressionManager = null;
@@ -725,7 +729,7 @@ public class DataTable implements AutoCloseable {
     /** Clears the schema and data, including any pending changes. */
     public void clear() {
         if (columns.isEmpty() && rows.isEmpty() && deletedRows.isEmpty()) {
-            openViews.forEach(DataView::resetRowFilter);
+            resetRowFilters();
         } else {
             onRowsClearing();
             resetContents();

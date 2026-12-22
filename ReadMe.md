@@ -123,6 +123,45 @@ The first activation acquires one level on each direct detail. The last
 release removes the master filter and releases that level, preserving
 independently activated branches, user filters and sort orders.
 
+### Filtering the MemTable work view
+
+Use `setUserRowFilter()` on a `MemTable` to restrict the rows displayed
+by its work view. The master relationship maintains `detailRowFilter()`.
+For example, with customer 15 selected, the following assignment retains
+only that customer's qualifying orders.
+
+```java
+tblOrders.setUserRowFilter("Amount > 100 OR IsUrgent <> 0");
+String combined = tblOrders.dataView().rowFilter();
+// ([CustomerId] = 15) AND (Amount > 100 OR IsUrgent <> 0)
+```
+
+The two properties preserve the supplied text and map null to an empty
+string. The combined expression trims both parts and omits blank parts.
+Use `setUserRowFilter("")` to remove only the application filter.
+`setDetailRowFilter()` is public for compatibility. Changes to the current
+master can replace its value. Setting `dataView().setRowFilter()` directly
+bypasses the combined expression and can expose rows from other masters.
+
+A rejected filter assignment leaves the previous criteria and selection in
+place. A committed master change updates its details even when a detail
+would veto an independent navigation request. `masterRowChanged()` refreshes
+the detail from the selected master without navigating the master.
+Deactivation and detachment remove the relation restriction and keep the
+user filter and sort order. Schema replacement clears both criteria.
+
+An absent current master produces `1 = 0`. A selected master with a null
+key component produces `IS NULL` for that component. Composite conditions
+join all key comparisons with `AND`. New detail rows still require a
+complete master key.
+
+`tblOrders.getChildRows(customerRow)` evaluates the same relation expression
+against all active orders in table order, even while the relation is
+inactive. The requested customer need not be current. The lookup leaves
+both views untouched and includes rows hidden by a user filter.
+`deleteDetailRows()` uses that lookup recursively, deleting descendants
+before their parents while retaining the supplied master row.
+
 ### Suspending notifications
 
 During `MemTable.setEventsDisabled(true)`, the work view returned by
@@ -1455,8 +1494,10 @@ ds.setRowFilter("");
 ```
 
 The view binds a new expression once and evaluates it again as rows change.
-It applies the expression within the current master relation and preserves
-the sort order. A visible current row remains selected. Otherwise the view
+An independent view linked via `setMasterSource()` applies the expression
+within the current master relation and preserves the sort order. For a
+`MemTable` work view, use `setUserRowFilter()` on the table to retain its
+relation expression. A visible current row remains selected. Otherwise the view
 selects the first match or clears the selection if no rows match.
 A position change veto or an error parsing, binding or evaluating a
 proposed filter leaves the previous filter in place.

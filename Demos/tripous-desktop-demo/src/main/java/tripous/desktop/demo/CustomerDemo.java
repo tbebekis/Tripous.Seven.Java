@@ -154,7 +154,7 @@ public class CustomerDemo extends Application {
 
         Label lblFilter = new Label("Filter by name");
         lblFilter.setLabelFor(edtFilter);
-        edtFilter.textProperty().addListener((observable, previous, text) -> filterCustomers(text));
+        edtFilter.textProperty().addListener((observable, previous, text) -> filterCustomers(tblCustomers, text));
         Label lblId = new Label(colId.caption());
         lblId.setLabelFor(edtId);
         Label lblName = new Label(colName.caption());
@@ -313,9 +313,9 @@ public class CustomerDemo extends Application {
 
     //  ● Filtering
     /** Filters customers by a case-insensitive substring of their name. */
-    private void filterCustomers(String text) {
+    private void filterCustomers(MemTable tblCustomers, String text) {
         String query = text == null ? "" : text.strip();
-        dsCustomers.setRowFilter(query.isEmpty() ? "" : "Name LIKE '%" + DataView.escapeLikeValue(query) + "%'");
+        tblCustomers.setUserRowFilter(query.isEmpty() ? "" : "Name LIKE '%" + DataView.escapeLikeValue(query) + "%'");
     }
 
     //  ● Customer insertion

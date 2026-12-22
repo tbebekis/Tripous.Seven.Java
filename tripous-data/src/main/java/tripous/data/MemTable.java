@@ -50,6 +50,8 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
     private final List<String> detailFields = new ArrayList<>(List.of("Id"));
     private final List<String> detailFieldsView = Collections.unmodifiableList(detailFields);
     private String masterTableName = "";
+    private String userRowFilter = "";
+    private String detailRowFilter = "";
 
     //  ● Private methods
     /** Replaces a field list in place so existing read-only views stay live. */
@@ -71,6 +73,33 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
             throw new IllegalStateException("Table '" + name() + "' has no master.");
         }
         return resolveRelation(master, explicitRelation);
+    }
+
+    /** Builds one condition for the view and for unfiltered child lookup. */
+    private String createRelationFilter(DataRow masterRow) {
+        var relation = relationColumns();
+        var parts = new ArrayList<String>();
+        for (int i = 0; i < relation.child().size(); i++) {
+            String name = relation.child().get(i).name().replace("\\", "\\\\").replace("]", "\\]");
+            Object value = masterRow.get(relation.parent().get(i));
+            String condition = switch (value) {
+                case null -> " IS NULL";
+                case String text -> " = '" + text.replace("'", "''") + "'";
+                default -> " = " + value;
+            };
+            parts.add("[" + name + "]" + condition);
+        }
+        return String.join(" AND ", parts);
+    }
+    /** Combines trimmed expressions while preserving the original property values. */
+    private void applyRowFilters(String detailFilter, String userFilter, boolean canVeto) {
+        String detail = detailFilter.strip();
+        String user = userFilter.strip();
+        String combined = detail.isEmpty() ? user : user.isEmpty() ? detail : "(" + detail + ") AND (" + user + ")";
+        dataView().applyRowFilter(combined, canVeto, () -> {
+            detailRowFilter = detailFilter;
+            userRowFilter = userFilter;
+        });
     }
 
     /** Adds this subtree in master-first depth-first order. */
@@ -237,6 +266,62 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         dataView().select(null, true);
     }
 
+    //  ● Work-view filters
+    /** Returns the application filter as supplied, before combining it with the relation. */
+    public String userRowFilter() {
+        return userRowFilter;
+    }
+    /** Applies the application filter within the current master relation. */
+    public void setUserRowFilter(String value) {
+        String filter = Objects.requireNonNullElse(value, "");
+        if (!userRowFilter.equals(filter)) {
+            applyRowFilters(detailRowFilter, filter, true);
+        }
+    }
+    /** Returns the restriction normally supplied by the active master relation. */
+    public String detailRowFilter() {
+        return detailRowFilter;
+    }
+    /** Replaces the detail restriction while preserving the application filter. */
+    public void setDetailRowFilter(String value) {
+        String filter = Objects.requireNonNullElse(value, "");
+        if (!detailRowFilter.equals(filter)) {
+            applyRowFilters(filter, userRowFilter, true);
+        }
+    }
+    /** A committed master change must never leave the old branch visible after a detail veto. */
+    void applyMasterFilter(String filter) {
+        if (!detailRowFilter.equals(filter)) {
+            applyRowFilters(filter, userRowFilter, false);
+        } else if (currentRow() == null && !dataView.rows().isEmpty()) {
+            dataView.first();
+        }
+    }
+    /** Reconciles an active detail, including during the final pass of an item-tree load. */
+    void updateFromMaster() {
+        if (master != null) {
+            var row = master.currentRow();
+            applyMasterFilter(row == null ? "1 = 0" : createRelationFilter(row));
+        }
+    }
+    /** Follows the current master without changing its selection or the application filter. */
+    public void masterRowChanged() {
+        if (master != null && !isLoadingData()) {
+            if (master.detailsActive()) {
+                updateFromMaster();
+            } else {
+                applyMasterFilter("");
+            }
+        }
+    }
+    /** Discards both criteria with the schema to which they belonged. */
+    @Override
+    void resetRowFilters() {
+        super.resetRowFilters();
+        detailRowFilter = "";
+        userRowFilter = "";
+    }
+
     //  ● Master-detail relations
     /** Returns the detail relations owned by this table. */
     public DetailList details() {
@@ -248,15 +333,6 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
     }
     /** Ordered key pairs for one master-detail relationship. */
     record RelationColumns(List<DataColumn<?>> parent, List<DataColumn<?>> child) {
-        /** Compares every component of the two row keys. */
-        boolean matches(DataRow masterRow, DataRow detailRow) {
-            for (int i = 0; i < child.size(); i++) {
-                if (!detailRow.table().valuesEqual(detailRow.get(child.get(i)), masterRow.get(parent.get(i)))) {
-                    return false;
-                }
-            }
-            return true;
-        }
     }
     /** Records the parent without requiring either table to have a complete schema. */
     void attachToMaster(MemTable master, RelationColumns relation) {
@@ -297,7 +373,7 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
     /** Connects the work view to the current columns after subtree validation. */
     void activateRelation() {
         var relation = relationColumns();
-        dataView().setMasterSource(master.dataView(), relation.parent(), relation.child());
+        dataView().linkMaster(master.dataView(), relation.parent(), relation.child(), this);
     }
 
     /** Publishes the proposed parent change while the old relation is still in effect. */
@@ -361,6 +437,9 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         explicitRelation = null;
         if (!isClosed()) {
             dataView.clearMasterSource();
+            if (!detailRowFilter.isEmpty()) {
+                applyMasterFilter("");
+            }
         }
     }
 
@@ -557,8 +636,7 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         if (masterRow.table() != master || !master.rows().contains(masterRow)) {
             throw new IllegalArgumentException("Expected an active row of the master table");
         }
-        var relation = relationColumns();
-        return rows().stream().filter(row -> relation.matches(masterRow, row)).toList();
+        return selectRows(createRelationFilter(masterRow));
     }
     /** Deletes descendants of an active row from the deepest details upward. */
     public void deleteDetailRows(DataRow row) {
@@ -785,6 +863,9 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
             }
             for (MemTable tbl : tables) {
                 if (tbl.dataLoadCount == 1) {
+                    if (tbl.master != null && tbl.master.detailsActive()) {
+                        tbl.updateFromMaster();
+                    }
                     tbl.dataView.refresh();
                 }
             }

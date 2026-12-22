@@ -35,7 +35,7 @@ public final class DataView implements AutoCloseable {
     private final List<Consumer<DataTableEvent>> dataListeners = new ArrayList<>();
     private final List<Consumer<PositionChangedArgs>> positionListeners = new ArrayList<>();
     private final List<DataView> detailViews = new ArrayList<>();
-    private final Runnable masterListener = this::refresh;
+    private final Runnable masterListener = this::refreshFromMaster;
     private List<DataRow> rows = List.of();
     private DataRow current;
     private final List<DataRow> newRowsToSelect = new ArrayList<>();
@@ -51,6 +51,7 @@ public final class DataView implements AutoCloseable {
     private String rowFilterText = "";
     private RowFilterExpression rowFilter;
     private DataView masterSource;
+    private MemTable relationOwner;
     private List<DataColumn<?>> masterKeys = List.of();
     private List<DataColumn<?>> detailKeys = List.of();
 
@@ -67,14 +68,27 @@ public final class DataView implements AutoCloseable {
             masterSource.removeChangeListener(masterListener);
             masterSource.detailViews.remove(this);
             masterSource = null;
+            relationOwner = null;
             masterKeys = List.of();
             detailKeys = List.of();
+        }
+    }
+    /** A MemTable builds its own expression. Independent views compare paired keys directly. */
+    private void refreshFromMaster() {
+        if (relationOwner != null) {
+            relationOwner.masterRowChanged();
+        } else {
+            refresh();
         }
     }
     /** Refreshes an open detail when its master closes. */
     private void masterClosed(DataView master) {
         if (masterSource == master && !closed && !tbl.isClosed()) {
-            refresh();
+            if (relationOwner != null) {
+                relationOwner.applyMasterFilter("1 = 0");
+            } else {
+                refresh();
+            }
         }
     }
     /** Removes rows outside the current master relationship. */
@@ -144,7 +158,7 @@ public final class DataView implements AutoCloseable {
     /** Builds rows for a proposed filter without changing the current view. */
     private List<DataRow> visibleRows(RowFilterExpression filter) {
         List<DataRow> ordered = new ArrayList<>(tbl.rows());
-        if (masterSource != null) {
+        if (masterSource != null && relationOwner == null) {
             applyMasterFilter(ordered);
         }
         if (filter != null) {
@@ -246,7 +260,7 @@ public final class DataView implements AutoCloseable {
             // Independent views receive the final master change through their normal subscription.
             for (var detail : List.copyOf(detailViews)) {
                 if (detail.notificationsDeferred()) {
-                    detail.refresh();
+                    detail.refreshFromMaster();
                 }
             }
             return;
@@ -479,14 +493,21 @@ public final class DataView implements AutoCloseable {
     }
     /** Applies a bound expression to the view. Null or blank text removes the restriction. */
     public void setRowFilter(String value) {
+        applyRowFilter(Objects.requireNonNullElse(value, ""), true, () -> {});
+    }
+    /** Commits the owning table's criteria after validation and before notifying observers. */
+    void applyRowFilter(String text, boolean canVeto, Runnable onApplied) {
         requireOpen();
-        String text = Objects.requireNonNullElse(value, "");
-        if (preparingViewChange || rowFilterText.equals(text)) {
+        if (preparingViewChange) {
+            return;
+        }
+        if (rowFilterText.equals(text)) {
+            onApplied.run();
             return;
         }
         var candidate = text.isBlank() ? null : new RowFilterExpression(tbl, text);
         var visible = visibleRows(candidate);
-        if (current != null && !visible.contains(current)
+        if (canVeto && current != null && !visible.contains(current)
                 && !allowPositionChange(visible.isEmpty() ? null : visible.getFirst(), visible.isEmpty() ? -1 : 0)) {
             if (refreshPending) {
                 refresh();
@@ -504,6 +525,7 @@ public final class DataView implements AutoCloseable {
         }
         rowFilterText = text;
         rowFilter = candidate;
+        onApplied.run();
         publishRows(visible);
         if (notificationsDeferred()) {
             filterNotificationPending = true;
@@ -520,6 +542,11 @@ public final class DataView implements AutoCloseable {
     /** Limits this view to rows that match every field of the current master key. */
     public void setMasterSource(DataView master, List<DataColumn<?>> masterColumns,
                                 List<DataColumn<?>> detailColumns) {
+        linkMaster(master, masterColumns, detailColumns, null);
+    }
+    /** Keeps navigation and key propagation while delegating the relation expression to the work table. */
+    void linkMaster(DataView master, List<DataColumn<?>> masterColumns,
+                    List<DataColumn<?>> detailColumns, MemTable owner) {
         checkMasterSource(master);
         var parentKeys = List.copyOf(masterColumns);
         var childKeys = List.copyOf(detailColumns);
@@ -537,11 +564,12 @@ public final class DataView implements AutoCloseable {
         }
         detachMaster();
         masterSource = master;
+        relationOwner = owner;
         masterKeys = parentKeys;
         detailKeys = childKeys;
         master.addChangeListener(masterListener);
         master.detailViews.add(this);
-        refresh();
+        refreshFromMaster();
     }
     /** Checks a proposed source without changing the existing view or its subscriptions. */
     void checkMasterSource(DataView master) {
@@ -557,8 +585,13 @@ public final class DataView implements AutoCloseable {
     public void clearMasterSource() {
         requireOpen();
         if (masterSource != null) {
+            var owner = relationOwner;
             detachMaster();
-            refresh();
+            if (owner != null) {
+                owner.applyMasterFilter("");
+            } else {
+                refresh();
+            }
         }
     }
 

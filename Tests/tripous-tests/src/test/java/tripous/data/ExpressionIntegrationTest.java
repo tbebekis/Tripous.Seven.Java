@@ -103,7 +103,7 @@ class ExpressionIntegrationTest {
             tbl.addColumn(colTotal);
             colTotal.setExpression("Units * 10");
             var DS = tbl.dataView();
-            DS.setRowFilter("Total >= 20");
+            tbl.setUserRowFilter("Total >= 20");
             store.execSql(context -> {
                 store.execSql(context, "create table Lines (Units integer)");
                 store.execSql(context, "insert into Lines values (1), (3)");

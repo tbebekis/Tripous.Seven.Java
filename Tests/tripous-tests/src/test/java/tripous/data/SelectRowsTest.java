@@ -102,7 +102,7 @@ class SelectRowsTest {
             tblMaster.setDetailsActive(true);
             tblMaster.setCurrentRow(a);
             var ds = tblDetail.dataView();
-            ds.setRowFilter("Name <> 'Amber'");
+            tblDetail.setUserRowFilter("Name <> 'Amber'");
             var visited = new ArrayList<DataRow>();
             assertEquals(List.of(visible), ds.selectRows(visited::add));
             assertEquals(List.of(visible), visited);
