@@ -21,6 +21,7 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Callable;
@@ -208,6 +209,20 @@ public class DataModule implements IDataModule, AutoCloseable {
             generatedCode = null;
         }
         tableSetTransactionStageCommit(args);
+    }
+
+    //  ● JSON item selection
+    /** Rejects a missing identifier before invoking application conversion hooks. */
+    private static void checkJsonId(String id) {
+        if (id == null || id.isBlank()) {
+            throw new IllegalArgumentException("An item ID is required.");
+        }
+    }
+    /** Loads the requested item and preserves the table set status on a failed lookup. */
+    private void editJsonItem(String id) throws SQLException {
+        if (!edit(jsonConvertRowId(id))) {
+            throw new NoSuchElementException("Item '" + id + "' was not found in data module '" + name() + "'.");
+        }
     }
 
     //  ● List query preparation
@@ -837,6 +852,52 @@ public class DataModule implements IDataModule, AutoCloseable {
             }
         }
         return result;
+    }
+
+    //  ● JSON operations
+    /** Parses integer keys at the declared width and preserves text keys verbatim. */
+    protected Object jsonConvertRowId(String id) {
+        if (!isInitialized()) {
+            throw new IllegalStateException("The data module must be initialized.");
+        }
+        var colKey = itemTable().keyFieldColumn();
+        if (colKey.type() == Integer.class) {
+            return Integer.valueOf(id.strip());
+        }
+        if (colKey.type() == Long.class) {
+            return Long.valueOf(id.strip());
+        }
+        return id;
+    }
+    /** Captures the initialized session without changing its state or reloading data. */
+    public JsonDataModule jsonInitialize() {
+        return new JsonDataModule(this);
+    }
+    /** Prepares an unsaved item with the normal defaults and returns its packet. */
+    public JsonDataModule jsonInsert() throws SQLException {
+        insert();
+        return new JsonDataModule(this);
+    }
+    /** Loads an item by text ID and throws if the requested item does not exist. */
+    public JsonDataModule jsonEdit(String id) throws SQLException {
+        lastTableSetResult = null;
+        checkJsonId(id);
+        editJsonItem(id);
+        return new JsonDataModule(this);
+    }
+    /** Uses the current item for a blank ID or loads the specified item before requesting FactBoxes. */
+    public List<JsonItemFactBox> jsonGetFactBoxes(String id) throws SQLException {
+        lastTableSetResult = null;
+        if (id != null && !id.isBlank()) {
+            editJsonItem(id);
+        }
+        return getFactBoxes();
+    }
+    /** Deletes by text ID. An absent item leaves a NotFound result without throwing. */
+    public void jsonDelete(String id) throws SQLException {
+        lastTableSetResult = null;
+        checkJsonId(id);
+        delete(jsonConvertRowId(id));
     }
 
     //  ● Batch operations

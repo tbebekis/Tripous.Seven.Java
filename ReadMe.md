@@ -391,6 +391,33 @@ Int64 keys are JSON numbers. JavaScript clients that require exact keys
 outside the safe integer range must preserve the numeric tokens before
 conversion to JavaScript Number values.
 
+## JSON item operations
+
+Use the JSON methods on an initialized module to return packets from the
+normal editing workflow. The methods return Java objects that callers can
+serialize with `Json.serialize()`.
+
+```java
+try (var module = definition.create()) {
+    JsonDataModule initial = module.jsonInitialize();
+    JsonDataModule loaded = module.jsonEdit("5000000000");
+    List<JsonItemFactBox> boxes = module.jsonGetFactBoxes(null);
+}
+```
+
+- `jsonInitialize()` captures the current session without reloading it.
+- `jsonInsert()` prepares an unsaved item, including the usual defaults.
+- `jsonEdit(id)` loads the item tree. A missing item raises
+  `NoSuchElementException`.
+- `jsonGetFactBoxes(id)` loads the requested item first. A null or blank ID
+  uses the current context, including pending edits.
+- `jsonDelete(id)` deletes through the normal item workflow. Repeating the
+  deletion leaves a `NotFound` status in `lastTableSetResult()`.
+
+Edit and delete require a nonblank ID. The protected `jsonConvertRowId(id)`
+hook parses integer keys at the declared width and preserves string keys
+exactly. Applications can override it for custom ID formats.
+
 ## Restoring rows from a JSON packet
 
 Prepare the destination schema first. The destination column order and types
