@@ -23,10 +23,13 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
 
 /** Owns the list, item tree and independent stock tables for one editing session. */
-public class DataModule implements AutoCloseable {
+public class DataModule implements IDataModule, AutoCloseable {
     private final List<MemTable> ownedTables = new ArrayList<>();
     private final Consumer<DataTableEvent> tableListener = this::handleTableEvent;
     private final ITransactionListener commitListener = this::handleTransactionStageCommit;
@@ -237,6 +240,14 @@ public class DataModule implements AutoCloseable {
             default -> throw new TripousRuntimeException(result.exception());
         }
     }
+    /** Executes a local operation on the calling thread and reports its outcome through the stage. */
+    private static <T> CompletionStage<T> completeLocal(Callable<T> operation) {
+        try {
+            return CompletableFuture.completedFuture(operation.call());
+        } catch (Exception ex) {
+            return CompletableFuture.failedFuture(ex);
+        }
+    }
 
     //  ● Construction
     /** Creates an uninitialized module without opening a connection. */
@@ -436,12 +447,68 @@ public class DataModule implements AutoCloseable {
         return tables.find(tableName);
     }
     /** Returns the named item table or throws if absent. */
+    @Override
     public MemTable getTable(String tableName) {
         return tables.get(tableName);
     }
     /** Checks whether the item tree contains the named table. */
     public boolean tableExists(String tableName) {
         return findTable(tableName) != null;
+    }
+
+    //  ● Local form operations
+    /** Loads the filtered list on the calling thread and returns its row count. */
+    @Override
+    public final CompletionStage<Integer> listSelectAsync(SelectDef select, SqlFilterDefs filters) {
+        return completeLocal(() -> listSelect(select, filters));
+    }
+    /** Prepares a new item with the local module's defaults. */
+    @Override
+    public final CompletionStage<Void> insertAsync() {
+        return completeLocal(() -> {
+            insert();
+            return null;
+        });
+    }
+    /** Allows a detail row when its immediate master has a current, non-deleted row. */
+    public boolean canAddDetailLine(MemTable tblDetail) {
+        var tblMaster = tblDetail == null ? null : tblDetail.master();
+        var parent = tblMaster == null ? null : tblMaster.currentRow();
+        return parent != null && parent.state() != DataRowState.Deleted;
+    }
+    /** Adds a row through the table's normal default and notification sequence. */
+    @Override
+    public final CompletionStage<DataRow> addDetailAsync(MemTable tbl) {
+        return completeLocal(() -> {
+            if (!canAddDetailLine(tbl)) {
+                throw new IllegalStateException("A detail line cannot be added for the current parent row.");
+            }
+            return tbl.addNewRow();
+        });
+    }
+    /** Deletes the requested item through the local module. */
+    @Override
+    public final CompletionStage<Void> deleteAsync(Object rowId) {
+        return completeLocal(() -> {
+            delete(rowId);
+            return null;
+        });
+    }
+    /** Completes normally for invalid or missing keys. Inspect lastTableSetResult for the status. */
+    @Override
+    public final CompletionStage<Void> editAsync(Object rowId) {
+        return completeLocal(() -> {
+            edit(rowId);
+            return null;
+        });
+    }
+    /** Saves without reloading. The saved key is available through lastCommittedId. */
+    @Override
+    public final CompletionStage<Void> commitAsync() {
+        return completeLocal(() -> {
+            commit(false);
+            return null;
+        });
     }
 
     //  ● List definitions
@@ -457,6 +524,7 @@ public class DataModule implements AutoCloseable {
         return selects.getFirst();
     }
     /** Returns the shared declarations or fresh suggestions, validating Boolean output types. */
+    @Override
     public final SqlFilterDefs getListFilterDefinitions(SelectDef select) throws SQLException {
         Objects.requireNonNull(select, "select");
         var filters = select.filterDefs();
@@ -699,6 +767,7 @@ public class DataModule implements AutoCloseable {
         }
     }
     /** Discards pending item changes in memory, leaving an existing item in edit mode. */
+    @Override
     public void cancel() {
         var previous = state();
         if (previous == DataMode.None) {
@@ -710,6 +779,7 @@ public class DataModule implements AutoCloseable {
         }
     }
     /** Reports changes in the item tree independently of the list and stocks. */
+    @Override
     public boolean hasChanges() {
         return tableSet.hasChanges();
     }
@@ -771,10 +841,12 @@ public class DataModule implements AutoCloseable {
         return stocks;
     }
     /** Returns the root of the editable tree. */
+    @Override
     public MemTable itemTable() {
         return tblItem;
     }
     /** Returns the independent list table. */
+    @Override
     public MemTable listTable() {
         return tblList;
     }
@@ -828,6 +900,7 @@ public class DataModule implements AutoCloseable {
         lastDeletedId = value;
     }
     /** Returns the last committed item key or null. */
+    @Override
     public Object lastCommittedId() {
         return lastCommittedId;
     }

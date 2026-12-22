@@ -275,9 +275,10 @@ for an optional table and `get(name)` for a required one.
 `Insert` (2) and `Edit` (4). Use `hasChanges()` to detect pending edits,
 including edits confined to details.
 
-The asynchronous methods return JDK `CompletionStage` results. A local
-source may complete an operation on the calling thread. Compose dependent
-operations without blocking the form thread.
+The six asynchronous methods of `IDataModule` return JDK `CompletionStage`
+results. The local `DataModule` executes each operation on the calling
+thread and returns an already completed stage. Database calls can block
+that thread. Compose dependent operations using the returned stages.
 
 ```java
 CompletionStage<Object> save(IDataModule module) {
@@ -285,9 +286,16 @@ CompletionStage<Object> save(IDataModule module) {
 }
 ```
 
-An unsuccessful operation completes its stage exceptionally. Filter
-discovery through `getListFilterDefinitions(select)` is synchronous and
-can throw `SQLException` when reading database metadata.
+The local `commitAsync()` calls `commit(false)`. Use `lastCommittedId()`
+to obtain the saved key. If `edit(rowId)` returns false, `editAsync(rowId)`
+completes normally. Inspect the local module's `lastTableSetResult()` for
+`InvalidId` or `NotFound`. Exceptions from local operations complete their
+stages exceptionally. Filter discovery through `getListFilterDefinitions(select)`
+is synchronous and can throw `SQLException` when reading database metadata.
+
+The local `addDetailAsync(tbl)` requires a current, non-deleted row in the
+immediate master. Override `canAddDetailLine(tbl)` to check additional
+conditions. The new row receives its usual detail defaults and parent key.
 
 ## Loading and editing a DataModule list
 
