@@ -231,8 +231,11 @@ class DataValueComparisonTest {
                 tblCopy.copyFrom(tblMaster);
                 assertTrue(tblCopy.caseSensitive());
                 var tblChild = tblCopy.details().tables().getFirst();
-                assertFalse(tblChild.caseSensitive());
-                assertEquals(1, tblChild.dataView().count());
+                assertTrue(tblChild.caseSensitive());
+                assertEquals(TURKISH, tblChild.locale());
+                assertEquals(0, tblChild.dataView().count());
+                assertFalse(tblDetail.caseSensitive());
+                assertThrows(IllegalStateException.class, () -> tblDetail.getChildRows(master));
             }
             tblMaster.setDetailsActive(false);
             tblMaster.setDetailsActive(true);
@@ -241,7 +244,7 @@ class DataValueComparisonTest {
             assertEquals(0, tblDetail.dataView().count());
         }
     }
-    /** All components of a compound relation use the detail comparison settings. */
+    /** String components require compatible settings while numeric keys retain their type. */
     @Test
     void comparesCompoundKeysWithoutChangingNonTextValues() {
         try (var tblMaster = new MemTable(); var tblDetail = new MemTable()) {
@@ -261,6 +264,10 @@ class DataValueComparisonTest {
             assertNull(tblDetail.findRow("Site", "1"));
             tblDetail.setCaseSensitive(true);
             assertEquals(0, tblDetail.dataView().count());
+            assertThrows(IllegalStateException.class, () -> tblDetail.getChildRows(master));
+            tblMaster.setDetailsActive(false);
+            tblMaster.setCaseSensitive(true);
+            tblMaster.setDetailsActive(true);
             assertTrue(tblDetail.getChildRows(master).isEmpty());
         }
     }

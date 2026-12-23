@@ -45,11 +45,14 @@ public final class DetailList implements Iterable<MemTable> {
     }
 
     /** Checks the whole branch before changing any activation counters or filters. */
-    private void checkRelations() {
+    private void checkRelations(MemTable tblSource) {
+        // An independently active list keeps its children's settings when its master inherits new ones.
+        boolean inherit = tblSource != null && !active();
+        var tblComparison = tblSource == null ? master : tblSource;
         for (var tblDetail : tables) {
-            tblDetail.validateRelationSchema();
+            tblDetail.resolveRelation(master, tblDetail.explicitRelation(), inherit ? null : tblComparison);
             tblDetail.dataView().checkMasterSource(master.dataView());
-            tblDetail.details().checkRelations();
+            tblDetail.details().checkRelations(inherit ? tblSource : null);
         }
     }
     /** Validates inherited settings throughout the branch before changing any activation level. */
@@ -105,14 +108,14 @@ public final class DetailList implements Iterable<MemTable> {
     //  ● Relations
     /** Attaches a detail whose declared field names are resolved when the relation is used. */
     public void add(MemTable detail) {
-        add(detail, null, true);
+        add(detail, null);
     }
     /** Attaches a detail with an explicit pair of key columns. */
     public void add(MemTable detail, DataColumn<?> colMaster, DataColumn<?> colDetail) {
-        add(detail, new MemTable.RelationColumns(List.of(colMaster), List.of(colDetail)), true);
+        add(detail, new MemTable.RelationColumns(List.of(colMaster), List.of(colDetail)));
     }
     /** Checks topology immediately and validates columns before joining an active tree. */
-    void add(MemTable detail, MemTable.RelationColumns relation, boolean inheritComparison) {
+    void add(MemTable detail, MemTable.RelationColumns relation) {
         Objects.requireNonNull(detail, "detail");
         if (master.isLoadingData() || detail.isLoadingData()) {
             throw new IllegalStateException("Cannot attach a detail during data loading");
@@ -127,16 +130,14 @@ public final class DetailList implements Iterable<MemTable> {
         }
         checkTableNames(detail);
         detail.dataView().checkMasterSource(master.dataView());
+        var updates = new ArrayList<Runnable>();
         if (active()) {
             try {
-                detail.resolveRelation(master, relation);
-                detail.details().checkRelations();
+                detail.resolveRelation(master, relation, null);
+                detail.details().checkRelations(master);
             } catch (IllegalStateException ex) {
                 throw new IllegalArgumentException(ex.getMessage(), ex);
             }
-        }
-        var updates = new ArrayList<Runnable>();
-        if (active() && inheritComparison) {
             stageComparisons(detail, updates);
         }
         var change = new MemTable.MasterChangedArgs(detail, null, master);
@@ -192,7 +193,7 @@ public final class DetailList implements Iterable<MemTable> {
     public void setActive(boolean active) {
         if (active) {
             if (!active()) {
-                checkRelations();
+                checkRelations(master);
                 var updates = new ArrayList<Runnable>();
                 tables.forEach(tblDetail -> stageComparisons(tblDetail, updates));
                 updates.forEach(Runnable::run);

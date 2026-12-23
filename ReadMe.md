@@ -139,6 +139,16 @@ The first activation acquires one level on each direct detail. The last
 release removes the master filter and releases that level, preserving
 independently activated branches, user filters and sort orders.
 
+For a relation with any string component, configure the master's locale and
+case sensitivity before activation. Activation propagates these settings.
+To change them later, deactivate and reactivate all affected levels,
+including independently active branches. Activation checks inherited
+settings before changing any activation count. A comparison mismatch
+raises an exception on relation use, including `getChildRows()` and
+`deleteDetailRows()`. Neither operation changes the detail's settings.
+An inherited key keeps its exact value, including whitespace, even when
+the detail generates GUIDs for new keys.
+
 ### Filtering the MemTable work view
 
 Use `setUserRowFilter()` on a `MemTable` to restrict the rows displayed

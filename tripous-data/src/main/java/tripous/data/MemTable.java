@@ -119,13 +119,13 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         }
     }
 
-    /** Sets an eligible key when the caller supplied no key value. */
-    private void initializeRowKey(DataRow row) {
+    /** Generates missing keys without replacing any value inherited from the master. */
+    private void initializeRowKey(DataRow row, List<DataColumn<?>> inherited) {
         if (keyFields().size() != 1) {
             return;
         }
         var col = keyFieldColumn();
-        if (col == null) {
+        if (col == null || inherited.contains(col)) {
             return;
         }
         Object value = row.get(col);
@@ -191,8 +191,8 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         if (includeDetails) {
             for (MemTable detail : source.details.tables()) {
                 MemTable detailCopy = prepareCopy(detail, true, source.detailsActive());
-                // The active source may have changed culture since it acquired this detail.
-                copy.details.add(detailCopy, detail.copyRelation(copy, detailCopy), false);
+                // Activate the copy using its own master without changing the source.
+                copy.details.add(detailCopy, detail.copyRelation(copy, detailCopy));
             }
         }
         return copy;
@@ -317,18 +317,26 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
             dataView.first();
         }
     }
-    /** Reconciles an active detail, including during the final pass of an item-tree load. */
-    void updateFromMaster() {
-        if (master != null) {
-            var row = master.currentRow();
-            applyMasterFilter(row == null ? "1 = 0" : createRelationFilter(row, relationColumns()));
+    /** Reconciles the filter on notification, explicit refresh or completion of an item-tree load. */
+    void updateFromMaster(boolean automatic) {
+        if (master == null || (automatic && (isLoadingData() || !master.detailsActive()))) {
+            return;
         }
+        var relation = resolveRelation(master, explicitRelation, null);
+        var row = master.currentRow();
+        String filter = row == null ? "1 = 0" : createRelationFilter(row, relation);
+        // A comparison setting change alone can publish a view notification without changing the key.
+        if (automatic && detailRowFilter.equals(filter) && (currentRow() != null || dataView.rows().isEmpty())) {
+            return;
+        }
+        checkComparison(master, master, relation);
+        applyMasterFilter(filter);
     }
     /** Follows the current master without changing its selection or the application filter. */
     public void masterRowChanged() {
         if (master != null && !isLoadingData()) {
             if (master.detailsActive()) {
-                updateFromMaster();
+                updateFromMaster(false);
             } else {
                 applyMasterFilter("");
             }
@@ -379,14 +387,16 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         if (master == null) {
             throw new IllegalStateException("Table '" + name() + "' has no master.");
         }
-        return resolveRelation(master, explicitRelation);
+        return resolveRelation(master, explicitRelation, master);
     }
     /** Returns the column pair supplied at attachment, or null for a named mapping. */
     RelationColumns explicitRelation() {
         return explicitRelation;
     }
-    /** Resolves named keys or checks a supplied mapping before using the relationship. */
-    RelationColumns resolveRelation(MemTable tblParent, RelationColumns relation) {
+    /** Checks the mapping against the effective parent. A null comparison source
+     * defers the comparison check until the relation is used.
+     */
+    RelationColumns resolveRelation(MemTable tblParent, RelationColumns relation, MemTable tblComparison) {
         if (relation == null) {
             if (detailFields.size() != masterFields.size() || detailFields.stream().anyMatch(String::isBlank)) {
                 throw new IllegalStateException("Incomplete master-detail field mapping for '" + name() + "'.");
@@ -417,7 +427,17 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
                         + "': " + parent.type().getTypeName());
             }
         }
+        checkComparison(tblParent, tblComparison, relation);
         return relation;
+    }
+    /** Checks string components against the current or projected parent settings. */
+    private void checkComparison(MemTable tblParent, MemTable tblComparison, RelationColumns relation) {
+        if (tblComparison != null && (caseSensitive() != tblComparison.caseSensitive()
+                || !locale().equals(tblComparison.locale()))
+                && relation.parent().stream().anyMatch(col -> col.type() == String.class)) {
+            throw new IllegalStateException("String relation from '" + tblParent.name() + "' to '" + name()
+                    + "' requires matching Locale and CaseSensitive. Deactivate and reactivate the affected levels.");
+        }
     }
     /** Connects the work view to the current columns after subtree validation. */
     void activateRelation() {
@@ -665,7 +685,7 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
             return;
         }
         if (master == null) {
-            initializeRowKey(row);
+            initializeRowKey(row, List.of());
             return;
         }
         DataRow parent = master.currentRow();
@@ -681,7 +701,7 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         for (int i = 0; i < detailKeys.size(); i++) {
             row.set(detailKeys.get(i).name(), key.get(i));
         }
-        initializeRowKey(row);
+        initializeRowKey(row, detailKeys);
     }
 
     //  ● Detail deletion
@@ -813,7 +833,7 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
             for (MemTable detail : prepared.details.tables()) {
                 var relation = detail.copyRelation(this, detail);
                 prepared.details.remove(detail);
-                details.add(detail, relation, false);
+                details.add(detail, relation);
             }
         }
     }
@@ -920,7 +940,7 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
             for (MemTable tbl : tables) {
                 if (tbl.dataLoadCount == 1) {
                     if (tbl.master != null && tbl.master.detailsActive()) {
-                        tbl.updateFromMaster();
+                        tbl.updateFromMaster(false);
                     }
                     tbl.dataView.refresh();
                 }

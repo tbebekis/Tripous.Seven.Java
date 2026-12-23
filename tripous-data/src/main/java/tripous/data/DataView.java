@@ -76,7 +76,7 @@ public final class DataView implements AutoCloseable {
     /** A MemTable builds its own expression. Independent views compare paired keys directly. */
     private void refreshFromMaster() {
         if (relationOwner != null) {
-            relationOwner.masterRowChanged();
+            relationOwner.updateFromMaster(true);
         } else {
             refresh();
         }
