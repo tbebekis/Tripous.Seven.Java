@@ -298,6 +298,149 @@ class EditableGridTest extends FxTest {
         });
     }
 
+    //  ● Pending edits
+    /** Save checks the active draft, while Cancel leaves all earlier accepted changes intact. */
+    @Test
+    void appliesAndCancelsCellDrafts() throws Exception {
+        onFx(() -> {
+            var tbl = new MemTable("Items");
+            var col = new DataColumn<>("Qty", Integer.class);
+            tbl.addColumn(col);
+            tbl.loadRow(1);
+            var grid = new TableView<DataRow>();
+            var binder = GridBinder.bindEditableGrid(grid, tbl.dataView());
+            var stage = show(grid, new Button());
+            try (binder) {
+                assertTrue(binder.applyPendingEdits());
+                binder.cancelPendingEdits();
+                var edt = edit(grid, 0);
+                edt.setText("bad");
+                assertFalse(binder.applyPendingEdits());
+                assertEquals("bad", edt.getText());
+                assertEquals(1, tbl.currentRow().get(col));
+                edt.setText("8");
+                assertTrue(binder.applyPendingEdits());
+                assertNull(grid.getEditingCell());
+                assertEquals(8, tbl.currentRow().get(col));
+                edit(grid, 0).setText("9");
+                binder.cancelPendingEdits();
+                assertNull(grid.getEditingCell());
+                assertEquals(8, tbl.currentRow().get(col));
+                edit(grid, 0).setText("10");
+                binder.applyPendingEdit();
+                assertEquals(10, tbl.currentRow().get(col));
+                edit(grid, 0).setText("11");
+            } finally {
+                stage.close();
+            }
+            assertEquals(10, tbl.currentRow().get(col));
+            assertThrows(IllegalStateException.class, binder::applyPendingEdits);
+            assertThrows(IllegalStateException.class, binder::cancelPendingEdits);
+            return null;
+        });
+    }
+    /** A failed draft vetoes view navigation, filtering away the row and sorting. */
+    @Test
+    void protectsDraftAcrossViewChanges() throws Exception {
+        onFx(() -> {
+            var tbl = new MemTable("Items");
+            var col = new DataColumn<>("Qty", Integer.class);
+            tbl.addColumn(col);
+            tbl.loadRow(1);
+            tbl.loadRow(2);
+            var ds = tbl.dataView();
+            var grid = new TableView<DataRow>();
+            try (var binder = GridBinder.bindEditableGrid(grid, ds)) {
+                var stage = show(grid, new Button());
+                try {
+                    var first = ds.current();
+                    var edt = edit(grid, 0);
+                    edt.setText("bad");
+                    ds.next();
+                    assertSame(first, ds.current());
+                    ds.setRowFilter("Qty > 1");
+                    assertEquals("", ds.rowFilter());
+                    assertFalse(ds.sort((a, b) -> b.get(col).compareTo(a.get(col))));
+                    grid.getSelectionModel().clearAndSelect(1, grid.getColumns().getFirst());
+                    grid.applyCss();
+                    grid.layout();
+                    assertSame(first, grid.getSelectionModel().getSelectedItem());
+                    assertEquals(0, grid.getFocusModel().getFocusedIndex());
+                    assertEquals("bad", edt.getText());
+                    assertNotNull(grid.getEditingCell());
+                    edt.setText("3");
+                    ds.next();
+                    assertEquals(3, first.get(col));
+                    assertEquals(2, ds.current().get(col));
+                    assertNull(grid.getEditingCell());
+                    edit(grid, 0).setText("5");
+                    assertTrue(ds.sort((a, b) -> b.get(col).compareTo(a.get(col))));
+                    assertEquals(5, ds.current().get(col));
+                    assertSame(ds.current(), grid.getItems().getFirst());
+                    ds.setRowFilter("Qty > 1");
+                    var edited = ds.current();
+                    var draft = edit(grid, 0);
+                    draft.setText("0");
+                    press(draft, KeyCode.TAB);
+                    assertEquals(0, edited.get(col));
+                    assertSame(first, ds.current());
+                    assertSame(first, grid.getSelectionModel().getSelectedItem());
+                } finally {
+                    stage.close();
+                }
+            }
+            return null;
+        });
+    }
+    /** Tab includes read-only columns, skips hidden columns and respects the row boundaries. */
+    @Test
+    void navigatesVisibleCells() throws Exception {
+        onFx(() -> {
+            var tbl = new MemTable("Items");
+            for (var name : List.of("Qty", "Hidden", "Locked", "Price")) {
+                tbl.addColumn(new DataColumn<>(name, Integer.class));
+            }
+            tbl.loadRow(1, 2, 3, 4);
+            tbl.loadRow(5, 6, 7, 8);
+            var grid = new TableView<DataRow>();
+            var layout = tbl.columns().stream().map(GridColumnDef::from).toList();
+            layout.get(1).setVisibleIndex(-1);
+            layout.get(2).setReadOnly(true);
+            try (var binder = GridBinder.bindEditableGrid(grid, tbl.dataView(), layout)) {
+                var stage = show(grid, new Button());
+                try {
+                    var focus = grid.getFocusModel();
+                    var edt = edit(grid, 0);
+                    edt.setText("19");
+                    press(edt, KeyCode.TAB);
+                    assertEquals(19, tbl.currentRow().get("Qty"));
+                    assertEquals("Locked", focus.getFocusedCell().getTableColumn().getId());
+                    press(grid, KeyCode.F2);
+                    assertNull(grid.getEditingCell());
+                    press(grid, KeyCode.END);
+                    press(grid, KeyCode.TAB);
+                    assertEquals("Price", focus.getFocusedCell().getTableColumn().getId());
+                    assertEquals(0, focus.getFocusedIndex());
+                    edt = edit(grid, 2);
+                    edt.setText("12");
+                    edt.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.TAB, true, false, false, false));
+                    assertEquals(12, tbl.currentRow().get("Price"));
+                    assertEquals("Locked", focus.getFocusedCell().getTableColumn().getId());
+                    press(grid, KeyCode.DOWN);
+                    assertEquals(1, focus.getFocusedIndex());
+                    assertEquals("Locked", focus.getFocusedCell().getTableColumn().getId());
+                    press(grid, KeyCode.HOME);
+                    press(grid, KeyCode.LEFT);
+                    assertSame(grid.getColumns().getFirst(), focus.getFocusedCell().getTableColumn());
+                    assertEquals(5, tbl.currentRow().get("Qty"));
+                } finally {
+                    stage.close();
+                }
+            }
+            return null;
+        });
+    }
+
     //  ● Focus changes
     /** Preserves invalid input when focus leaves the cell and posts a corrected draft. */
     @Test
@@ -320,6 +463,7 @@ class EditableGridTest extends FxTest {
                 edt.setText("bad");
                 btnSave.requestFocus();
                 assertTrue(btnSave.isFocused());
+                assertFalse(binder.applyPendingEdits());
                 assertNotNull(grid.getEditingCell());
                 assertEquals("bad", edt.getText());
                 assertEquals(1, tbl.currentRow().get(colQty));
@@ -369,6 +513,12 @@ class EditableGridTest extends FxTest {
                     press(cbo, KeyCode.ESCAPE);
                     assertEquals(10L, row.get(colKey));
                     assertEquals("Historical", row.get("Code"));
+                    cbo = editor(grid, 0, ComboBox.class);
+                    cbo.getSelectionModel().select(2);
+                    binder.cancelPendingEdits();
+                    assertNull(grid.getEditingCell());
+                    assertEquals("Historical", row.get("Code"));
+                    assertEquals(10L, row.get(colKey));
                     grid.getSortOrder().add(grid.getColumns().getFirst());
                     assertEquals(99L, grid.getItems().getFirst().get(colKey));
                     assertSame(row, tbl.currentRow());
@@ -379,7 +529,7 @@ class EditableGridTest extends FxTest {
                     assertEquals("IT", row.get("Code"));
                     cbo = editor(grid, 0, ComboBox.class);
                     cbo.getSelectionModel().select(0);
-                    press(cbo, KeyCode.ENTER);
+                    assertTrue(binder.applyPendingEdits());
                     assertNull(row.get(colKey));
                     assertNull(row.get("Code"));
                     assertSame(row, grid.getItems().getFirst());

@@ -197,7 +197,8 @@ final class GridDisplayColumn extends TableColumn<DataRow, Object> {
             setEditable(false);
             if (isToggle()) {
                 addEventHandler(MouseEvent.MOUSE_CLICKED, event -> {
-                    if (!isEmpty() && event.getButton() == MouseButton.PRIMARY && event.getClickCount() == 1) {
+                    if (!isEmpty() && getTableView().getEditingCell() == null
+                            && event.getButton() == MouseButton.PRIMARY && event.getClickCount() == 1) {
                         toggle(getIndex());
                     }
                 });

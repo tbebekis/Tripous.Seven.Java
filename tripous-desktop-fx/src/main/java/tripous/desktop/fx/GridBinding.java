@@ -55,7 +55,7 @@ final class GridBinding extends Binding {
     //  ● Private methods
     /** Lets the previous editor post before the pressed cell changes the selection. */
     private void focusBeforeSelection(MouseEvent event) {
-        if (event.getButton() != MouseButton.PRIMARY || grid.isFocused()
+        if (event.getButton() != MouseButton.PRIMARY || (grid.isFocused() && grid.getEditingCell() == null)
                 || !(event.getTarget() instanceof Node target)) {
             return;
         }
@@ -83,32 +83,53 @@ final class GridBinding extends Binding {
         }
     }
     /** Posts the active in-place editor before the view changes. */
-    private boolean postActiveEditor() {
+    boolean postActiveEditor() {
         if (grid.getEditingCell() == null) {
             return true;
         }
         for (Node node : grid.lookupAll(".table-cell")) {
-            if (node instanceof GridTextCell<?> cell && cell.isEditing()) {
+            if (!(node instanceof TableCell<?, ?> active) || active.getTableView() != grid || !active.isEditing()) {
+                continue;
+            }
+            if (active instanceof GridTextCell<?> cell) {
                 return cell.postBeforeNavigation();
             }
-            if (node instanceof GridLookupCell<?, ?> cell && cell.isEditing()) {
+            if (active instanceof GridLookupCell<?, ?> cell) {
                 return cell.postBeforeNavigation();
             }
         }
-        return true;
+        // A virtualized grid may still be waiting for its editing cell to materialize.
+        return binder == null || grid.getEditingCell() == null;
     }
     /** Sends grid selection changes to the data source. */
     private void selectionChanged(DataRow row) {
         if (!refreshing && (row == null || DS.rows().contains(row))) {
             DS.select(row);
             if (binder != null && DS.current() != row) {
-                refresh();
+                // Refreshing virtualized cells here would destroy the rejected draft.
+                refreshing = true;
+                try {
+                    restoreSelection();
+                } finally {
+                    refreshing = false;
+                }
             }
         }
     }
     /** Lets the data source sort its view instead of sorting the grid items in place. */
     private boolean sort(TableView<DataRow> table) {
         return refreshing || (binder == null ? DS.sort(table.getComparator()) : binder.sort());
+    }
+    /** Returns to the view's current row and keeps the original editor column on a veto. */
+    private void restoreSelection() {
+        DataRow row = DS.current();
+        if (row == null) {
+            grid.getSelectionModel().clearSelection();
+        } else if (grid.getSelectionModel().getSelectedItem() != row) {
+            var cell = grid.getEditingCell() == null ? grid.getFocusModel().getFocusedCell() : grid.getEditingCell();
+            int col = grid.getVisibleLeafIndex(cell.getTableColumn());
+            GridEditController.select(grid, grid.getItems().indexOf(row), col);
+        }
     }
     /** Updates the grid while suppressing intermediate selection and sort events. */
     private void refresh() {
@@ -130,13 +151,7 @@ final class GridBinding extends Binding {
             if (!grid.getItems().equals(DS.rows())) {
                 grid.getItems().setAll(DS.rows());
             }
-            DataRow row = DS.current();
-            if (row == null) {
-                grid.getSelectionModel().clearSelection();
-            } else if (grid.getSelectionModel().getSelectedItem() != row) {
-                int col = grid.getVisibleLeafIndex(grid.getFocusModel().getFocusedCell().getTableColumn());
-                GridEditController.select(grid, grid.getItems().indexOf(row), col);
-            }
+            restoreSelection();
             grid.refresh();
         } finally {
             refreshing = false;

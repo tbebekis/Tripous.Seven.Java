@@ -198,6 +198,9 @@ final class GridLookupCell<T, U> extends TableCell<DataRow, T> {
     /** Discards the pending selection and displays the stored value. */
     @Override
     public void cancelEdit() {
+        if (managed && GridEditController.restoreVetoedFocus(this, editingRow)) {
+            return;
+        }
         super.cancelEdit();
         clearValidation();
         editingRow = null;

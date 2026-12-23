@@ -56,6 +56,12 @@ public final class GridBinder extends Binding {
     private boolean closed;
 
     //  ● Private methods
+    /** Prevents a detached binder from controlling a subsequently rebound grid. */
+    private void checkOpen() {
+        if (closed) {
+            throw new IllegalStateException("GridBinder is closed.");
+        }
+    }
     /** Localizes a caption and removes a trailing Id word from compound names. */
     private static String header(String key) {
         var words = Strings.splitToWordList(Texts.L(key)).stream().map(String::strip)
@@ -370,14 +376,33 @@ public final class GridBinder extends Binding {
         }
     }
 
+    //  ● Pending edits
+    /** Posts the active cell before Save. Invalid input stays in the editor and returns false. */
+    public boolean applyPendingEdits() {
+        checkOpen();
+        return !editable || binding.postActiveEditor();
+    }
+    /** Applies the active draft through the common binding API. */
+    @Override
+    public void applyPendingEdit() {
+        applyPendingEdits();
+    }
+    /** Discards only the active cell draft, preserving previously posted row changes. */
+    public void cancelPendingEdits() {
+        checkOpen();
+        if (editable && grid.getEditingCell() != null) {
+            grid.edit(-1, null);
+        }
+    }
+
     //  ● Lifecycle
     /** Detaches listeners and removes the managed columns and rows, leaving the view open. */
     @Override
     public void close() {
         if (!closed) {
+            cancelPendingEdits();
             closed = true;
             if (editable) {
-                grid.edit(-1, null);
                 grid.setEditable(initiallyEditable);
             }
             binding.close();

@@ -195,6 +195,9 @@ final class GridTextCell<T> extends TableCell<DataRow, T> {
     /** Restores the displayed value when editing is cancelled. */
     @Override
     public void cancelEdit() {
+        if (editFormat != null && GridEditController.restoreVetoedFocus(this, editingRow)) {
+            return;
+        }
         clearValidation();
         super.cancelEdit();
         editingRow = null;

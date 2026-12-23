@@ -3,7 +3,7 @@
 A bound JavaFX `TableView` uses cell selection. Both manually configured and
 automatically generated columns participate in navigation. Hidden columns are
 skipped. Read-only cells can be selected and receive keyboard focus, and they
-stay out of edit mode. Automatically generated columns are read-only.
+stay out of edit mode. Only `GridBinder.bindEditableGrid` generates writable columns.
 
 ## Starting an edit
 
@@ -19,6 +19,7 @@ stay out of edit mode. Automatically generated columns are read-only.
 | --- | --- | --- |
 | `Tab` / `Shift+Tab` | Select the next or previous visible cell in the row, including read-only cells | Commit the draft, then move in the same direction |
 | `Left` / `Right` | Move within the current row | Move the text caret |
+| `Home` / `End` | Select the first or last visible column | Use the editor's native handling |
 | `Up` / `Down` | Move between rows and keep the column | Use the editor's native handling |
 | `Enter` | Open the editor if allowed | Commit and keep the edited cell selected |
 | `Escape` | Use the grid's normal handling | Discard the draft and keep the edited cell selected |
@@ -77,8 +78,20 @@ the grid and column are editable. A null value toggles to true. The cell
 stays out of edit mode and takes part in normal grid navigation.
 
 Text-based cell editors commit valid input when they lose focus. Clicking
-another cell posts the edit before moving the selection. Invalid input is
-discarded when the editor loses focus.
+another cell posts the edit before moving the selection. Manual editors discard
+invalid input on focus loss. Generated editors retain it for correction.
+
+## Pending edits in generated grids
+
+Call `GridBinder.applyPendingEdits()` before Save. It returns true when
+there is no active editor or the draft was accepted. Invalid input blocks
+the operation and stays available for correction. The same check applies
+before a change of current row or sort. An accepted edit can change the
+row's position or remove it from the filtered view.
+
+`GridBinder.cancelPendingEdits()` discards the active draft without
+validating it. Closing the binder also discards an open draft. Neither
+operation rolls back values already posted to the row.
 
 ## Sorting with an active editor
 

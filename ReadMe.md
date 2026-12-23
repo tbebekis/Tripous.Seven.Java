@@ -2695,6 +2695,15 @@ clears a nullable field. Required fields reject blank input. Invalid
 drafts stay available for correction on focus loss. Closing the binder
 discards an open editor and restores the grid's previous editable state.
 
+Before saving, call `binder.applyPendingEdits()` and stop if it returns
+`false`. A successful call posts the active cell to its row. It does
+not save the row to the database. Call `binder.cancelPendingEdits()` to
+discard only the active draft. Earlier changes remain in the row.
+
+Tab and Shift+Tab move within the row, including visible read-only cells.
+Home and End select the first and last visible columns outside edit mode.
+See the [grid navigation specification](tripous-desktop-fx/grid-navigation-spec.md).
+
 ## JavaFX field bindings
 
 Use the `Binder.bind` overload for the control. Text fields and text areas apply edits when they lose focus. In a bound text area, Shift+Enter inserts a newline. Check boxes update boolean columns when toggled.

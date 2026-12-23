@@ -37,6 +37,8 @@ final class GridEditController {
         int direction = event.isShiftDown() ? -1 : 1;
         switch (event.getCode()) {
             case TAB -> select(grid, row, col < 0 ? 0 : col + direction);
+            case HOME -> select(grid, row, 0);
+            case END -> select(grid, row, grid.getVisibleLeafColumns().size() - 1);
             case LEFT -> select(grid, row, col < 0 ? 0 : col - 1);
             case RIGHT -> select(grid, row, col < 0 ? 0 : col + 1);
             case UP -> select(grid, row < 0 || col < 0 ? row : row - 1, col);
@@ -96,6 +98,21 @@ final class GridEditController {
         grid.getSelectionModel().clearAndSelect(rowIndex, column);
         grid.scrollTo(rowIndex);
         grid.scrollToColumn(column);
+    }
+    /** JavaFX can move focus after the data view has already vetoed a row selection. */
+    static boolean restoreVetoedFocus(TableCell<DataRow, ?> cell, DataRow row) {
+        var grid = cell.getTableView();
+        if (row == null || grid == null || grid.getEditingCell() == null || !cell.isEditing()
+                || grid.getSelectionModel().getSelectedItem() != row || cell.getTableRow() == null
+                || cell.getTableRow().getItem() != row || grid.getEditingCell().getTableColumn() != cell.getTableColumn()) {
+            return false;
+        }
+        var focus = grid.getFocusModel();
+        if (focus.getFocusedIndex() == cell.getIndex()) {
+            return false;
+        }
+        focus.focus(cell.getIndex(), cell.getTableColumn());
+        return true;
     }
     /** Finishes an edit and resumes navigation from the same row after sorting. */
     static void finishEdit(TableCell<DataRow, ?> cell, int direction, Runnable finish) {
