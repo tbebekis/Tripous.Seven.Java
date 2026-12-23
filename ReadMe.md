@@ -2693,6 +2693,19 @@ binder.bindImage(photo, colPhoto);
 
 `bindImage` displays a `byte[]` or a local file path stored in a string column. The form controls the size and aspect ratio of the `ImageView`. Missing or unreadable images clear the view. Call `binder.refresh()` to reload a file after its contents change. Images never post edits or participate in required input checks.
 
+### Binding a LookupSource
+
+Use a `ComboBox<LookupItem>` when a field stores a key and displays a label. For a registered lookup, pass the field with its `lookupSource` name or supply the name explicitly. Each named binding creates its own source.
+
+```java
+binder.bindLookup(cboCountry, colCountryId, fieldCountry);
+binder.bindLookup(cboCurrency, colCurrencyId, "Currencies");
+```
+
+You can also pass a `LookupSource` as the third argument and an optional `FieldDef` as the fourth. Binding loads the list synchronously and can throw `SQLException`. To avoid database work on the JavaFX thread, load the source before handing it to the form. After replacing the contents of a form-owned source, call `binder.refresh()` to update the choices. Closing the binding leaves the source intact.
+
+User selections update the key and any snapshots mapped in the field's table definition. Snapshot matching uses the direct join alias, then the lookup table name or the lookup definition name. Clearing an optional selection clears its mapped snapshots. Changing rows or refreshing the editor preserves stored keys and snapshots, including keys missing from the list. Integral keys must fit the column type exactly.
+
 ## JavaFX integration tests
 
 From a graphical desktop session, run `mvn -Pjavafx-integration verify` to run

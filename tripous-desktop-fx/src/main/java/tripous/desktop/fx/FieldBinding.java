@@ -150,18 +150,20 @@ abstract class FieldBinding<T> extends Binding {
     }
 
     //  ● Event handling
-    /** Writes a user edit to the current row. */
-    final void writeValue(T value) {
+    /** Returns the row that accepted a user edit, or null when the edit was suppressed. */
+    final DataRow writeValue(T value) {
         if (!updating && !closed && !readOnly && !control.isDisabled()) {
             if (value == null && !nullable) {
                 refresh(true);
-                return;
+                return null;
             }
             DataRow row = boundRow();
             if (row != null) {
                 row.set(col, value);
+                return row;
             }
         }
+        return null;
     }
     /** Posts any pending edit and reports whether navigation may continue. */
     boolean postBeforeNavigation() {

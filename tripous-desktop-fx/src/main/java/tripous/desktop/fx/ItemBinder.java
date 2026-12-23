@@ -8,6 +8,7 @@
 
 package tripous.desktop.fx;
 
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -24,9 +25,12 @@ import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.image.ImageView;
 import tripous.data.DataColumn;
+import tripous.data.DataRegistry;
 import tripous.data.DataRow;
 import tripous.data.DataView;
 import tripous.data.FieldDef;
+import tripous.data.LookupItem;
+import tripous.data.LookupSource;
 
 /** Owns the field bindings for one item view on the JavaFX application thread. */
 public final class ItemBinder implements AutoCloseable {
@@ -45,7 +49,10 @@ public final class ItemBinder implements AutoCloseable {
     /** Checks the lifetime before the factory installs any listeners. */
     private Binding bindField(FieldDef definition, Supplier<Binding> factory) {
         checkOpen();
-        FieldBinding<?> field = (FieldBinding<?>) factory.get();
+        return own(definition, (FieldBinding<?>) factory.get());
+    }
+    /** Applies field metadata and tracks a successfully initialized binding. */
+    private Binding own(FieldDef definition, FieldBinding<?> field) {
         field.manage(definition, () -> fields.remove(field));
         fields.add(field);
         return field;
@@ -157,6 +164,39 @@ public final class ItemBinder implements AutoCloseable {
     public <T> Binding bind(ListView<DataRow> lbo, DataColumn<T> col, DataView dsChoices,
                             DataColumn<T> colValue, DataColumn<String> colDisplay, FieldDef field) {
         return bindField(field, () -> Binder.bind(lbo, DS, col, dsChoices, colValue, colDisplay));
+    }
+
+    //  ● Lookup sources
+    /** Resolves the lookup named by the field in the data registry. */
+    public <T> Binding bindLookup(ComboBox<LookupItem> cbo, DataColumn<T> col, FieldDef field) throws SQLException {
+        Objects.requireNonNull(field, "field");
+        if (!field.isLookup()) {
+            throw new IllegalArgumentException("The field has no lookup source: " + field.name());
+        }
+        return bindLookup(cbo, col, field.lookupSource(), field);
+    }
+    /** Creates an independent source from a registered lookup definition. */
+    public <T> Binding bindLookup(ComboBox<LookupItem> cbo, DataColumn<T> col, String name) throws SQLException {
+        return bindLookup(cbo, col, name, null);
+    }
+    /** Uses an explicit registered lookup name and the supplied field's snapshot mappings. */
+    public <T> Binding bindLookup(ComboBox<LookupItem> cbo, DataColumn<T> col, String name,
+                                  FieldDef field) throws SQLException {
+        checkOpen();
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("A lookup name is required.");
+        }
+        return bindLookup(cbo, col, DataRegistry.lookups().get(name).create(), field);
+    }
+    /** Binds an existing source, including a list loaded by the application. */
+    public <T> Binding bindLookup(ComboBox<LookupItem> cbo, DataColumn<T> col, LookupSource source) throws SQLException {
+        return bindLookup(cbo, col, source, null);
+    }
+    /** Uses a form-owned source and copies snapshots only on accepted user selections. */
+    public <T> Binding bindLookup(ComboBox<LookupItem> cbo, DataColumn<T> col, LookupSource source,
+                                  FieldDef field) throws SQLException {
+        checkOpen();
+        return own(field, new LookupSourceBinding<>(cbo, DS, col, source, field));
     }
 
     //  ● Synchronization
