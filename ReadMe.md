@@ -547,6 +547,48 @@ Rebuild the group when the user changes. Use `canExecute()` separately
 to update the enabled state. Removing a binding leaves an invocation
 already inside its handler free to finish.
 
+## Broadcasting application events
+
+Use `Broadcaster` to notify interested objects without keeping direct
+references to them. Each listener receives all event names and decides
+which ones to handle. Keep the listener reference for removal.
+
+```java
+IBroadcasterListener listener = args -> {
+    if ("DataModule.Saved".equals(args.eventName())) {
+        System.out.println(args.params().get("Id"));
+    }
+};
+Broadcaster.add(listener);
+try {
+    Broadcaster.send("DataModule.Saved", this, Map.of("Id", 42));
+} finally {
+    Broadcaster.remove(listener);
+}
+```
+
+For a subclass of `BroadcasterListener`, call `register()` explicitly after
+construction. Both `unregister()` and `close()` remove the subscription.
+The broadcaster holds strong references until removal. A listener can
+override `isDisposed()` to skip delivery while still registered.
+
+Each broadcast takes a snapshot of the listeners and skips the sender.
+`send()` calls listeners in registration order on the caller's thread.
+An exception stops delivery and reaches the caller. `post()` starts one
+virtual thread per eligible listener and returns without waiting. Delivery
+order is unspecified. Schedule UI work on the appropriate UI thread.
+
+All recipients share one `BroadcasterArgs` and the supplied parameter map.
+Prefer immutable parameters for posted messages. Removing a listener
+does not cancel work already scheduled.
+
+`Broadcaster.setActive(false)` disables new broadcasts.
+`BroadcasterListener.setActive(false)` only disables local forwarding
+through `onMessage(args)`. Subclasses decide when to call that method
+from `processBroadcasterMessage(args)`. Local subscribers registered with
+`addMessageListener()` receive the forwarding listener and the original
+arguments.
+
 ## Exchanging configuration dialog settings
 
 `ConfigDialogPacket.scopes()` groups editable settings by `ConfigScope`.
