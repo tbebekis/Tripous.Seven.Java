@@ -14,7 +14,6 @@ import java.util.Objects;
 import java.util.function.IntPredicate;
 
 import javafx.scene.control.ContextMenu;
-import javafx.scene.control.MenuItem;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.stage.WindowEvent;
@@ -54,11 +53,9 @@ public class AppFormPagerHandler {
     }
     /** Updates availability when the menu opens and takes a fresh snapshot on invocation. */
     private void addAction(ContextMenu menu, Tab anchor, String text, IntPredicate include) {
-        var item = new MenuItem(text);
+        var item = MenuExtensions.addMenuItem(menu.getItems(), text, () -> closeTabs(targets(anchor, include)));
         menu.addEventHandler(WindowEvent.WINDOW_SHOWING,
                 event -> item.setDisable(targets(anchor, include).isEmpty()));
-        item.setOnAction(event -> closeTabs(targets(anchor, include)));
-        menu.getItems().add(item);
     }
     /** Configures the optional context menu for a form tab. */
     private void configureMenu(Tab tab) {

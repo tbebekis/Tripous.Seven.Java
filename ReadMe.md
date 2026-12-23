@@ -2964,6 +2964,30 @@ Combo boxes follow an `ObservableList` directly and copy other iterables.
 Use `placeControlBefore(pivot, item)` or `placeControlAfter(pivot, item)`
 to reorder existing items. Switching panels clears the old panel.
 
+### Building menus and registering form commands
+
+Use `MenuExtensions` with a JavaFX `Menu` or a list of menu items, such as
+the list returned by `ContextMenu.getItems()`. Use `addMenu()` for a submenu
+and `addMenuItem()` for a leaf.
+
+```java
+var menu = new ContextMenu();
+var view = MenuExtensions.addMenu(menu.getItems(), "View");
+MenuExtensions.addMenuItem(view, "Expand", () -> Ui.expandAll(tree, true));
+MenuExtensions.addSeparator(view);
+MenuExtensions.addCheckBoxMenuItem(view, "Toolbar", bar.isVisible(),
+        event -> bar.setVisible(((CheckMenuItem) event.getSource()).isSelected()));
+```
+
+An optional tag is available through `getUserData()`. Setting the initial
+check state does not run the action.
+
+`CommandRegistryExtensions.registerDataFormCommand()` takes a registry, a
+`FormDef`, a title key, an image file name, a placement or set of placements,
+and a synchronous handler. The form supplies the command name and security
+level. The handler receives the command and user context and opens the form.
+Use the returned `CommandDef` to build the toolbar or command tree.
+
 ### Displaying a command sidebar
 
 Use a separate `AppFormPagerHandler` for the sidebar. Supply the definitions
