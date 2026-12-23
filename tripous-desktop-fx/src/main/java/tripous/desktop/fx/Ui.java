@@ -294,6 +294,28 @@ public final class Ui {
         return fileDialog(true, caller, extensions);
     }
 
+    //  ● Desktop notifications
+    /** Displays a transient notification on the JavaFX thread. */
+    public static DesktopNote note(String message, DesktopNoteType type) {
+        return DesktopNote.show(message, type);
+    }
+    /** Displays an informational note. */
+    public static DesktopNote infoNote(String message) {
+        return note(message, DesktopNoteType.Information);
+    }
+    /** Displays a success note. */
+    public static DesktopNote successNote(String message) {
+        return note(message, DesktopNoteType.Success);
+    }
+    /** Displays a warning note. */
+    public static DesktopNote warningNote(String message) {
+        return note(message, DesktopNoteType.Warning);
+    }
+    /** Displays an error note. */
+    public static DesktopNote errorNote(String message) {
+        return note(message, DesktopNoteType.Error);
+    }
+
     //  ● Dispatch
     /** Delivers asynchronous failures to the JavaFX application's error handler. */
     static void reportFailure(Throwable failure) {

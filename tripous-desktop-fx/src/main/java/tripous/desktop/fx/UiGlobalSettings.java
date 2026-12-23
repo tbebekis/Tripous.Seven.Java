@@ -19,11 +19,11 @@ import tripous.Sys;
 
 /** Observable settings for desktop layouts, grids and notifications. */
 public final class UiGlobalSettings extends PropertyChangedSupport {
-    private static final String defaultNoteForeground = "#FF000000";
-    private static final String defaultNoteInfoBackground = "#FFFFFFD7";
-    private static final String defaultNoteSuccessBackground = "#FFE7FFFF";
-    private static final String defaultNoteWarningBackground = "#FFE7FFE7";
-    private static final String defaultNoteErrorBackground = "#FFFFE7E7";
+    static final String defaultNoteForeground = "#FF000000";
+    static final String defaultNoteInfoBackground = "#FFFFFFD7";
+    static final String defaultNoteSuccessBackground = "#FFE7FFFF";
+    static final String defaultNoteWarningBackground = "#FFE7FFE7";
+    static final String defaultNoteErrorBackground = "#FFFFE7E7";
 
     private volatile int formColumnCount;
     private volatile double formColumnWidth;

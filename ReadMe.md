@@ -2586,6 +2586,9 @@ Use the **Theme** selector next to the Customers heading to preview all
 six desktop themes. The demo starts in Dark and keeps the choice for the
 current session. It runs without a configuration database.
 
+Open **Notifications** to preview a single notification or choose
+**Show all four** to see how the notes stack. Click a note to keep it open.
+
 Select a customer, edit the name in the text field, and leave the field. You can also edit the name by double-clicking its cell in the grid. Click the **Name** column header to sort. If editing a name changes its position in the sorted grid, the same record remains selected.
 
 The **Filter by name** field filters the grid as you type. The current record stays selected while it remains visible. If the filter hides it, the first visible row becomes selected. When there are no matches, the fields are cleared.
@@ -2859,6 +2862,23 @@ Normal window close requests, `close()` and `hide()` leave it open.
 `Ui.inputBox()` delegates to `InputBox.showModal()`. Use `Ui.pleaseWait()`
 to share one progress window. Repeated calls update the message and retain
 the original owner. After `closeDialog()` the next call opens a new window.
+
+### Showing desktop notifications
+
+On the JavaFX application thread, call `Ui.infoNote(message)`,
+`Ui.successNote(message)`, `Ui.warningNote(message)` or `Ui.errorNote(message)`.
+Use `Ui.note(message, type)` when the application selects a `DesktopNoteType`
+at runtime. Each method returns the displayed `DesktopNote`.
+
+The newest note appears at the bottom right of the main window or, if
+unavailable, the primary screen's working area. Notes close after 10 seconds
+by default. Click a note to stop its timer and remove it from the automatic
+stack. Drag its title to move it, resize it from the lower right, or select
+and copy message text. Press Escape or click × to close it.
+
+`Ui.settings()` supplies the size, duration (1–30 seconds) and colors for
+new notes. Eight-digit colors use the C# `#AARRGGBB` format. Invalid colors
+fall back to the defaults. Changing the theme preserves the note colors.
 
 ### Managing form tabs
 

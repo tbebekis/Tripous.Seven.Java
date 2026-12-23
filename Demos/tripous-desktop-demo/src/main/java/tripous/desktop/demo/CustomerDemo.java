@@ -33,6 +33,9 @@ import javafx.scene.control.DatePicker;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
+import javafx.scene.control.MenuButton;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
@@ -55,6 +58,7 @@ import tripous.data.DataTableEvent;
 import tripous.data.MemTable;
 import tripous.desktop.fx.Binder;
 import tripous.desktop.fx.Binding;
+import tripous.desktop.fx.DesktopNoteType;
 import tripous.desktop.fx.Ui;
 
 /** Demonstrates browsing and editing customers. */
@@ -91,6 +95,34 @@ public class CustomerDemo extends Application {
     private final List<Binding> bindings = new ArrayList<>();
 
     //  ● Appearance
+    /** Offers individual sample notifications and a combined stacking preview. */
+    private MenuButton createNoteMenu() {
+        var btnNotes = new MenuButton("Notifications");
+        btnNotes.setId("btnNotes");
+        for (var type : DesktopNoteType.values()) {
+            var item = new MenuItem(type.name());
+            item.setOnAction(event -> showSampleNote(type));
+            btnNotes.getItems().add(item);
+        }
+        var all = new MenuItem("Show all four");
+        all.setOnAction(event -> {
+            for (var type : DesktopNoteType.values()) {
+                showSampleNote(type);
+            }
+        });
+        btnNotes.getItems().addAll(new SeparatorMenuItem(), all);
+        return btnNotes;
+    }
+    /** Demonstrates notification types without changing customer records. */
+    private void showSampleNote(DesktopNoteType type) {
+        String message = switch (type) {
+            case Information -> "Click a notification to keep it open.";
+            case Success -> "Sample: Customer details saved.";
+            case Warning -> "Sample: Unsaved changes will be lost.";
+            case Error -> "Sample: A customer name is required.";
+        };
+        Ui.note(message, type);
+    }
     /** Previews the standard themes without requiring a configuration database. */
     private HBox createHeader() {
         Ui.setSupportedThemes(Ui.standardThemes());
@@ -106,7 +138,7 @@ public class CustomerDemo extends Application {
         lblTitle.getStyleClass().add("page-title");
         var space = new Region();
         HBox.setHgrow(space, Priority.ALWAYS);
-        var header = new HBox(12, lblTitle, space, lblTheme, cboTheme);
+        var header = new HBox(12, lblTitle, space, createNoteMenu(), lblTheme, cboTheme);
         header.setAlignment(Pos.CENTER_LEFT);
         return header;
     }
@@ -217,6 +249,12 @@ public class CustomerDemo extends Application {
         var scene = new Scene(root, 1120, 750);
         scene.getStylesheets().add(CustomerDemo.class.getResource("customers.css").toExternalForm());
         stage.setScene(scene);
+        Ui.setMainWindow(stage);
+        stage.addEventHandler(javafx.stage.WindowEvent.WINDOW_HIDDEN, event -> {
+            if (Ui.mainWindow() == stage) {
+                Ui.setMainWindow(null);
+            }
+        });
         stage.show();
     }
 

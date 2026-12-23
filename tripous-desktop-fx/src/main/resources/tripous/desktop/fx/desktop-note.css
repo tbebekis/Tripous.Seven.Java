@@ -1,0 +1,57 @@
+/* Tripous.Seven | Copyright (c) 2026 Theodoros Bebekis | SPDX-License-Identifier: MIT */
+
+.root.desktop-note {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-border-width: 2;
+    -fx-padding: 1;
+}
+.desktop-note:selected { -fx-border-color: rgba(31,35,40,0.35); }
+.desktop-note .note-box {
+    -fx-background-color: -note-background;
+    -fx-border-color: -note-border;
+    -fx-border-width: 1 1 1 6;
+}
+.desktop-note .note-caption {
+    -fx-border-color: transparent transparent -note-border transparent;
+    -fx-pref-height: 28;
+    -fx-min-height: 28;
+    -fx-padding: 0 3 0 6;
+}
+.desktop-note .note-title {
+    -fx-text-fill: -note-text;
+    -fx-font-size: 13px;
+    -fx-font-weight: bold;
+    -fx-pref-height: 26;
+}
+.desktop-note .note-caption .button {
+    -fx-text-fill: -note-text;
+    -fx-background-color: transparent;
+    -fx-padding: 0;
+    -fx-font-size: 17px;
+    -fx-pref-width: 22;
+    -fx-pref-height: 22;
+}
+.desktop-note .note-caption .button:hover { -fx-background-color: rgba(0,0,0,0.10); }
+.desktop-note .text-area {
+    -fx-text-fill: -note-text;
+    -fx-font-family: monospace;
+    -fx-font-size: 13px;
+    -fx-background-color: transparent;
+    -fx-padding: 4;
+    -fx-highlight-fill: #365575;
+    -fx-highlight-text-fill: white;
+}
+.desktop-note .text-area .scroll-pane, .desktop-note .text-area .viewport {
+    -fx-background-color: transparent;
+}
+.desktop-note .text-area .content {
+    -fx-background-color: rgba(255,255,255,0.35);
+    -fx-padding: 4;
+}
+.desktop-note .note-grip {
+    -fx-background-color: linear-gradient(to bottom right, transparent 53%, -note-text 54%,
+        -note-text 59%, transparent 60%, transparent 71%, -note-text 72%, -note-text 77%, transparent 78%);
+    -fx-background-insets: 4 2 2 4;
+    -fx-opacity: 0.48;
+}
