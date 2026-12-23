@@ -155,9 +155,13 @@ public class GridColumnDef extends BaseDef {
         }
         return this;
     }
+    /** Reports whether an explicit editor pattern overrides the type default. */
+    boolean hasEditFormat() {
+        return editFormat != null && !editFormat.isBlank();
+    }
     /** Returns the editor format. */
     public String editFormat() {
-        if (editFormat != null && !editFormat.isBlank()) {
+        if (hasEditFormat()) {
             return editFormat;
         }
         return isDateTime() ? Types.getDefaultFormat(dataType) : "";

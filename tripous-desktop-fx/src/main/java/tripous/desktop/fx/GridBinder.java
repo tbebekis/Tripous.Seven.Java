@@ -34,7 +34,7 @@ import tripous.data.FieldDef;
 import tripous.data.SelectDef;
 import tripous.data.TableDef;
 
-/** Owns the read-only columns and data-view connection of one JavaFX table. */
+/** Owns the generated columns and data-view connection of one JavaFX table. */
 public final class GridBinder extends Binding {
     private final TableView<DataRow> grid;
     private final DataView DS;
@@ -43,6 +43,8 @@ public final class GridBinder extends Binding {
     private final List<GridColumnDef> definitions;
     private final Locale locale;
     private final GridBinding binding;
+    private final boolean editable;
+    private final boolean initiallyEditable;
     private List<DataColumn<?>> schema;
     private List<GridDisplayColumn> columns;
     private boolean fitted;
@@ -94,20 +96,39 @@ public final class GridBinder extends Binding {
         }
         return col.caption().isBlank() ? col.name() : col.caption();
     }
+    /** Keeps restricted fields and fields requiring specialized editors out of direct cell editing. */
+    private boolean allowsEditing(DataColumn<?> col, FieldDef field, GridColumnDef def, Set<DataColumnType> types) {
+        if (!editable || col.readOnly() || col.isComputed() || def.isReadOnly() || def.hasLookup()
+                || types.contains(DataColumnType.Lookup) || types.contains(DataColumnType.Image)
+                || types.contains(DataColumnType.Memo)) {
+            return false;
+        }
+        if (table != null && table.isDetail() && col.name().equalsIgnoreCase(table.detailField())) {
+            return false;
+        }
+        return field == null || !field.isReadOnly() && !field.isReadOnlyUI() && !field.isLookup()
+                && !field.isLocator() && !field.isMemo() && !field.isLargeMemo() && !field.isImage()
+                && !field.isImagePath() && (field.snapshotOf() == null || field.snapshotOf().isBlank())
+                && (field.tableDef() == null || !field.tableDef().isJoin());
+    }
     /** Combines metadata on a private copy and projects split date-time fields into two columns. */
     private void addColumns(List<GridDisplayColumn> result, DataColumn<?> col, GridColumnDef explicit) {
         FieldDef field = table == null ? null : table.findColumnField(col.name());
         var def = explicit == null ? GridColumnDef.from(col, field) : explicit.clone();
         def.setName(col.name());
+        var flags = types(col);
+        boolean writable = allowsEditing(col, field, def, flags);
         def.setDataType(col.type()).setSourceAllowsNull(col.allowDbNull()).setReadOnly(true);
         def.setTitleKey(title(col, field, explicit));
+        if (field != null && !def.hasEditFormat()) {
+            def.setEditFormat(field.editFormat());
+        }
         if (field != null && !def.hasDisplayFormat()) {
             def.setDisplayFormat(field.displayFormat());
         }
         if (explicit == null && field != null && field.isHidden()) {
             def.setVisibleIndex(-1);
         }
-        var flags = types(col);
         var mode = field == null ? DateTimeDisplayMode.Default : field.dateTimeDisplayMode();
         boolean text = flags.contains(DataColumnType.Text) || flags.contains(DataColumnType.Memo);
         if (text && !flags.contains(DataColumnType.Boolean)) {
@@ -147,7 +168,11 @@ public final class GridBinder extends Binding {
                 def.setDisplayFormat(Sys.settings().dateFormat());
             }
         }
-        result.add(new GridDisplayColumn(col, def, id, caption, locale));
+        var column = new GridDisplayColumn(col, def, id, caption, locale);
+        if (writable) {
+            column.enableEditing(col, field, locale);
+        }
+        result.add(column);
     }
     /** Builds a stable projection in schema order or the supplied visible order. */
     private List<GridDisplayColumn> createColumns() {
@@ -206,14 +231,19 @@ public final class GridBinder extends Binding {
     //  ● Construction
     /** Checks all column definitions before taking over the grid. */
     private GridBinder(TableView<DataRow> grid, DataView ds, SelectDef select, TableDef table,
-                       List<GridColumnDef> definitions, Locale locale, boolean goToFirst) {
+                       List<GridColumnDef> definitions, Locale locale, boolean goToFirst, boolean editable) {
         this.grid = Objects.requireNonNull(grid, "grid");
         DS = Objects.requireNonNull(ds, "data source");
         this.select = select;
         this.table = table;
         this.definitions = List.copyOf(definitions);
         this.locale = Objects.requireNonNull(locale, "locale");
+        this.editable = editable;
+        initiallyEditable = grid.isEditable();
         columns = createColumns();
+        if (editable) {
+            grid.setEditable(true);
+        }
         binding = new GridBinding(grid, ds, this);
         if (goToFirst && DS.count() > 0) {
             DS.first();
@@ -240,7 +270,34 @@ public final class GridBinder extends Binding {
     /** Binds a grid-local layout, optionally preserving the data view's current row. */
     public static GridBinder bindGrid(TableView<DataRow> grid, DataView ds, SelectDef select, TableDef table,
                                       List<GridColumnDef> definitions, Locale locale, boolean goToFirst) {
-        return new GridBinder(grid, ds, select, table, definitions, locale, goToFirst);
+        return new GridBinder(grid, ds, select, table, definitions, locale, goToFirst, false);
+    }
+
+    //  ● Editable grids
+    /** Creates editors for supported writable schema columns. */
+    public static GridBinder bindEditableGrid(TableView<DataRow> grid, DataView ds) {
+        return bindEditableGrid(grid, ds, null, null);
+    }
+    /** Creates schema editors and optionally selects the first visible row. */
+    public static GridBinder bindEditableGrid(TableView<DataRow> grid, DataView ds, boolean goToFirst) {
+        return bindEditableGrid(grid, ds, null, null, List.of(), Locale.getDefault(Locale.Category.FORMAT), goToFirst);
+    }
+    /** Applies field restrictions and formats to the generated editors. */
+    public static GridBinder bindEditableGrid(TableView<DataRow> grid, DataView ds, TableDef table) {
+        return bindEditableGrid(grid, ds, null, table);
+    }
+    /** Combines SELECT presentation hints and field definitions on an editable grid. */
+    public static GridBinder bindEditableGrid(TableView<DataRow> grid, DataView ds, SelectDef select, TableDef table) {
+        return bindEditableGrid(grid, ds, select, table, List.of(), Locale.getDefault(Locale.Category.FORMAT), true);
+    }
+    /** Creates editors for the selected grid columns. */
+    public static GridBinder bindEditableGrid(TableView<DataRow> grid, DataView ds, List<GridColumnDef> definitions) {
+        return bindEditableGrid(grid, ds, null, null, definitions, Locale.getDefault(Locale.Category.FORMAT), true);
+    }
+    /** Configures the layout, application locale and initial selection of an editable grid. */
+    public static GridBinder bindEditableGrid(TableView<DataRow> grid, DataView ds, SelectDef select, TableDef table,
+                                              List<GridColumnDef> definitions, Locale locale, boolean goToFirst) {
+        return new GridBinder(grid, ds, select, table, definitions, locale, goToFirst, true);
     }
 
     //  ● Synchronization
@@ -286,6 +343,10 @@ public final class GridBinder extends Binding {
     public void close() {
         if (!closed) {
             closed = true;
+            if (editable) {
+                grid.edit(-1, null);
+                grid.setEditable(initiallyEditable);
+            }
             binding.close();
             grid.getSortOrder().clear();
             grid.getColumns().clear();

@@ -43,10 +43,13 @@ final class GridEditController {
             case DOWN -> select(grid, row < 0 || col < 0 ? row : row + 1, col);
             case ENTER, F2 -> startEdit();
             case SPACE -> {
-                if (!(cell.getTableColumn() instanceof GridBooleanColumn booleanColumn)) {
+                if (cell.getTableColumn() instanceof GridBooleanColumn booleanColumn) {
+                    booleanColumn.toggle(row);
+                } else if (cell.getTableColumn() instanceof GridDisplayColumn column && column.isToggle()) {
+                    column.toggle(row);
+                } else {
                     return;
                 }
-                booleanColumn.toggle(row);
             }
             default -> { return; }
         }
@@ -65,6 +68,7 @@ final class GridEditController {
         TablePosition<DataRow, ?> cell = grid.getFocusModel().getFocusedCell();
         TableColumn<DataRow, ?> col = cell.getTableColumn();
         if (cell.getRow() >= 0 && col != null && !(col instanceof GridBooleanColumn)
+                && !(col instanceof GridDisplayColumn column && column.isToggle())
                 && grid.isEditable() && col.isEditable()) {
             grid.edit(cell.getRow(), col);
         }
@@ -99,6 +103,10 @@ final class GridEditController {
         TableColumn<DataRow, ?> col = cell.getTableColumn();
         DataRow row = grid.getItems().get(cell.getIndex());
         finish.run();
+        resume(grid, col, row, direction);
+    }
+    /** Resumes navigation only after the editor has accepted its draft. */
+    static void resume(TableView<DataRow> grid, TableColumn<DataRow, ?> col, DataRow row, int direction) {
         int index = grid.getItems().indexOf(row);
         int columnIndex = grid.getVisibleLeafIndex(col);
         grid.requestFocus();

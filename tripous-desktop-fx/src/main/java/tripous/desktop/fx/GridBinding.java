@@ -70,6 +70,10 @@ final class GridBinding extends Binding {
                 }
                 transferringFocus = true;
                 try {
+                    if (binder != null && !postActiveEditor()) {
+                        event.consume();
+                        return;
+                    }
                     grid.requestFocus();
                 } finally {
                     transferringFocus = false;

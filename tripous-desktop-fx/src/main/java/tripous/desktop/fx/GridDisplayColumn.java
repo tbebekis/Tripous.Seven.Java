@@ -22,16 +22,21 @@ import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.geometry.Pos;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
+import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.text.Text;
 import tripous.Sys;
+import tripous.Texts;
 import tripous.data.DataColumn;
 import tripous.data.DataRow;
+import tripous.data.FieldDef;
 
 /** Projects typed values for sorting and applies formatting only when rendering a cell. */
 final class GridDisplayColumn extends TableColumn<DataRow, Object> {
     private final Function<DataRow, Object> project;
     private final Function<Object, String> format;
     private final GridColumnDef definition;
+    private DataColumn<?> flagColumn;
 
     //  ● Private methods
     /** Preserves the stored type unless the view explicitly projects a flag or date part. */
@@ -102,6 +107,44 @@ final class GridDisplayColumn extends TableColumn<DataRow, Object> {
         setCellFactory(column -> new DisplayCell(position(def.alignment())));
     }
 
+    //  ● Editing
+    /** Installs direct Boolean toggling or a typed text editor for a writable field. */
+    void enableEditing(DataColumn<?> col, FieldDef field, Locale locale) {
+        if (definition.isBool()) {
+            if (col.type() != Boolean.class && !GridValueEditor.integral(col.type())) {
+                return;
+            }
+            flagColumn = col;
+        } else {
+            if (!GridValueEditor.supports(col.type())) {
+                return;
+            }
+            var editor = new GridValueEditor(col, field, definition, locale);
+            setCellFactory(column -> {
+                var cell = new GridTextCell<Object>(editor::parse, this::display, editor::format,
+                        Texts.L("Enter a valid value for") + " " + getText() + ".");
+                cell.setAlignment(position(definition.alignment()));
+                return cell;
+            });
+            setOnEditCommit(event -> event.getRowValue().set(col.name(), event.getNewValue()));
+        }
+        definition.setReadOnly(false);
+        setEditable(true);
+    }
+    /** Reports whether Space and primary clicks toggle this column directly. */
+    boolean isToggle() {
+        return flagColumn != null;
+    }
+    /** Writes a Boolean or a correctly typed zero or one and follows the edited row. */
+    void toggle(int index) {
+        if (isToggle()) {
+            GridBooleanColumn.toggle(this, index, row -> {
+                boolean selected = !Sys.toBoolean(row.get(flagColumn));
+                row.set(flagColumn.name(), FieldFormats.flag(flagColumn.type(), selected));
+            });
+        }
+    }
+
     //  ● Presentation
     /** Returns the grid-local metadata for ordering and sorting. */
     GridColumnDef definition() {
@@ -123,13 +166,20 @@ final class GridDisplayColumn extends TableColumn<DataRow, Object> {
         setPrefWidth(Math.clamp(Math.ceil(width), 56, 480));
     }
 
-    /** Displays formatted, non-interactive values in virtualized table cells. */
+    /** Displays formatted values and handles writable Boolean markers. */
     private final class DisplayCell extends TableCell<DataRow, Object> {
         //  ● Construction
         /** Applies the column alignment once per cell. */
         DisplayCell(Pos alignment) {
             setAlignment(alignment);
             setEditable(false);
+            if (isToggle()) {
+                addEventHandler(MouseEvent.MOUSE_CLICKED, event -> {
+                    if (!isEmpty() && event.getButton() == MouseButton.PRIMARY && event.getClickCount() == 1) {
+                        toggle(getIndex());
+                    }
+                });
+            }
         }
 
         //  ● Presentation

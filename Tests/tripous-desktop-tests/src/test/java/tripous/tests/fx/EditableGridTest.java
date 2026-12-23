@@ -1,0 +1,327 @@
+/*
+ * Tripous.Seven
+ * Copyright (c) 2026 Theodoros Bebekis
+ *
+ * SPDX-License-Identifier: MIT
+ * See LICENSE for details.
+ */
+
+package tripous.tests.fx;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Locale;
+
+import javafx.scene.Scene;
+import javafx.scene.control.Button;
+import javafx.scene.control.TableCell;
+import javafx.scene.control.TableView;
+import javafx.scene.control.TextField;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.layout.VBox;
+import javafx.stage.Stage;
+import org.junit.jupiter.api.Test;
+import tripous.data.DataColumn;
+import tripous.data.DataColumnType;
+import tripous.data.DataRow;
+import tripous.data.FieldFlags;
+import tripous.data.MemTable;
+import tripous.data.SelectDef;
+import tripous.data.TableDef;
+import tripous.desktop.fx.GridBinder;
+import tripous.desktop.fx.GridColumnDef;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Exercises generated editors in a live, virtualized JavaFX grid. */
+class EditableGridTest extends FxTest {
+    //  ● Private methods
+    /** Displays a grid and forces the first visible cells to be created. */
+    private static Stage show(TableView<DataRow> grid, Button btnSave) {
+        var stage = new Stage();
+        stage.setScene(new Scene(new VBox(grid, btnSave), 800, 360));
+        stage.show();
+        stage.requestFocus();
+        grid.applyCss();
+        grid.layout();
+        return stage;
+    }
+    /** Starts editing the current row in the selected visible column. */
+    private static TextField edit(TableView<DataRow> grid, int index) {
+        grid.applyCss();
+        grid.layout();
+        var column = grid.getVisibleLeafColumn(index);
+        int row = grid.getSelectionModel().getSelectedIndex();
+        grid.getSelectionModel().clearAndSelect(row, column);
+        grid.edit(row, column);
+        for (var node : grid.lookupAll(".table-cell")) {
+            if (node instanceof TableCell<?, ?> cell && cell.isEditing() && cell.getTableColumn() == column) {
+                return assertInstanceOf(TextField.class, cell.getGraphic());
+            }
+        }
+        throw new AssertionError("Missing editor for " + column.getId());
+    }
+    /** Sends one keyboard command through the actual editor or grid event filters. */
+    private static void press(javafx.scene.Node node, KeyCode key) {
+        node.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", key, false, false, false, false));
+    }
+
+    //  ● Metadata
+    /** Only eligible columns receive an editor, even with conflicting metadata. */
+    @Test
+    void combinesRestrictionsAndRestoresGrid() throws Exception {
+        onFx(() -> {
+            var tbl = new MemTable("Sales");
+            var table = new TableDef();
+            var colQty = new DataColumn<>("Qty", Integer.class);
+            tbl.addColumn(colQty);
+            for (String name : List.of("Locked", "Field", "UI", "Layout", "Reference", "Notes")) {
+                tbl.addColumn(new DataColumn<>(name, String.class));
+            }
+            tbl.findColumn("Locked").setReadOnly(true);
+            table.addString("Field").setFlags(FieldFlags.ReadOnly);
+            table.addString("UI").setFlags(FieldFlags.ReadOnlyUI);
+            table.addString("Reference").setLookupSource("Countries");
+            table.addString("Notes").setMemo();
+            var colTotal = new DataColumn<>("Total", Integer.class);
+            tbl.addColumn(colTotal);
+            colTotal.setExpression("Qty * 2");
+            tbl.addColumn(new DataColumn<>("When", LocalDateTime.class));
+            var layout = tbl.columns().stream().map(GridColumnDef::from).toList();
+            layout.get(1).setReadOnly(false);
+            layout.get(4).setReadOnly(true);
+            var grid = new TableView<DataRow>();
+            try (var binder = GridBinder.bindEditableGrid(grid, tbl.dataView(), null, table, layout, Locale.US, false)) {
+                assertTrue(grid.isEditable());
+                assertTrue(grid.getColumns().getFirst().isEditable());
+                for (var col : grid.getColumns().subList(1, grid.getColumns().size())) {
+                    assertFalse(col.isEditable(), col.getId());
+                }
+                assertFalse(layout.get(1).isReadOnly());
+            }
+            assertFalse(grid.isEditable());
+            assertTrue(grid.getColumns().isEmpty());
+            grid.setEditable(true);
+            try (var binder = GridBinder.bindGrid(grid, tbl.dataView())) {
+                assertFalse(grid.getColumns().getFirst().isEditable());
+            }
+            assertTrue(grid.isEditable());
+            return null;
+        });
+    }
+
+    //  ● Text and numbers
+    /** Keeps rounded edit patterns from truncating existing values and checks exact integer limits. */
+    @Test
+    void editsLocalizedNumbers() throws Exception {
+        onFx(() -> {
+            var tbl = new MemTable("Sales");
+            var colAmount = new DataColumn<>("Amount", BigDecimal.class);
+            var colQty = new DataColumn<>("Qty", Long.class);
+            colQty.setAllowDbNull(false);
+            tbl.addColumn(colAmount);
+            tbl.addColumn(colQty);
+            var amount = new BigDecimal("1234.56789");
+            tbl.loadRow(amount, 1L);
+            var layout = List.of(GridColumnDef.from(colAmount).setDisplayFormat("N2").setEditFormat("0.000"),
+                    GridColumnDef.from(colQty));
+            var grid = new TableView<DataRow>();
+            try (var binder = GridBinder.bindEditableGrid(grid, tbl.dataView(), null, null, layout, Locale.GERMANY, true)) {
+                var stage = show(grid, new Button());
+                try {
+                    var edt = edit(grid, 0);
+                    assertEquals("1234,568", edt.getText());
+                    press(edt, KeyCode.ENTER);
+                    assertEquals(amount, tbl.currentRow().get(colAmount));
+                    edt = edit(grid, 0);
+                    edt.setText("23,125");
+                    press(edt, KeyCode.TAB);
+                    assertEquals(new BigDecimal("23.125"), tbl.currentRow().get(colAmount));
+                    edt = edit(grid, 1);
+                    for (String invalid : List.of("", "2,5", "9223372036854775808", "oops")) {
+                        edt.setText(invalid);
+                        press(edt, KeyCode.ENTER);
+                        assertEquals(1L, tbl.currentRow().get(colQty));
+                        assertNotNull(grid.getEditingCell());
+                        assertEquals(invalid, edt.getText());
+                    }
+                    edt.setText("9223372036854775807");
+                    press(edt, KeyCode.ENTER);
+                    assertEquals(Long.MAX_VALUE, tbl.currentRow().get(colQty));
+                    edt = edit(grid, 0);
+                    edt.clear();
+                    press(edt, KeyCode.ENTER);
+                    assertNull(tbl.currentRow().get(colAmount));
+                } finally {
+                    stage.close();
+                }
+            }
+            return null;
+        });
+    }
+    /** Rejects empty and overlong input, supports Escape and follows the original row after sorting. */
+    @Test
+    void editsSortedText() throws Exception {
+        onFx(() -> {
+            var tbl = new MemTable("Items");
+            var colName = new DataColumn<>("Name", String.class);
+            colName.setUnique(true);
+            tbl.addColumn(colName);
+            tbl.loadRow("Alpha");
+            tbl.loadRow("Beta");
+            var table = new TableDef();
+            table.addString("Name", 6).setNullable(false);
+            var grid = new TableView<DataRow>();
+            try (var binder = GridBinder.bindEditableGrid(grid, tbl.dataView(), table)) {
+                grid.getSortOrder().add(grid.getColumns().getFirst());
+                var stage = show(grid, new Button());
+                try {
+                    var row = tbl.currentRow();
+                    var edt = edit(grid, 0);
+                    for (String text : List.of("   ", "Too long")) {
+                        edt.setText(text);
+                        press(edt, KeyCode.TAB);
+                        assertNotNull(grid.getEditingCell());
+                        assertEquals("Alpha", row.get(colName));
+                        assertEquals(text, edt.getText());
+                    }
+                    press(edt, KeyCode.ESCAPE);
+                    assertNull(grid.getEditingCell());
+                    edt = edit(grid, 0);
+                    edt.setText("Beta");
+                    press(edt, KeyCode.ENTER);
+                    assertEquals("Alpha", row.get(colName));
+                    assertEquals("Beta", edt.getText());
+                    assertNotNull(grid.getEditingCell());
+                    edt.setText("Zeta");
+                    press(edt, KeyCode.ENTER);
+                    assertEquals("Zeta", row.get(colName));
+                    assertSame(row, tbl.currentRow());
+                    assertSame(row, grid.getSelectionModel().getSelectedItem());
+                    assertEquals(1, grid.getSelectionModel().getSelectedIndex());
+                    assertEquals("Beta", grid.getItems().getFirst().get(colName));
+                } finally {
+                    stage.close();
+                }
+            }
+            return null;
+        });
+    }
+
+    //  ● Dates and flags
+    /** Uses custom date edit patterns and the existing partial-date rules. */
+    @Test
+    void editsDates() throws Exception {
+        onFx(() -> {
+            var tbl = new MemTable("Items");
+            var colDate = new DataColumn<>("Due", LocalDate.class);
+            tbl.addColumn(colDate);
+            var date = LocalDate.of(2028, 2, 29);
+            tbl.loadRow(date);
+            var table = new TableDef();
+            table.addDate("Due").setEditFormat("dd/MM/yyyy").setDisplayFormat("yyyy-MM-dd");
+            var grid = new TableView<DataRow>();
+            try (var binder = GridBinder.bindEditableGrid(grid, tbl.dataView(), table)) {
+                var stage = show(grid, new Button());
+                try {
+                    var edt = edit(grid, 0);
+                    assertEquals("29/02/2028", edt.getText());
+                    edt.setText("31/02/2027");
+                    press(edt, KeyCode.ENTER);
+                    assertEquals(date, tbl.currentRow().get(colDate));
+                    assertNotNull(grid.getEditingCell());
+                    edt.setText("25/12/2030");
+                    press(edt, KeyCode.ENTER);
+                    assertEquals(LocalDate.of(2030, 12, 25), tbl.currentRow().get(colDate));
+                    edt = edit(grid, 0);
+                    edt.setText("2030-03");
+                    press(edt, KeyCode.ENTER);
+                    assertEquals(LocalDate.of(2030, 3, 1), tbl.currentRow().get(colDate));
+                } finally {
+                    stage.close();
+                }
+            }
+            return null;
+        });
+    }
+    /** Writes native Boolean and integral flags using the column's storage type. */
+    @Test
+    void togglesTypedFlags() throws Exception {
+        onFx(() -> {
+            var tbl = new MemTable("Items");
+            var colActive = new DataColumn<>("Active", Boolean.class);
+            var colArchived = new DataColumn<>("Archived", Long.class);
+            var colLocked = new DataColumn<>("Locked", Integer.class);
+            tbl.addColumn(colActive);
+            tbl.addColumn(colArchived);
+            tbl.addColumn(colLocked);
+            tbl.loadRow(false, -5L, 7);
+            var table = new TableDef();
+            table.addInteger("Locked").setFlags(FieldFlags.Boolean, FieldFlags.ReadOnlyUI);
+            var select = new SelectDef().setColumnType("Archived", DataColumnType.Boolean);
+            var grid = new TableView<DataRow>();
+            try (var binder = GridBinder.bindEditableGrid(grid, tbl.dataView(), select, table)) {
+                var stage = show(grid, new Button());
+                try {
+                    for (var column : grid.getColumns()) {
+                        grid.getSelectionModel().clearAndSelect(0, column);
+                        press(grid, KeyCode.SPACE);
+                    }
+                    assertTrue(tbl.currentRow().get(colActive));
+                    assertEquals(0L, tbl.currentRow().get(colArchived));
+                    assertEquals(7, tbl.currentRow().get(colLocked));
+                    grid.getSelectionModel().clearAndSelect(0, grid.getColumns().get(1));
+                    press(grid, KeyCode.SPACE);
+                    assertEquals(1L, tbl.currentRow().get(colArchived));
+                } finally {
+                    stage.close();
+                }
+            }
+            return null;
+        });
+    }
+
+    //  ● Focus changes
+    /** Preserves invalid input when focus leaves the cell and posts a corrected draft. */
+    @Test
+    void protectsInvalidDraftOnFocusLoss() throws Exception {
+        var tbl = new MemTable("Items");
+        var colQty = new DataColumn<>("Qty", Integer.class);
+        var grid = onFx(TableView<DataRow>::new);
+        var btnSave = onFx(Button::new);
+        var binder = onFx(() -> {
+            tbl.addColumn(colQty);
+            tbl.loadRow(1);
+            return GridBinder.bindEditableGrid(grid, tbl.dataView());
+        });
+        var stage = onFx(() -> show(grid, btnSave));
+        try {
+            awaitFx(stage::isFocused, "Window did not receive focus");
+            var edt = onFx(() -> edit(grid, 0));
+            awaitFx(edt::isFocused, "Editor did not receive focus");
+            onFx(() -> {
+                edt.setText("bad");
+                btnSave.requestFocus();
+                assertTrue(btnSave.isFocused());
+                assertNotNull(grid.getEditingCell());
+                assertEquals("bad", edt.getText());
+                assertEquals(1, tbl.currentRow().get(colQty));
+                edt.requestFocus();
+                edt.setText("9");
+                btnSave.requestFocus();
+                assertEquals(9, tbl.currentRow().get(colQty));
+                assertNull(grid.getEditingCell());
+                return null;
+            });
+        } finally {
+            onFx(() -> {
+                binder.close();
+                stage.close();
+                return null;
+            });
+        }
+    }
+}

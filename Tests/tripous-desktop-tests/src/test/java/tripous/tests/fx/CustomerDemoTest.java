@@ -13,6 +13,7 @@ import java.util.Locale;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.TableCell;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.VBox;
@@ -165,10 +166,15 @@ class CustomerDemoTest extends FxTest {
             var original = onFx(() -> {
                 var row = gridCustomers.getItems().getFirst();
                 control(root, "btnNew", Button.class).fire();
+                // Finish virtualized cell replacement before typing into the inserted row.
+                gridCustomers.applyCss();
+                gridCustomers.layout();
                 return row;
             });
             awaitFx(() -> gridCustomers.getEditingCell() != null
-                    && stage.getScene().getFocusOwner() instanceof TextField,
+                    && stage.getScene().getFocusOwner() instanceof TextField edt && edt.isFocused()
+                    && gridCustomers.lookupAll(".table-cell").stream().anyMatch(node ->
+                            node instanceof TableCell<?, ?> cell && cell.isEditing() && cell.getGraphic() == edt),
                     "The new customer's in-place editor did not receive focus");
             var added = onFx(() -> {
                 var row = gridCustomers.getSelectionModel().getSelectedItem();

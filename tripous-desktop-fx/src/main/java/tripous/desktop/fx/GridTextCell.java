@@ -25,6 +25,9 @@ final class GridTextCell<T> extends TableCell<DataRow, T> {
     private final Function<String, T> parse;
     private final Function<T, String> format;
     private final String invalidInputMessage;
+    private final Function<T, String> editFormat;
+    private String initialText;
+    private DataRow editingRow;
     private TextField edt;
     private Tooltip validationMessage;
 
@@ -45,6 +48,15 @@ final class GridTextCell<T> extends TableCell<DataRow, T> {
             GridEditController.finishEdit(this, direction, this::cancelEdit);
             return;
         }
+        if (editFormat != null) {
+            var grid = getTableView();
+            var column = getTableColumn();
+            var row = editingRow;
+            if (postBeforeNavigation()) {
+                GridEditController.resume(grid, column, row, direction);
+            }
+            return;
+        }
         T value;
         try {
             value = parse.apply(edt.getText());
@@ -54,10 +66,13 @@ final class GridTextCell<T> extends TableCell<DataRow, T> {
         }
         GridEditController.finishEdit(this, direction, () -> commitEdit(value));
     }
-
-    /** Applies a valid draft when focus leaves the editor and restores invalid input. */
+    /** Keeps invalid drafts in generated grids while retaining the manual editor policy. */
     private void editorFocusLost() {
         if (!isEditing()) {
+            return;
+        }
+        if (editFormat != null) {
+            postBeforeNavigation();
             return;
         }
         T value;
@@ -100,6 +115,12 @@ final class GridTextCell<T> extends TableCell<DataRow, T> {
     //  ● Construction
     /** Creates a text cell whose editor is allocated on first use. */
     GridTextCell(Function<String, T> parse, Function<T, String> format, String invalidInputMessage) {
+        this(parse, format, null, invalidInputMessage);
+    }
+    /** Uses a separate editing representation for managed grid columns. */
+    GridTextCell(Function<String, T> parse, Function<T, String> format, Function<T, String> editFormat,
+                 String invalidInputMessage) {
+        this.editFormat = editFormat;
         this.parse = parse;
         this.format = format;
         this.invalidInputMessage = invalidInputMessage;
@@ -113,7 +134,17 @@ final class GridTextCell<T> extends TableCell<DataRow, T> {
         }
         String draft = edt.getText();
         try {
+            if (editFormat != null) {
+                if (getTableRow().getItem() != editingRow) {
+                    return false;
+                }
+                if (!draft.isBlank() && draft.equals(initialText)) {
+                    cancelEdit();
+                    return true;
+                }
+            }
             commitEdit(parse.apply(draft));
+            editingRow = null;
             return true;
         } catch (IllegalArgumentException | ArithmeticException | DateTimeException exception) {
             if (!isEditing()) {
@@ -148,7 +179,9 @@ final class GridTextCell<T> extends TableCell<DataRow, T> {
             edt.textProperty().addListener((observable, previous, text) -> clearValidation());
         }
         clearValidation();
-        edt.setText(format.apply(getItem()));
+        editingRow = editFormat == null ? null : getTableRow().getItem();
+        initialText = (editFormat == null ? format : editFormat).apply(getItem());
+        edt.setText(initialText);
         setText(null);
         setGraphic(edt);
         edt.requestFocus();
@@ -164,6 +197,7 @@ final class GridTextCell<T> extends TableCell<DataRow, T> {
     public void cancelEdit() {
         clearValidation();
         super.cancelEdit();
+        editingRow = null;
         setGraphic(null);
         setText(isEmpty() ? null : format.apply(getItem()));
     }

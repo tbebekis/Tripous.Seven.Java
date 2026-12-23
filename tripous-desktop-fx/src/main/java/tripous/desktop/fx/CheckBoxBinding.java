@@ -8,8 +8,6 @@
 
 package tripous.desktop.fx;
 
-import java.math.BigInteger;
-
 import javafx.beans.value.ChangeListener;
 import javafx.beans.value.ObservableValue;
 import javafx.scene.control.CheckBox;
@@ -26,29 +24,6 @@ final class CheckBoxBinding<T> extends FieldBinding<T> {
     private final ChangeListener<Boolean> selectedListener = this::selectionChanged;
 
     //  ● Private methods
-    /** Preserves the declared integral type when writing zero or one. */
-    private T flag(Class<T> type, boolean selected) {
-        int value = selected ? 1 : 0;
-        if (type == Boolean.class) {
-            return type.cast(selected);
-        }
-        if (type == Integer.class) {
-            return type.cast(value);
-        }
-        if (type == Long.class) {
-            return type.cast((long) value);
-        }
-        if (type == Short.class) {
-            return type.cast((short) value);
-        }
-        if (type == Byte.class) {
-            return type.cast((byte) value);
-        }
-        if (type == BigInteger.class) {
-            return type.cast(BigInteger.valueOf(value));
-        }
-        throw new IllegalArgumentException("Expected a boolean or integral column.");
-    }
     /** Writes the selected state using the column's storage type. */
     private void selectionChanged(ObservableValue<? extends Boolean> source,
                                   Boolean previous, Boolean selected) {
@@ -62,8 +37,8 @@ final class CheckBoxBinding<T> extends FieldBinding<T> {
         if (col.type() != Boolean.class && !col.isCheckBox() && (field == null || !field.isBoolean())) {
             throw new IllegalArgumentException("An integral check box requires Boolean field metadata.");
         }
-        checked = flag(col.type(), true);
-        unchecked = flag(col.type(), false);
+        checked = FieldFormats.flag(col.type(), true);
+        unchecked = FieldFormats.flag(col.type(), false);
         this.ch = ch;
         ch.setAllowIndeterminate(false);
         initialize();

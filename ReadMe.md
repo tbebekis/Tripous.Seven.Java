@@ -2657,6 +2657,31 @@ estimate measures the header and up to 200 visible rows, bounded to
 Call `close()` before reusing the grid. It removes the generated columns,
 rows and listeners and leaves the data view open.
 
+### Editable TableView binding
+
+Use `GridBinder.bindEditableGrid` to generate writable columns for text,
+numbers, Boolean flags and `LocalDate`. The same layout, SELECT metadata,
+locale and selection options used by `bindGrid` are available.
+
+```java
+var binder = GridBinder.bindEditableGrid(grid, ds, select, table, columns, locale, false);
+```
+
+A read-only source column, computed expression, read-only grid definition,
+or field marked `ReadOnly` or `ReadOnlyUI` prevents editing. The binder
+also protects joined fields, snapshots and the detail relationship key.
+Specialized fields such as lookups, locators, images, memos and
+`LocalDateTime` remain display-only in this step.
+
+Press F2 or Enter to edit. Enter accepts the draft, Tab accepts it and
+moves horizontally, and Escape discards it. A click or Space toggles a
+Boolean marker. Integral flags write zero or one in the original type.
+Text-based editors use `editFormat` independently of `displayFormat`.
+Leaving unchanged text preserves the exact stored value. Blank input
+clears a nullable field. Required fields reject blank input. Invalid
+drafts stay available for correction on focus loss. Closing the binder
+discards an open editor and restores the grid's previous editable state.
+
 ## JavaFX field bindings
 
 Use the `Binder.bind` overload for the control. Text fields and text areas apply edits when they lose focus. In a bound text area, Shift+Enter inserts a newline. Check boxes update boolean columns when toggled.

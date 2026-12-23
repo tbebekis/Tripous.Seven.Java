@@ -8,6 +8,8 @@
 
 package tripous.desktop.fx;
 
+import java.util.function.Consumer;
+
 import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.geometry.Pos;
 import javafx.scene.control.TableCell;
@@ -34,14 +36,18 @@ final class GridBooleanColumn extends TableColumn<DataRow, Boolean> {
     //  ● Value editing
     /** Toggles an editable cell and retains selection on the row if sorting moves it. */
     void toggle(int index) {
-        TableView<DataRow> grid = getTableView();
-        if (grid == null || !grid.isEditable() || !isEditable() || index < 0 || index >= grid.getItems().size()) {
+        toggle(this, index, row -> row.set(col, !Boolean.TRUE.equals(row.get(col))));
+    }
+    /** Keeps direct toggle behavior consistent for manual and generated columns. */
+    static void toggle(TableColumn<DataRow, ?> column, int index, Consumer<DataRow> change) {
+        TableView<DataRow> grid = column.getTableView();
+        if (grid == null || !grid.isEditable() || !column.isEditable() || index < 0 || index >= grid.getItems().size()) {
             return;
         }
         DataRow row = grid.getItems().get(index);
-        row.set(col, !Boolean.TRUE.equals(row.get(col)));
+        change.accept(row);
         int rowIndex = grid.getItems().indexOf(row);
-        int columnIndex = grid.getVisibleLeafIndex(this);
+        int columnIndex = grid.getVisibleLeafIndex(column);
         if (rowIndex >= 0 && columnIndex >= 0) {
             GridEditController.select(grid, rowIndex, columnIndex);
         }

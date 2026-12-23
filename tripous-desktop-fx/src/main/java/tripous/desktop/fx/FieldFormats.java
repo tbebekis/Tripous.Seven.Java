@@ -9,6 +9,7 @@
 package tripous.desktop.fx;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.text.ParsePosition;
@@ -35,6 +36,31 @@ final class FieldFormats {
     private static final DateTimeFormatter timeEdit = DateTimeFormatter.ofPattern("HH:mm[:ss]", Locale.ROOT)
             .withResolverStyle(ResolverStyle.STRICT);
 
+    //  ● Value conversion
+    /** Preserves the declared integral type when writing zero or one. */
+    static <T> T flag(Class<T> type, boolean selected) {
+        int value = selected ? 1 : 0;
+        if (type == Boolean.class) {
+            return type.cast(selected);
+        }
+        if (type == Integer.class) {
+            return type.cast(value);
+        }
+        if (type == Long.class) {
+            return type.cast((long) value);
+        }
+        if (type == Short.class) {
+            return type.cast((short) value);
+        }
+        if (type == Byte.class) {
+            return type.cast((byte) value);
+        }
+        if (type == BigInteger.class) {
+            return type.cast(BigInteger.valueOf(value));
+        }
+        throw new IllegalArgumentException("Expected a boolean or integral column.");
+    }
+
     //  ● Numeric patterns
     /** Supports Tripous standard numeric formats and custom decimal patterns. */
     static DecimalFormat number(String pattern, Locale locale) {
@@ -55,25 +81,38 @@ final class FieldFormats {
         format.setStrict(true);
         return format;
     }
-    /** Parses the whole edit pattern and retains exact integer range checks. */
-    private static <T extends Number> T parse(String text, Class<T> type, DecimalFormat edit,
-                                               NumberTextConverter<T> plain) {
-        if (edit == null || text.isBlank()) {
-            return plain.parse(text);
-        }
-        String input = text.strip();
+    /** Parses the complete localized input and checks the exact range of integral columns. */
+    static Number parseNumber(String text, Class<?> type, DecimalFormat number) {
         var position = new ParsePosition(0);
-        Number parsed = edit.parse(input, position);
-        if (parsed instanceof BigDecimal value && position.getIndex() == input.length()) {
-            if (type == Integer.class) {
-                return type.cast(value.intValueExact());
-            }
-            if (type == Long.class) {
-                return type.cast(value.longValueExact());
-            }
-            return type.cast(value);
+        Number parsed = number.parse(text, position);
+        if (!(parsed instanceof BigDecimal value) || position.getIndex() != text.length()) {
+            throw new NumberFormatException("Invalid number.");
         }
-        throw new NumberFormatException("Invalid number: " + input);
+        if (type == Integer.class) {
+            return value.intValueExact();
+        }
+        if (type == Long.class) {
+            return value.longValueExact();
+        }
+        if (type == Short.class) {
+            return value.shortValueExact();
+        }
+        if (type == Byte.class) {
+            return value.byteValueExact();
+        }
+        if (type == BigInteger.class) {
+            return value.toBigIntegerExact();
+        }
+        if (type == BigDecimal.class) {
+            return value;
+        }
+        if (type == Double.class && Double.isFinite(value.doubleValue())) {
+            return value.doubleValue();
+        }
+        if (type == Float.class && Float.isFinite(value.floatValue())) {
+            return value.floatValue();
+        }
+        throw new ArithmeticException("Number outside the column range.");
     }
 
     //  ● Construction
@@ -91,7 +130,8 @@ final class FieldFormats {
         var plain = new NumberTextConverter<>(col.type(), locale);
         var display = number(field.displayFormat(), locale);
         var edit = number(field.editFormat(), locale);
-        return new TextBinding<>(edt, ds, col, text -> parse(text, col.type(), edit, plain),
+        return new TextBinding<>(edt, ds, col, text -> edit == null || text.isBlank()
+                ? plain.parse(text) : col.type().cast(parseNumber(text.strip(), col.type(), edit)),
                 value -> display == null || value == null ? plain.format(value) : display.format(value),
                 value -> edit == null || value == null ? plain.format(value) : edit.format(value));
     }
