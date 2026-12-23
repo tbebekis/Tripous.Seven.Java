@@ -31,6 +31,7 @@ import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 import javafx.stage.WindowEvent;
+import tripous.Sys;
 import tripous.UserContext;
 import tripous.data.Config;
 import tripous.data.ConfigScope;
@@ -294,6 +295,24 @@ public final class Ui {
         return fileDialog(true, caller, extensions);
     }
 
+    //  ● Diagnostics
+    /** Writes debug text to the log box or to the console when no box is attached. */
+    public static void debug(String text) {
+        if (Sys.debugMode()) {
+            if (LogBox.isInitialized()) {
+                LogBox.appendLine(text);
+            } else {
+                System.err.println(text);
+            }
+        }
+    }
+    /** Includes the exception stack trace in debug output. */
+    public static void debug(Throwable failure) {
+        if (Sys.debugMode() && failure != null) {
+            debug(LogBox.stackTrace(failure));
+        }
+    }
+
     //  ● Desktop notifications
     /** Displays a transient notification on the JavaFX thread. */
     public static DesktopNote note(String message, DesktopNoteType type) {
@@ -333,11 +352,7 @@ public final class Ui {
     /** Queues the start of an asynchronous operation and observes its failure. */
     public static void post(Supplier<? extends CompletionStage<?>> action) {
         if (action != null) {
-            Platform.runLater(() -> action.get().whenComplete((result, failure) -> {
-                if (failure != null) {
-                    reportFailure(failure);
-                }
-            }));
+            Platform.runLater(() -> DesktopExceptionHandler.observe(action.get()));
         }
     }
 

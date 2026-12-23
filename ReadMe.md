@@ -2863,6 +2863,37 @@ Normal window close requests, `close()` and `hide()` leave it open.
 to share one progress window. Repeated calls update the message and retain
 the original owner. After `closeDialog()` the next call opens a new window.
 
+### Desktop logging and exception handling
+
+Install the optional services on the JavaFX application thread during startup.
+
+```java
+edtLog.setEditable(false);
+LogBox.initialize(edtLog);
+DesktopExceptionHandler.initialize();
+```
+
+Call `LogBox.append(text)` for raw text or `LogBox.appendLine(text)` for
+timestamped messages from any thread. A queued `LogBox.clear()` preserves
+writes made after the clear. The box keeps the most recent 200,000 characters
+by default. Use `LogBox.setMaxLength(value)` to change the limit.
+`Ui.debug()` writes only when `Sys.debugMode()` is enabled and uses standard
+error when there is no log box.
+
+`DesktopExceptionHandler` installs the JavaFX thread handler and the JVM
+default uncaught exception handler. Threads with their own handlers can still
+handle their errors independently. For a failed asynchronous operation that
+the application does not handle locally, call
+`DesktopExceptionHandler.observe(stage)`. The asynchronous overload of
+`Ui.post()` already observes the returned stage.
+
+The error dialog shows only the message for a `TripousBusinessException`.
+Other failures include the reporting thread and stack trace in debug mode.
+After dismissal the message goes to the attached log box.
+
+In `Application.stop()`, call `DesktopExceptionHandler.shutdown()` and
+`LogBox.shutdown()` to restore the previous handlers and release the target.
+
 ### Showing desktop notifications
 
 On the JavaFX application thread, call `Ui.infoNote(message)`,
