@@ -37,7 +37,8 @@ public class BaseDef extends PropertyChangedSupport implements IDef, IJsonLoadab
     @Override
     public void checkDescriptor() {
         if (assignedName == null || assignedName.isBlank()) {
-            throw new IllegalStateException(getClass().getSimpleName() + " must have a name.");
+            throw new IllegalStateException(Texts.GS("E_" + getClass().getName() + "_NoName",
+                    getClass().getSimpleName() + " must have a name."));
         }
     }
     /** Copies serialized data while preserving this descriptor's tag and listeners. */

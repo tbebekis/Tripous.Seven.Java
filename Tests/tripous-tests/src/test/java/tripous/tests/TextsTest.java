@@ -11,6 +11,7 @@ package tripous.tests;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import tripous.BaseDef;
+import tripous.CommandDef;
 import tripous.ILocalizer;
 import tripous.Texts;
 import tripous.data.JsonDataTable;
@@ -44,6 +45,7 @@ class TextsTest {
                 case "Customer__Name" -> "Customer__label";
                 case "C__Caption" -> "Country";
                 case "CountryName" -> "Όνομα χώρας";
+                case "E_tripous.CommandDef_NoName" -> "A command name is required.";
                 case "Blank" -> "   ";
                 default -> null;
             };
@@ -99,6 +101,24 @@ class TextsTest {
         assertEquals(" ", Texts.L(" ", ""));
         assertEquals("Default Label", Texts.L("", "Default__Label"));
         assertNull(localizer.lastKey);
+    }
+    /** Uses the runtime descriptor type for missing-name translations and English fallbacks. */
+    @Test
+    void localizesMissingDescriptorName() {
+        var command = new CommandDef();
+        Texts.setCurrent(null);
+        assertEquals("CommandDef must have a name.",
+                assertThrows(IllegalStateException.class, command::checkDescriptor).getMessage());
+        var localizer = new Localizer();
+        Texts.setCurrent(localizer);
+        command.setName("  ");
+        assertEquals("A command name is required.",
+                assertThrows(IllegalStateException.class, command::checkDescriptor).getMessage());
+        assertEquals("E_tripous.CommandDef_NoName", localizer.lastKey);
+        assertEquals("CommandDef must have a name.", localizer.lastFallback);
+        assertEquals("BaseDef must have a name.",
+                assertThrows(IllegalStateException.class, new BaseDef()::checkDescriptor).getMessage());
+        assertEquals("E_tripous.BaseDef_NoName", localizer.lastKey);
     }
     /** Keeps descriptor and packet keys stable while translating their display values. */
     @Test
