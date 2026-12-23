@@ -13,9 +13,9 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
-/** Supplies the text default of a non-null setter when populating an existing instance. */
+/** Supplies a text default for an omitted setter or enum constructor argument. */
 @Retention(RetentionPolicy.RUNTIME)
-@Target(ElementType.METHOD)
+@Target({ElementType.METHOD, ElementType.PARAMETER})
 public @interface JsonDefaultText {
     /** Returns the value to convert only when the property is absent. */
     String value();

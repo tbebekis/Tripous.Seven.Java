@@ -88,15 +88,30 @@ final class NumericEnum {
     static final class Reader extends ValueDeserializer<Object> {
         private final Class<?> type;
         private final boolean numberOnly;
+        private final String absentName;
 
         //  ● Construction
         /** Keeps explicitly numeric enums on their strict integer-only contract. */
-        Reader(Class<?> type, boolean numberOnly) {
+        Reader(Class<?> type, boolean numberOnly, String absentName) {
             this.type = type;
             this.numberOnly = numberOnly;
+            this.absentName = absentName;
         }
 
         //  ● Deserialization
+        /** Applies an explicit constructor default only when the property is missing. */
+        @Override
+        public Object getAbsentValue(DeserializationContext context) {
+            if (absentName == null) {
+                return super.getAbsentValue(context);
+            }
+            for (Object constant : type.getEnumConstants()) {
+                if (((Enum<?>) constant).name().equals(absentName)) {
+                    return constant;
+                }
+            }
+            throw new IllegalArgumentException("Unknown " + type.getSimpleName() + " default: " + absentName);
+        }
         /** Resolves ordinary names or exact declared integers without using declaration order. */
         @Override
         public Object deserialize(JsonParser input, DeserializationContext context) {

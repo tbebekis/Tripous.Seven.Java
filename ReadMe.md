@@ -435,6 +435,38 @@ or `addLookupListModuleWithCodeAndIsActive()`. Their `addOrUpdate` variants
 append missing fields and only rewrite the unchanged default query when
 the table name changes. These operations configure descriptors in memory.
 
+## Resolving the next startup step
+
+The host supplies the connection, account and sign-in state. The core
+can determine the next step without opening a connection or showing UI.
+
+```java
+StartupInfo info = StartupInfo.resolve(requiresConnectionSetup, hasUsers, signedIn);
+if (info.step() == StartupStep.RequiresLogin) {
+    info = info.withSupportedCultures(new String[]{"el-GR", "en-US"});
+}
+```
+
+The first matching condition wins.
+
+| Condition | Step |
+|---|---|
+| Connection setup required | `RequiresConnectionSetup` |
+| `hasUsers` is null | `PreparingDatabase` |
+| No accounts exist | `RequiresFirstRun` |
+| Accounts exist and the client is signed out | `RequiresLogin` |
+| Accounts exist and the client is signed in | `Ready` |
+
+Both setup permissions default to false. The host decides whether to
+offer first-account creation or database setup and whether to supply a
+suggested database path. The `with...` methods return new records.
+`supportedCultures()` returns a defensive copy or null if omitted.
+
+Read a remote reply with `Json.deserialize(text, StartupInfo.class)`.
+The JSON contract uses PascalCase property names and writes the step
+as an enum name. An omitted `Step` defaults to `RequiresConnectionSetup`.
+An explicit null step is invalid.
+
 ## Reading Boolean values from JSON
 
 Use JSON `true` and `false` for Java `boolean` properties. A boxed

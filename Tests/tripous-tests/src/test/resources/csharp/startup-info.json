@@ -1,0 +1,127 @@
+[
+  {
+    "Step": "PreparingDatabase",
+    "SupportedCultures": [
+      "el-GR",
+      "en-US"
+    ],
+    "CanCreateFirstAccount": false,
+    "CanSetUpDatabase": false
+  },
+  {
+    "Step": "PreparingDatabase",
+    "SupportedCultures": [
+      "el-GR",
+      "en-US"
+    ],
+    "CanCreateFirstAccount": false,
+    "CanSetUpDatabase": false
+  },
+  {
+    "Step": "RequiresFirstRun",
+    "SupportedCultures": [
+      "el-GR",
+      "en-US"
+    ],
+    "CanCreateFirstAccount": false,
+    "CanSetUpDatabase": false
+  },
+  {
+    "Step": "RequiresFirstRun",
+    "SupportedCultures": [
+      "el-GR",
+      "en-US"
+    ],
+    "CanCreateFirstAccount": false,
+    "CanSetUpDatabase": false
+  },
+  {
+    "Step": "RequiresLogin",
+    "SupportedCultures": [
+      "el-GR",
+      "en-US"
+    ],
+    "CanCreateFirstAccount": false,
+    "CanSetUpDatabase": false
+  },
+  {
+    "Step": "Ready",
+    "SupportedCultures": [
+      "el-GR",
+      "en-US"
+    ],
+    "CanCreateFirstAccount": false,
+    "CanSetUpDatabase": false
+  },
+  {
+    "Step": "RequiresConnectionSetup",
+    "SupportedCultures": [
+      "el-GR",
+      "en-US"
+    ],
+    "CanCreateFirstAccount": false,
+    "CanSetUpDatabase": false
+  },
+  {
+    "Step": "RequiresConnectionSetup",
+    "SupportedCultures": [
+      "el-GR",
+      "en-US"
+    ],
+    "CanCreateFirstAccount": false,
+    "CanSetUpDatabase": false
+  },
+  {
+    "Step": "RequiresConnectionSetup",
+    "SupportedCultures": [
+      "el-GR",
+      "en-US"
+    ],
+    "CanCreateFirstAccount": false,
+    "CanSetUpDatabase": false
+  },
+  {
+    "Step": "RequiresConnectionSetup",
+    "SupportedCultures": [
+      "el-GR",
+      "en-US"
+    ],
+    "CanCreateFirstAccount": false,
+    "CanSetUpDatabase": false
+  },
+  {
+    "Step": "RequiresConnectionSetup",
+    "SupportedCultures": [
+      "el-GR",
+      "en-US"
+    ],
+    "CanCreateFirstAccount": false,
+    "CanSetUpDatabase": false
+  },
+  {
+    "Step": "RequiresConnectionSetup",
+    "SupportedCultures": [
+      "el-GR",
+      "en-US"
+    ],
+    "CanCreateFirstAccount": false,
+    "CanSetUpDatabase": false
+  },
+  {
+    "Step": "RequiresConnectionSetup",
+    "CanCreateFirstAccount": false,
+    "CanSetUpDatabase": true,
+    "DefaultDatabasePath": "/data/demo.db"
+  },
+  {
+    "Step": "RequiresFirstRun",
+    "CanCreateFirstAccount": true,
+    "CanSetUpDatabase": false
+  },
+  {
+    "Step": "Ready",
+    "SupportedCultures": [],
+    "CanCreateFirstAccount": false,
+    "CanSetUpDatabase": false
+  }
+]

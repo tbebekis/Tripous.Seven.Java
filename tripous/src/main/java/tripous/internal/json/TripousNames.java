@@ -149,7 +149,11 @@ final class TripousNames extends NopAnnotationIntrospector {
     public Object findDeserializer(MapperConfig<?> config, Annotated member) {
         boolean numberOnly = member.hasAnnotation(JsonEnumAsNumber.class);
         Class<?> type = member.getRawType();
-        return numberOnly || NumericEnum.hasValues(type) ? new NumericEnum.Reader(type, numberOnly) : null;
+        if (!numberOnly && !NumericEnum.hasValues(type)) {
+            return null;
+        }
+        var absent = member.getAnnotation(JsonDefaultText.class);
+        return new NumericEnum.Reader(type, numberOnly, absent == null ? null : absent.value());
     }
     /** Applies the requested casing to ordinary enum names. */
     @Override
