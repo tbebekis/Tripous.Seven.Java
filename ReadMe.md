@@ -754,9 +754,10 @@ administrator or God context. The new user starts at the User level
 and inherits the caller's session culture, defaulting to `en-US` when null.
 
 Authentication returns null for missing or inactive accounts and incorrect
-credentials. The login UPDATE writes only `LastLoginAt`. It rechecks active
-status and compares the stored hash and salt with the values verified
-earlier in the transaction. A zero row count rejects the login. These
+credentials. The login UPDATE writes only `LastLoginAt`. It requires an
+active account and the same `UserLevelId`, password hash and salt read
+earlier in the transaction. A zero row count rejects the login before
+the session callback runs. A new login reads the current level. Text
 comparisons use the database column collation. Provider errors, including
 transaction conflicts, propagate to the caller.
 

@@ -330,10 +330,13 @@ class AppUserAccountsTest {
     }
     /** Commits each competing operation between password verification and the LastLoginAt write. */
     private void checkConcurrentLogin() throws SQLException {
-        for (String operation : List.of("change", "reset", "disable")) {
+        for (String operation : List.of("level", "change", "reset", "disable")) {
             var staff = createStaff(operation);
             String id = staff.currentUser().id();
             ISqlWriter write = switch (operation) {
+                case "level" -> () -> assertEquals(1, store.execSql(
+                        "update " + table + " set UserLevelId=:LevelId where Id=:Id",
+                        new SqlParams().add("LevelId", UserLevel.Guest.value()).add("Id", id)));
                 case "change" -> () -> accounts.changePassword(staff, password, replacement);
                 case "reset" -> () -> accounts.resetPassword(owner, id, replacement);
                 default -> () -> store.execSql("update " + table + " set IsActive=0 where Id=:Id",
@@ -346,7 +349,7 @@ class AppUserAccountsTest {
                 calls.add(profile.id());
             });
             assertTrue(login.attempted);
-            assertEquals(login.busy ? List.of(id) : List.of(), calls);
+            assertEquals(login.busy ? List.of(id) : List.of(), calls, operation);
             if (login.busy) {
                 assertEquals(DbServerType.Sqlite, info.dbServerType());
                 assertNotNull(result);
@@ -354,6 +357,12 @@ class AppUserAccountsTest {
             } else {
                 assertNull(result);
                 assertNull(value(operation, "LastLoginAt"));
+            }
+            if (operation.equals("level")) {
+                var retry = accounts.authenticate(operation, password);
+                assertNotNull(retry);
+                assertEquals(UserLevel.Guest, retry.userLevel());
+                continue;
             }
             assertNull(accounts.authenticate(operation, password));
             assertEquals(!operation.equals("disable"), accounts.authenticate(operation, replacement) != null);

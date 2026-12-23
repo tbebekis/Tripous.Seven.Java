@@ -61,7 +61,7 @@ public class AppUserAccounts {
         return AppUser.builder().id(rows.getString(1)).userName(rows.getString(2)).fullName(rows.getString(3))
                 .userLevel(readLevel(rows, 4)).cultureCode(culture).isActive(true);
     }
-    /** Checks credentials and records a login only if the stored password and salt still match. */
+    /** Records a login only while the account remains active with the same level, password and salt. */
     private AppUser readActiveUser(String userName, String password, String cultureCode,
                                    IAuthenticationAction beforeCommit) throws SQLException {
         String sql = "select " + profileFields + ", Password, Salt from " + tableName
@@ -84,9 +84,10 @@ public class AppUserAccounts {
                 user = profile(rows, culture).lastLoginAt(Instant.now()).build();
             }
             var params = new SqlParams().add("LastLoginAt", LocalDateTime.ofInstant(user.lastLoginAt(), ZoneOffset.UTC))
-                    .add("Id", user.id()).add("OldHash", oldHash).add("OldSalt", oldSalt);
-            String login = "update " + tableName + " set LastLoginAt = :LastLoginAt where Id = :Id and "
-                    + active + " and " + unchanged;
+                    .add("Id", user.id()).add("LevelId", user.userLevel().value())
+                    .add("OldHash", oldHash).add("OldSalt", oldSalt);
+            String login = "update " + tableName + " set LastLoginAt = :LastLoginAt where Id = :Id"
+                    + " and UserLevelId = :LevelId and " + active + " and " + unchanged;
             if (update(context, login, params) != 1) {
                 return null;
             }
