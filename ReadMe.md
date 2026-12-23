@@ -2588,6 +2588,28 @@ The customer name field uses `Binder.bind(edtName, dsCustomers, colName)` from t
 
 Run `mvn test` from the project directory. The JUnit tests under `Tests/tripous-tests` exercise the public API of the core and data libraries.
 
+## Desktop form definitions
+
+Register a form in `tripous.desktop.fx.DesktopRegistry` using its own
+name, the data module name and the navigation group.
+
+```java
+FormDef form = DesktopRegistry.addForm("Customers", "Customer", "CRM");
+form.setSecurityLevel(UserLevel.User);
+CommandDef show = form.createShowCommand("customers.png");
+```
+
+`DesktopRegistry.forms().get("customers")` returns the same definition.
+Duplicate names are rejected regardless of case. Use `addOrUpdateForm`
+to update a registration in place. Null arguments preserve existing
+properties. Explicit `false` and `UserLevel.None` reset read-only mode
+and the access requirement respectively.
+
+The synchronous command targets the form by name. Its title, image and
+security level are captured when the command is created. The host supplies
+the action. The read-only setting controls presentation. Module permissions
+still apply to data operations.
+
 ## JavaFX field bindings
 
 Use the `Binder.bind` overload for the control. Text fields and text areas apply edits when they lose focus. In a bound text area, Shift+Enter inserts a newline. Check boxes update boolean columns when toggled.

@@ -1,0 +1,181 @@
+/*
+ * Tripous.Seven
+ * Copyright (c) 2026 Theodoros Bebekis
+ *
+ * SPDX-License-Identifier: MIT
+ * See LICENSE for details.
+ */
+
+package tripous.desktop.fx;
+
+import tripous.AppUser;
+import tripous.BaseDef;
+import tripous.CommandDef;
+import tripous.DefList;
+import tripous.IDef;
+import tripous.JsonProperty;
+import tripous.Strings;
+import tripous.UserLevel;
+import tripous.data.ItemFactBoxDef;
+
+import java.util.Objects;
+
+/** Describes a desktop form, its module, access requirement and presentation classes. */
+public class FormDef extends BaseDef {
+    private static final String desktopPackage = FormDef.class.getPackageName() + ".";
+    private String className;
+    private String itemClassName;
+    private String referenceMenuClassName;
+    private String module;
+    private String group;
+    private boolean isReadOnly;
+    private UserLevel securityLevel = UserLevel.None;
+    private final DefList<ItemFactBoxDef> factBoxes = new DefList<>(ItemFactBoxDef.class);
+
+    //  ● Construction
+    /** Creates an unrestricted form using the standard desktop classes. */
+    public FormDef() {
+    }
+
+    //  ● Descriptor operations
+    /** Pluralizes the title key and separates its words using the desktop naming convention. */
+    @Override
+    protected String getTitleKey() {
+        var title = new StringBuilder();
+        for (String word : Strings.splitToWordList(Strings.toPlural(super.getTitleKey()))) {
+            // A serialized title can already contain the separator before this word.
+            if (!title.isEmpty()) {
+                char previous = title.charAt(title.length() - 1);
+                if (!Character.isWhitespace(previous) && !Character.isSpaceChar(previous)) {
+                    title.append(' ');
+                }
+            }
+            title.append(word);
+        }
+        return title.toString();
+    }
+    /** Preserves the name-based module fallback when copying or clearing a definition. */
+    @Override
+    public void assign(IDef source) {
+        super.assign(source);
+        if (source instanceof FormDef form) {
+            setModule(form.module);
+        }
+    }
+    /** Copies the definition and its FactBoxes. */
+    @Override
+    public FormDef clone() {
+        return (FormDef) super.clone();
+    }
+
+    //  ● Navigation
+    /** Creates a synchronous command that targets this form. */
+    public CommandDef createShowCommand() {
+        return createShowCommand(null);
+    }
+    /** Creates a synchronous command with the form's title, access requirement and optional image. */
+    public CommandDef createShowCommand(String imageFileName) {
+        var command = new CommandDef();
+        command.setName(name());
+        command.setTitleKey(titleKey());
+        return command.setForm(name()).setImageFileName(imageFileName).setSecurityLevel(securityLevel()).setSync(true);
+    }
+    /** Checks whether the user may open this form. */
+    public boolean canAccess(AppUser user) {
+        return UserLevel.canAccess(user, securityLevel());
+    }
+
+    //  ● Properties
+    /** Returns the form class name. */
+    public String className() {
+        return className == null || className.isBlank() ? desktopPackage + "DataForm" : className;
+    }
+    /** Sets the form class name. A blank value restores the default. */
+    public FormDef setClassName(String value) {
+        if (!Objects.equals(className, value)) {
+            className = value;
+            notifyPropertyChanged("className");
+        }
+        return this;
+    }
+    /** Returns the item page class name. */
+    public String itemClassName() {
+        return itemClassName == null || itemClassName.isBlank() ? desktopPackage + "ItemPage" : itemClassName;
+    }
+    /** Sets the item page class name. A blank value restores the default. */
+    public FormDef setItemClassName(String value) {
+        if (!Objects.equals(itemClassName, value)) {
+            itemClassName = value;
+            notifyPropertyChanged("itemClassName");
+        }
+        return this;
+    }
+    /** Returns the reference menu class name. */
+    public String referenceMenuClassName() {
+        return referenceMenuClassName == null || referenceMenuClassName.isBlank() ? desktopPackage + "ReferenceContextMenu" : referenceMenuClassName;
+    }
+    /** Sets the reference menu class name. A blank value restores the default. */
+    public FormDef setReferenceMenuClassName(String value) {
+        if (!Objects.equals(referenceMenuClassName, value)) {
+            referenceMenuClassName = value;
+            notifyPropertyChanged("referenceMenuClassName");
+        }
+        return this;
+    }
+    /** Returns the data module name. */
+    public String module() {
+        return module == null || module.isBlank() ? name() : module;
+    }
+    /** Sets the data module name. A blank value restores the default. */
+    public FormDef setModule(String value) {
+        if (!Objects.equals(module, value)) {
+            module = value;
+            notifyPropertyChanged("module");
+        }
+        return this;
+    }
+    /** Returns the navigation group name. */
+    public String group() {
+        return group == null || group.isBlank() ? "General Forms" : group;
+    }
+    /** Sets the navigation group name. A blank value restores the default. */
+    public FormDef setGroup(String value) {
+        if (!Objects.equals(group, value)) {
+            group = value;
+            notifyPropertyChanged("group");
+        }
+        return this;
+    }
+    /** Returns whether the form presents its data as read-only. */
+    @JsonProperty("IsReadOnly")
+    public boolean isReadOnly() {
+        return isReadOnly;
+    }
+    /** Sets the presentation policy independently of module permissions. */
+    @JsonProperty("IsReadOnly")
+    public FormDef setReadOnly(boolean value) {
+        if (isReadOnly != value) {
+            isReadOnly = value;
+            notifyPropertyChanged("isReadOnly");
+        }
+        return this;
+    }
+    /** Returns the level required to open the form. */
+    public UserLevel securityLevel() {
+        return securityLevel;
+    }
+    /** Sets the single required level. None allows anonymous access. */
+    public FormDef setSecurityLevel(UserLevel value) {
+        Objects.requireNonNull(value, "securityLevel");
+        if (securityLevel != value) {
+            securityLevel = value;
+            notifyPropertyChanged("securityLevel");
+        }
+        return this;
+    }
+    /** Returns the live list of FactBoxes in presentation order. */
+    @JsonProperty
+    public DefList<ItemFactBoxDef> factBoxes() {
+        return factBoxes;
+    }
+}

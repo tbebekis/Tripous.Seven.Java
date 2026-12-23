@@ -1,0 +1,13 @@
+{
+  "ImageFileName": "sales.png",
+  "Form": "OrderCategory",
+  "DisplayMode": "TabPage",
+  "IsSync": true,
+  "IsAsync": false,
+  "IsToggle": false,
+  "SecurityLevel": "Admin",
+  "Children": [],
+  "PlaceIn": "None",
+  "Name": "OrderCategory",
+  "TitleKey": "Sales Orders"
+}

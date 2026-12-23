@@ -1,0 +1,19 @@
+{
+  "ClassName": "example.Sales",
+  "ItemClassName": "example.Page",
+  "ReferenceMenuClassName": "example.Menu",
+  "Module": "Sales",
+  "Group": "Orders",
+  "IsReadOnly": true,
+  "SecurityLevel": "Admin",
+  "FactBoxes": [
+    {
+      "ProviderClassName": "example.Provider",
+      "IsVisible": true,
+      "Name": "Summary",
+      "TitleKey": "Summary"
+    }
+  ],
+  "Name": "OrderCategory",
+  "TitleKey": "Sales Orders"
+}
