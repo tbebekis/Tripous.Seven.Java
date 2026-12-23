@@ -2622,6 +2622,42 @@ security level are captured when the command is created. The host supplies
 the action. The read-only setting controls presentation. Module permissions
 still apply to data operations.
 
+### Opening an application form
+
+An `AppForm` is a JavaFX `BorderPane`. Create one `FormContext` per opening.
+Pass a form class with a public no-argument constructor, or a name already
+registered in `TypeStore`. The context keeps one instance. Its identifier
+defaults to the class name and its title defaults to the identifier.
+Supply the caller explicitly when needed.
+
+On the JavaFX application thread, a host can open a form in an empty tab.
+
+```java
+var tab = new Tab();
+pager.getTabs().add(tab);
+var context = FormContext.create(AppForm.class, FormDisplayMode.TabItem)
+        .setFormId("Tools").setTitle("Tools").setParentControl(tab);
+AppForm form = context.createForm();
+CompletionStage<Void> ready = form.setup(context);
+```
+
+Setup calls the protected `setup()` hook, registers the form with
+`Broadcaster`, attaches the host and calls `formInitializing()`,
+`formInitialize()`, `formInitialized()` and `start()` once. The default
+`formInitializing()` processes the context options. Observe the returned
+stage for startup failure. Avoid waiting on the JavaFX thread. A failed
+opening releases its host and listener. Switching tabs preserves the
+form and its subscriptions. Notifications from other threads are dispatched
+on the JavaFX thread and ignored after closure.
+
+Use `closeForm()` to request closure. Each request checks `canCloseForm()`
+once. For a dialog, use `FormDisplayMode.Dialog` and an available `Stage`.
+The caller configures ownership and modality before showing the stage.
+Calling `setModalResult(ModalResult.Ok)` or pressing Escape to cancel
+publishes the outcome and invokes `passResultBack()` only after approval.
+A veto leaves the outcome and payload untouched. The same request can be
+retried. Read `context.result()` and `context.resultData()` after closure.
+
 ### Desktop grid column definitions
 
 Use `GridColumnDef.from(col)` to describe a source column or
