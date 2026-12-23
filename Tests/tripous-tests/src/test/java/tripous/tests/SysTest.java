@@ -13,17 +13,24 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.io.TempDir;
 import tripous.Json;
 import tripous.PropertyChangedArgs;
+import tripous.Strings;
 import tripous.Sys;
 import tripous.SysConfig;
 
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.jar.Attributes;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -34,7 +41,50 @@ class SysTest {
     private final String originalName = SysConfig.appName();
     private final boolean originalDebug = Sys.debugMode();
 
+    //  ● Version
+    /** Loads a separate copy of Strings from a JAR with optional implementation metadata. */
+    private static String readJarVersion(Path file, String version) throws IOException, ClassNotFoundException {
+        Manifest manifest = new Manifest();
+        var attributes = manifest.getMainAttributes();
+        attributes.put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        if (version != null) {
+            attributes.put(Attributes.Name.IMPLEMENTATION_VERSION, version);
+        }
+        try (var jar = new JarOutputStream(Files.newOutputStream(file), manifest);
+             var input = Strings.class.getResourceAsStream("Strings.class")) {
+            assertNotNull(input);
+            jar.putNextEntry(new JarEntry("tripous/Strings.class"));
+            input.transferTo(jar);
+        }
+        try (var loader = new URLClassLoader(new URL[]{file.toUri().toURL()}, null)) {
+            return Sys.getReleaseVersion(loader.loadClass(Strings.class.getName()));
+        }
+    }
+    /** Keeps prerelease labels and removes everything from the first plus sign. */
+    @Test
+    void readsJarReleaseVersion(@TempDir Path folder) throws Exception {
+        assertEquals("2.1-rc1", readJarVersion(folder.resolve("rc.jar"), "2.1-rc1+abc+123"));
+        assertEquals("2.1", readJarVersion(folder.resolve("release.jar"), "2.1"));
+        assertNull(readJarVersion(folder.resolve("unknown.jar"), null));
+        assertNull(Sys.getReleaseVersion(null));
+        assertNull(Sys.getReleaseVersion(int.class));
+    }
+    /** Uses the runtime module version when the package has no implementation version. */
+    @Test
+    void readsNamedModuleVersion() {
+        String version = String.class.getModule().getDescriptor().rawVersion().orElseThrow();
+        assertEquals(version.split("\\+", 2)[0], Sys.getReleaseVersion(String.class));
+    }
+
     //  ● Values
+    /** Shares the null and Unicode comparison rules of Strings. */
+    @Test
+    void comparesNullableText() {
+        assertTrue(Sys.isSameText("CustomerID", "customerid"));
+        assertTrue(Sys.isSameText(null, null));
+        assertFalse(Sys.isSameText(null, ""));
+        assertTrue(Sys.isSameText("I", "\u0131"));
+    }
     /** Preserves nonzero flags even outside the range of Java integral primitives. */
     @Test
     void readsIntegerBooleans() {

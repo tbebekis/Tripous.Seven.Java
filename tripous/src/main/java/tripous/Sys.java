@@ -48,7 +48,36 @@ public final class Sys {
     private Sys() {
     }
 
+    //  ● Version
+    /**
+     * Returns the package implementation version or, if absent, the named module version.
+     * Removes build metadata starting at the first plus sign. Returns null for a null
+     * type or when neither version is available.
+     */
+    public static String getReleaseVersion(Class<?> type) {
+        if (type == null) {
+            return null;
+        }
+        Package pkg = type.getPackage();
+        if (pkg == null) {
+            return null;
+        }
+        String version = pkg.getImplementationVersion();
+        if (version == null && type.getModule().isNamed()) {
+            version = type.getModule().getDescriptor().rawVersion().orElse(null);
+        }
+        if (version == null) {
+            return null;
+        }
+        int index = version.indexOf('+');
+        return index < 0 ? version : version.substring(0, index);
+    }
+
     //  ● Values
+    /** Compares nullable strings using the shared case-insensitive comparison. */
+    public static boolean isSameText(String a, String b) {
+        return Strings.isSameText(a, b);
+    }
     /**
      * Reads an integer-backed Boolean. Null and numeric zero are false.
      * Accepts Boolean literals and signed integer text from controls and filters.
