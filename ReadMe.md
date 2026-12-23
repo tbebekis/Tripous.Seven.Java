@@ -2706,6 +2706,26 @@ You can also pass a `LookupSource` as the third argument and an optional `FieldD
 
 User selections update the key and any snapshots mapped in the field's table definition. Snapshot matching uses the direct join alias, then the lookup table name or the lookup definition name. Clearing an optional selection clears its mapped snapshots. Changing rows or refreshing the editor preserves stored keys and snapshots, including keys missing from the list. Integral keys must fit the column type exactly.
 
+### Editing date-time fields
+
+For a `LocalDateTime` column, choose the overload of `ItemBinder.bindDateTime` that matches the field's `DateTimeDisplayMode`.
+
+| Mode | Editors | Behavior on edit |
+| --- | --- | --- |
+| Default | `TextField` | Parses the field edit pattern or the application date-time pattern. |
+| DateOnly | `DatePicker` | Stores the new date at midnight. |
+| TimeOnly | `TextField` | Stores the new time on 2000-01-01. |
+| SeparateDateAndTime | `DatePicker` and `TextField` | Combines both parts into one value. Changing only the date preserves the complete time. |
+
+```java
+binder.bindDateTime(edtCreated, colCreated);
+binder.bindDateTime(edtStart, colStart, fieldStart);
+binder.bindDateTime(pickerDue, colDue, fieldDue);
+binder.bindDateTime(pickerMeeting, edtTime, colMeeting, fieldMeeting);
+```
+
+Time editors display `HH:mm` and accept `HH:mm` or `HH:mm:ss`. Unchanged values retain hidden precision. Invalid input prevents saving and navigation. When starting from null, enter both parts of a split value before leaving the row. Clearing either part of an existing nullable value clears the whole value. For a `LocalDate` column use `bind(picker, colDate, field)` with Default or DateOnly.
+
 ## JavaFX integration tests
 
 From a graphical desktop session, run `mvn -Pjavafx-integration verify` to run

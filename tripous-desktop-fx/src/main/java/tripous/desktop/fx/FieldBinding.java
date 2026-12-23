@@ -150,9 +150,13 @@ abstract class FieldBinding<T> extends Binding {
     }
 
     //  ● Event handling
+    /** Reports whether an editor change can be applied to the displayed row. */
+    final boolean canWrite() {
+        return !updating && !closed && !readOnly && !control.isDisabled() && displayedRow == DS.current();
+    }
     /** Returns the row that accepted a user edit, or null when the edit was suppressed. */
     final DataRow writeValue(T value) {
-        if (!updating && !closed && !readOnly && !control.isDisabled()) {
+        if (canWrite()) {
             if (value == null && !nullable) {
                 refresh(true);
                 return null;

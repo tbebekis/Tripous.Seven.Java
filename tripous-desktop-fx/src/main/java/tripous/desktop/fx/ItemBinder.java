@@ -10,6 +10,7 @@ package tripous.desktop.fx;
 
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -28,6 +29,7 @@ import tripous.data.DataColumn;
 import tripous.data.DataRegistry;
 import tripous.data.DataRow;
 import tripous.data.DataView;
+import tripous.data.DateTimeDisplayMode;
 import tripous.data.FieldDef;
 import tripous.data.LookupItem;
 import tripous.data.LookupSource;
@@ -164,6 +166,31 @@ public final class ItemBinder implements AutoCloseable {
     public <T> Binding bind(ListView<DataRow> lbo, DataColumn<T> col, DataView dsChoices,
                             DataColumn<T> colValue, DataColumn<String> colDisplay, FieldDef field) {
         return bindField(field, () -> Binder.bind(lbo, DS, col, dsChoices, colValue, colDisplay));
+    }
+
+    //  ● Date-time fields
+    /** Binds a single editor using the application date-time pattern. */
+    public Binding bindDateTime(TextField edt, DataColumn<LocalDateTime> col) {
+        return bindDateTime(edt, col, null);
+    }
+    /** Binds a Default or TimeOnly field to a text editor. */
+    public Binding bindDateTime(TextField edt, DataColumn<LocalDateTime> col, FieldDef field) {
+        return bindField(field, () -> FieldFormats.bindDateTime(edt, DS, col, field));
+    }
+    /** Binds a DateOnly field to a date picker. Edited dates are stored at midnight. */
+    public Binding bindDateTime(DatePicker picker, DataColumn<LocalDateTime> col, FieldDef field) {
+        if (field == null || field.dateTimeDisplayMode() != DateTimeDisplayMode.DateOnly) {
+            throw new IllegalArgumentException("A date picker alone requires DateOnly.");
+        }
+        return bindField(field, () -> new DatePartsBinding(picker, null, DS, col));
+    }
+    /** Binds two editors to one SeparateDateAndTime field and posts a single combined value. */
+    public Binding bindDateTime(DatePicker picker, TextField edtTime, DataColumn<LocalDateTime> col, FieldDef field) {
+        if (field == null || field.dateTimeDisplayMode() != DateTimeDisplayMode.SeparateDateAndTime) {
+            throw new IllegalArgumentException("Two editors require SeparateDateAndTime.");
+        }
+        Objects.requireNonNull(edtTime, "time editor");
+        return bindField(field, () -> new DatePartsBinding(picker, edtTime, DS, col));
     }
 
     //  ● Lookup sources

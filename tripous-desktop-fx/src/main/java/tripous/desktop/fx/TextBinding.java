@@ -8,6 +8,7 @@
 
 package tripous.desktop.fx;
 
+import java.time.DateTimeException;
 import java.util.Objects;
 import java.util.function.Function;
 
@@ -93,7 +94,7 @@ final class TextBinding<T> extends FieldBinding<T> {
                 return false;
             }
             writeValue(value);
-        } catch (IllegalArgumentException | ArithmeticException exception) {
+        } catch (IllegalArgumentException | ArithmeticException | DateTimeException exception) {
             return false;
         }
         edt.setText(displayedText);
