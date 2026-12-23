@@ -26,7 +26,7 @@ public final class RemOp {
             RemoteOperations.registerAll(List.of(Ping.class, DataModuleInitialize.class,
                     DataModuleInsert.class, DataModuleGetRowDefaults.class, DataModuleEdit.class,
                     DataModuleGetFactBoxes.class, DataModuleDelete.class, DataModuleSelectList.class,
-                    DataModuleCommit.class));
+                    DataModuleCommit.class, LookupGetList.class, LocatorGetInfo.class, LocatorExecute.class));
             initialized = true;
         }
     }

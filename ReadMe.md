@@ -1238,6 +1238,28 @@ For versioned deletes send the version read with the selected row. Explicit
 null, blank and malformed versions are rejected. A stale version fails with
 `RowVersionConflict`. Deleting an already absent item succeeds with `NotFound`.
 
+### Remote lookups and locators
+
+Supply `ModuleName` and `ReferenceField` for all three operations. Omit
+`TableName` for the main table or specify a table in the module's item tree.
+The server checks module access using the host's user context, then resolves
+the field by name before trying its alias. The field determines which
+registered lookup or locator the request can use.
+
+| Operation | Named results |
+|---|---|
+| `Lookup.GetList` | `Table` with `Id` and `Name` columns |
+| `Locator.GetInfo` | `Locator` and the field's `MapPlan` |
+| `Locator.Execute` | `Status`, `Message`, `Count`, `WebForm`, `Table` and `MapPlan` |
+
+For `Locator.Execute`, pass `KeyValue` to resolve a key or use `SearchTerm`,
+`SearchField` and `IsMultiRow` to search. The server builds the locator context
+using the module's connection. Clients that cannot represent a 64-bit integer
+exactly can send its decimal digits as a string.
+
+Check `IsSuccess` before reading the locator's `Status`. A successful call can
+return `TooManyResults` with a null `Table`. Ask the user to narrow the search.
+
 ## Restoring rows from a JSON packet
 
 Prepare the destination schema first. The destination column order and types
