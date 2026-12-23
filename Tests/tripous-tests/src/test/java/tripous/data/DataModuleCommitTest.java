@@ -64,6 +64,79 @@ class DataModuleCommitTest {
         return store;
     }
 
+    //  ● Required fields
+    /** Rejects missing values before posting and permits zero and the integer representation of false. */
+    @Test
+    void checksRequiredItemValues() throws SQLException {
+        var store = createCustomers();
+        store.execSql("alter table Customer add Active integer");
+        definition.table().getField("Caption").addFlags(FieldFlags.Required);
+        definition.table().addBoolean("Active").addFlags(FieldFlags.Required);
+        try (var module = definition.create()) {
+            module.insert();
+            var row = module.currentRow();
+            for (String value : new String[] {null, "", "  "}) {
+                row.set("Caption", value);
+                var error = assertThrows(TripousBusinessException.class, () -> module.commit(false));
+                assertTrue(error.getMessage().contains("Caption"));
+                assertTrue(error.getMessage().contains("Customer"));
+                assertNull(module.lastTableSetResult());
+            }
+            row.set("Caption", "Active test");
+            assertThrows(TripousBusinessException.class, () -> module.commit(false));
+            row.set("Active", 0);
+            module.commit(false);
+            row.set("Caption", " ");
+            assertThrows(TripousBusinessException.class, () -> module.commit(true));
+            assertEquals(1, store.integerResult("select count(*) from Customer where Active=0", -1));
+            row.set("Caption", "Corrected");
+            module.commit(true);
+            assertEquals("Corrected", module.currentRow().get("Caption"));
+        }
+    }
+    /** Checks filtered grandchildren but leaves unchanged and removed rows alone. */
+    @Test
+    void checksRequiredDetailTree() throws SQLException {
+        createCustomers();
+        var lines = definition.table().addDetail("Lines", "Id", "ParentId");
+        defineTable(lines, false, false);
+        var parts = lines.addDetail("Parts", "Id", "ParentId");
+        defineTable(parts, false, false);
+        parts.getField("Caption").addFlags(FieldFlags.Required);
+        try (var module = definition.create()) {
+            module.insert();
+            module.currentRow().set("Caption", "Customer");
+            module.getTable("Lines").addNewRow().set("Caption", "First");
+            var tbl = module.getTable("Parts");
+            var part = tbl.addNewRow();
+            module.getTable("Lines").addNewRow().set("Caption", "Second");
+            assertEquals(0, tbl.dataView().count());
+            var error = assertThrows(TripousBusinessException.class, () -> module.commit(false));
+            assertTrue(error.getMessage().contains("Parts"));
+            tbl.acceptChanges();
+            module.checkCanCommit(false);
+            part.set("Caption", "   ");
+            assertThrows(TripousBusinessException.class, () -> module.checkCanCommit(false));
+            part.remove();
+            module.checkCanCommit(false);
+        }
+    }
+    /** The server validates reconstructed JSON against its own field definitions. */
+    @Test
+    void checksRequiredJsonFields() throws SQLException {
+        createCustomers();
+        definition.table().getField("Caption").addFlags(FieldFlags.Required);
+        JsonDataModule packet;
+        try (var module = definition.create()) {
+            packet = module.jsonInitialize();
+        }
+        addPacketRow(definition, packet, 0, null, " ");
+        try (var module = definition.create()) {
+            assertThrows(TripousBusinessException.class, () -> module.jsonCommit(transfer(packet)));
+            assertNull(module.lastTableSetResult());
+        }
+    }
+
     //  ● Lifecycle
     /** Completes edits, audits and validates before entering the operation and its transaction. */
     @Test

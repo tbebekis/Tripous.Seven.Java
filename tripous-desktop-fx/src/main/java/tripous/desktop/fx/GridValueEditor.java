@@ -40,7 +40,7 @@ final class GridValueEditor {
     GridValueEditor(DataColumn<?> col, FieldDef field, GridColumnDef def, Locale locale) {
         this.col = col;
         this.locale = locale;
-        nullable = col.allowDbNull() && (field == null || field.isNullable() && !field.isRequired());
+        nullable = FieldBinding.allowsNull(col, field);
         int limit = field == null ? -1 : field.maxLength();
         maxLength = limit < 0 ? col.maxLength() : col.maxLength() < 0 ? limit : Math.min(limit, col.maxLength());
         part = col.type() == LocalDateTime.class && def.dataType() != String.class ? def.dataType() : col.type();

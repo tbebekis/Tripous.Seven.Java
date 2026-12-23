@@ -177,6 +177,22 @@ class DataModuleBatchTest {
             assertFalse(module.isCommitting());
         }
     }
+    /** Required field validation rolls back preceding inserts in the current group. */
+    @Test
+    void rejectsBlankBatchValue() throws SQLException {
+        createLocalTable();
+        definition.table().getField("Caption").addFlags(FieldFlags.Required);
+        try (var module = definition.create()) {
+            var source = new DataTable();
+            source.addColumn(new DataColumn<>("Caption", String.class));
+            source.loadRow("First");
+            source.loadRow("   ");
+            var result = module.batchInsert(source);
+            assertEquals(BatchCommitStatus.Failed, result.status());
+            assertInstanceOf(TripousBusinessException.class, result.exception());
+            assertEquals(0, count(items));
+        }
+    }
     /** Validation failures are returned and roll back earlier posts in the same group. */
     @Test
     void returnsCheckedValidationFailure() throws SQLException {
@@ -370,8 +386,8 @@ class DataModuleBatchTest {
         DbConfig.setSysNumberSeriesTableName(series);
         definition.setCodeProvider("P" + suffix);
         definition.setRowVersionFieldName("Stamp");
-        definition.table().addString("Code", 40);
-        definition.table().addString("Stamp", 36);
+        definition.table().addString("Code", 40).addFlags(FieldFlags.Required);
+        definition.table().addString("Stamp", 36).addFlags(FieldFlags.Required);
         var detail = definition.table().addDetail(lines, "Id", "ParentId");
         detail.addStringId();
         detail.addString("ParentId", 40);

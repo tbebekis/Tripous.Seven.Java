@@ -118,6 +118,31 @@ class CodeProviderCommitTest {
             assertEquals(2, store.integerResult("select NextNumber from " + previousTable, -1));
         }
     }
+    /** A skipped series cannot silently leave a required code empty. */
+    @Test
+    void requiresCodeWhenGenerationIsSkipped() throws SQLException {
+        createSeries();
+        createItems("Code");
+        definition.table().getField("Code").addFlags(FieldFlags.Required);
+        try (var module = new DataModule() {
+            //  ● Code providers
+            /** Suppresses automatic numbering for this module. */
+            @Override
+            protected CodeProviderDef getCodeProviderDef() {
+                return null;
+            }
+        }) {
+            module.initialize(definition);
+            module.insert();
+            module.currentRow().set("Caption", "Draft");
+            assertThrows(TripousBusinessException.class, () -> module.commit(false));
+            assertEquals(0, store.integerResult("select count(*) from " + items, -1));
+            module.currentRow().set("Code", "Manual");
+            module.commit(false);
+            module.currentRow().set("Code", "");
+            assertThrows(TripousBusinessException.class, () -> module.commit(false));
+        }
+    }
     /** An override can choose another registered series and customize its formatted value. */
     @Test
     void selectsAnotherSeriesOrSkipsGeneration() throws SQLException {

@@ -10,6 +10,7 @@ package tripous.data;
 
 import tripous.ExecTime;
 import tripous.Sys;
+import tripous.Texts;
 import tripous.TripousRuntimeException;
 import tripous.UserContext;
 
@@ -190,7 +191,56 @@ public class DataModule implements IDataModule, AutoCloseable {
         }
     }
 
+    //  ● Required fields
+    /** Reports a missing value without including the contents of the row in the message. */
+    private static void requireValue(DataRow row, FieldDef field) {
+        if (row.isNullOrEmpty(field.name())) {
+            String message = Texts.L("A value is required for field %1$s in table %2$s.");
+            throw new TripousBusinessException(message.formatted(field.name(), row.table().name()));
+        }
+    }
+    /** Defers only values assigned during insertion, after the module has validated the item. */
+    private boolean generatedOnInsert(MemTable tbl, FieldDef field) {
+        if (field.name().equalsIgnoreCase(tbl.keyField())) {
+            var type = tbl.keyFieldColumn().type();
+            return (type == Integer.class || type == Long.class) && store.oidMode() != OidMode.None;
+        }
+        return tbl == tblItem && (field.name().equalsIgnoreCase(moduleDef.rowVersionFieldName())
+                || hasCodeProvider() && field.name().equalsIgnoreCase(moduleDef.codeFieldName()));
+    }
+    /** Checks all active changed rows independently of the visible master and detail filters. */
+    private void checkRequiredFields() {
+        for (var definition : moduleDef.getTables()) {
+            var tbl = getTable(definition.name());
+            for (var field : definition.fields()) {
+                if (!field.isRequired()) {
+                    continue;
+                }
+                boolean generated = generatedOnInsert(tbl, field);
+                for (var row : tbl.rows()) {
+                    if (row.state() == DataRowState.Modified || row.state() == DataRowState.Added && !generated) {
+                        requireValue(row, field);
+                    }
+                }
+            }
+        }
+    }
+
     //  ● Code reservation
+    /** Reports whether the module reserves a code during posting. */
+    private boolean hasCodeProvider() {
+        return moduleDef.codeProvider() != null && !moduleDef.codeProvider().isBlank();
+    }
+    /** A custom provider may skip numbering, but a required code must still be present. */
+    private void checkRequiredCode() {
+        if (hasCodeProvider() && tblItem.rowCount() == 1) {
+            var row = tblItem.rows().getFirst();
+            var field = moduleDef.table().findField(moduleDef.codeFieldName());
+            if (row.state() == DataRowState.Added && field.isRequired()) {
+                requireValue(row, field);
+            }
+        }
+    }
     /** Retains the exact value to restore after a confirmed rollback. */
     private record GeneratedCode(DataRow row, DataColumn<?> col, Object previousValue) {
     }
@@ -206,6 +256,7 @@ public class DataModule implements IDataModule, AutoCloseable {
         }
         if (args.stage() == TransactionStage.Post && args.execTime() == ExecTime.Before) {
             assignCodeValue(args.transaction());
+            checkRequiredCode();
         }
         if (args.stage() == TransactionStage.Rollback && args.execTime() == ExecTime.After && generatedCode != null) {
             generatedCode.row().set(generatedCode.col().name(), generatedCode.previousValue());
@@ -566,7 +617,7 @@ public class DataModule implements IDataModule, AutoCloseable {
     }
     /** Assigns a code only to a new main row whose configured field is blank. */
     protected void assignCodeValue(SqlTransactionContext transaction) throws SQLException {
-        if (moduleDef.codeProvider() == null || moduleDef.codeProvider().isBlank() || tblItem.rowCount() != 1) {
+        if (!hasCodeProvider() || tblItem.rowCount() != 1) {
             return;
         }
         var row = tblItem.rows().getFirst();
@@ -756,8 +807,9 @@ public class DataModule implements IDataModule, AutoCloseable {
             throw new IllegalStateException("Cannot delete while the current item has unsaved changes.");
         }
     }
-    /** Validates the prepared item before entering the commit operation. */
+    /** Validates required fields before posting. Overrides should call the base implementation. */
     public void checkCanCommit(boolean reselect) throws SQLException {
+        checkRequiredFields();
     }
 
     //  ● Item hooks

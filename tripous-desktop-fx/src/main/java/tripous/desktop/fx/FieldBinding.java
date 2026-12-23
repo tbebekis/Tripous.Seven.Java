@@ -105,6 +105,10 @@ abstract class FieldBinding<T> extends Binding {
         DS.addPositionListener(positionListener);
         DS.addDataListener(dataListener);
     }
+    /** Combines storage nullability with the independent business requirement for a value. */
+    static boolean allowsNull(DataColumn<?> col, FieldDef field) {
+        return col.allowDbNull() && (field == null || field.isNullable() && !field.isRequired());
+    }
     /** Applies the field constraints once when the item binder takes ownership. */
     final void manage(FieldDef field, Runnable action) {
         onClose = action;
@@ -113,7 +117,7 @@ abstract class FieldBinding<T> extends Binding {
             return;
         }
         readOnly = col.readOnly() || col.isComputed() || (field != null && (field.isReadOnly() || field.isReadOnlyUI()));
-        nullable = col.allowDbNull() && (field == null || field.isNullable());
+        nullable = allowsNull(col, field);
         if (readOnly) {
             if (control instanceof TextInputControl edt) {
                 restoreEditable = edt.isEditable();
@@ -157,7 +161,7 @@ abstract class FieldBinding<T> extends Binding {
     /** Returns the row that accepted a user edit, or null when the edit was suppressed. */
     final DataRow writeValue(T value) {
         if (canWrite()) {
-            if (value == null && !nullable) {
+            if (!nullable && (value == null || value instanceof String text && text.isBlank())) {
                 refresh(true);
                 return null;
             }

@@ -80,7 +80,6 @@ public class SysAppUserDataModule extends DataModule {
     /** Validates local and reconstructed profile changes, including separately tracked deletions. */
     @Override
     public void checkCanCommit(boolean reselect) throws SQLException {
-        super.checkCanCommit(reselect);
         if (!itemTable().deletedRows().isEmpty()) {
             throw new UnsupportedOperationException("This module only updates existing user profiles.");
         }
@@ -92,6 +91,7 @@ public class SysAppUserDataModule extends DataModule {
                 checkProfileChanges(row);
             }
         }
+        super.checkCanCommit(reselect);
     }
     /** Rejects writes through the profile list. */
     @Override

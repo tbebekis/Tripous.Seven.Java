@@ -10,6 +10,7 @@ package tripous.tests.fx;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Locale;
 
 import javafx.scene.Scene;
@@ -84,6 +85,37 @@ class FieldDefBindingTest extends FxTest {
             assertFalse(edtNotes.isEditable());
             assertFalse(ch.isDisabled());
             assertFalse(picker.isDisabled());
+            return null;
+        });
+    }
+    /** Required rejects empty text and choices even when both descriptors permit storage of null. */
+    @Test
+    void enforcesRequiredIndependentlyOfNullability() throws Exception {
+        onFx(() -> {
+            var tbl = new MemTable("Tasks");
+            var colName = new DataColumn<>("Name", String.class);
+            var colStatus = new DataColumn<>("Status", String.class);
+            tbl.addColumn(colName);
+            tbl.addColumn(colStatus);
+            tbl.loadRow(null, "New");
+            var field = new FieldDef().setFlags(FieldFlags.Required);
+            assertTrue(field.isNullable());
+            var edt = new TextField();
+            var cbo = new ComboBox<String>();
+            try (var binder = new ItemBinder(tbl.dataView())) {
+                binder.bind(edt, colName, field);
+                binder.bind(cbo, colStatus, List.of("New", "   "), field);
+                assertFalse(binder.applyPendingEdits());
+                edt.setText("Task");
+                assertTrue(binder.applyPendingEdits());
+                edt.setText("   ");
+                assertFalse(binder.applyPendingEdits());
+                assertEquals("Task", binder.currentRow().get(colName));
+                cbo.getSelectionModel().select(1);
+                assertEquals("New", binder.currentRow().get(colStatus));
+                assertEquals("New", cbo.getValue());
+                assertTrue(field.isNullable());
+            }
             return null;
         });
     }

@@ -40,7 +40,7 @@ final class GridLookup {
         this.col = col;
         table = field == null ? null : field.tableDef();
         alias = LookupValues.snapshotAlias(field, source);
-        nullable = col.allowDbNull() && (field == null || field.isNullable() && !field.isRequired());
+        nullable = FieldBinding.allowsNull(col, field);
         var available = new ArrayList<LookupItem>();
         try {
             for (var item : source.getList()) {

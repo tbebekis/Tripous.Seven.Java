@@ -176,6 +176,33 @@ class EditableGridTest extends FxTest {
             return null;
         });
     }
+    /** Field flags prevent clearing a nullable value in generated editors. */
+    @Test
+    void rejectsBlankRequiredDraft() throws Exception {
+        onFx(() -> {
+            var tbl = new MemTable("Items");
+            tbl.addColumn(new DataColumn<>("Name", String.class));
+            tbl.loadRow("Original");
+            var table = new TableDef();
+            table.addString("Name").addFlags(FieldFlags.Required);
+            var grid = new TableView<DataRow>();
+            try (var binder = GridBinder.bindEditableGrid(grid, tbl.dataView(), table)) {
+                var stage = show(grid, new Button());
+                try {
+                    var edt = edit(grid, 0);
+                    edt.setText("  ");
+                    assertFalse(binder.applyPendingEdits());
+                    assertEquals("Original", tbl.currentRow().get("Name"));
+                    edt.setText("Changed");
+                    assertTrue(binder.applyPendingEdits());
+                    assertEquals("Changed", tbl.currentRow().get("Name"));
+                } finally {
+                    stage.close();
+                }
+            }
+            return null;
+        });
+    }
     /** Rejects empty and overlong input, supports Escape and follows the original row after sorting. */
     @Test
     void editsSortedText() throws Exception {

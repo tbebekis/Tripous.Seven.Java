@@ -1343,7 +1343,19 @@ The module clears `lastTableSetResult()`, calls `endEdit()`, applies audit
 values and calls `checkCanCommit(reselect)`. Local data rows apply changes
 immediately. Override `endEdit()` if an application needs to finish other
 edits before validation. Audit assignments remain in memory if validation
-fails. The default check allows the table set to validate the item tree.
+fails. Call `super.checkCanCommit(reselect)` in overrides to retain the
+default validation.
+
+`FieldFlags.Required` is a business rule independent of storage nullability.
+The default check examines added and modified rows throughout the item tree,
+including details hidden by filters. A required field rejects null, empty
+strings and whitespace-only strings. Zero and false are valid values.
+Unchanged and deleted rows are skipped. The rule applies to single, batch
+and JSON item commits. It also applies when no editor is bound.
+
+New rows can defer generated integer keys, the main row version and an
+automatically numbered main code until posting. If numbering is skipped,
+a required code must still be supplied before the insert.
 
 Throw `TripousBusinessException` from `checkCanCommit(reselect)` when a
 business rule prevents saving. Give the user a message such as
@@ -2755,7 +2767,7 @@ binder.bind(chActive, colActive, fieldActive);
 ```
 
 - A read-only or computed column, `ReadOnly`, or `ReadOnlyUI` prevents edits. Text controls remain selectable. Other editors are disabled. The form controls the editing mode for `ReadOnlyEdit`.
-- Both the column and the field must allow null. With a definition, blank text becomes null. A required editor rejects blank input and a required lookup restores its selection. Save checks required values even if the editor was initially empty.
+- Both the column and the field must allow null and the field must have no `Required` flag. With a definition, blank text becomes null. A required editor rejects blank input and a required lookup restores its selection. Save checks required values even if the editor was initially empty.
 - Integral check boxes require `field.isBoolean()` or `col.isCheckBox()`. Null and zero display as unchecked. All other integers display as checked. Toggling writes zero or one in the column's type.
 - Numeric and date editors switch between `displayFormat` and `editFormat` on focus changes. Formatting alone never writes the rounded value back. Numbers support Java decimal patterns and the standard N, F and D forms (for example `N2`, `F3` and `D4`). Dates use Java date patterns such as `dd.MM.yyyy` and retain Tripous partial date input. Without an explicit numeric edit pattern, the editor shows the full precision without grouping.
 

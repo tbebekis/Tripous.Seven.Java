@@ -203,7 +203,12 @@ class LookupSourceBindingTest extends FxTest {
         onFx(() -> {
             for (String name : new String[] {"Country", null}) {
                 var table = new TableDef();
-                var field = table.addString("CountryId").setNullable(false);
+                var field = table.addString("CountryId");
+                if (name == null) {
+                    field.addFlags(FieldFlags.Required);
+                } else {
+                    field.setNullable(false);
+                }
                 table.addString("Code").setSnapshotOf((name == null ? "Countries" : name) + ".Code");
                 var tbl = new MemTable("Customers");
                 var colKey = new DataColumn<>("CountryId", String.class);
