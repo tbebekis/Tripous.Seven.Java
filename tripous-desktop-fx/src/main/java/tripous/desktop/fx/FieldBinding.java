@@ -12,7 +12,7 @@ import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
-import javafx.scene.control.Control;
+import javafx.scene.Node;
 import javafx.scene.control.TextInputControl;
 import tripous.data.DataColumn;
 import tripous.data.DataRow;
@@ -22,7 +22,7 @@ import tripous.data.DataTableEvent;
 
 /** Shares current-row synchronization and listener lifetime across field bindings. */
 abstract class FieldBinding<T> extends Binding {
-    private final Control control;
+    private final Node control;
     private final DataView DS;
     private final DataColumn<T> col;
     private final boolean initiallyDisabled;
@@ -70,7 +70,10 @@ abstract class FieldBinding<T> extends Binding {
             displayedValue = value;
             updateControl(() -> {
                 showValue(value);
-                control.setDisable(initiallyDisabled || row == null || (readOnly && !(control instanceof TextInputControl)));
+                if (!isDisplayOnly()) {
+                    boolean disable = readOnly && !(control instanceof TextInputControl);
+                    control.setDisable(initiallyDisabled || row == null || disable);
+                }
             });
         }
     }
@@ -87,7 +90,7 @@ abstract class FieldBinding<T> extends Binding {
 
     //  ● Construction
     /** Stores the control and column before a concrete binding installs its handlers. */
-    FieldBinding(Control control, DataView ds, DataColumn<T> col) {
+    FieldBinding(Node control, DataView ds, DataColumn<T> col) {
         this.control = Objects.requireNonNull(control, "control");
         this.DS = Objects.requireNonNull(ds, "data source");
         this.col = Objects.requireNonNull(col, "column");
@@ -105,6 +108,10 @@ abstract class FieldBinding<T> extends Binding {
     /** Applies the field constraints once when the item binder takes ownership. */
     final void manage(FieldDef field, Runnable action) {
         onClose = action;
+        if (isDisplayOnly()) {
+            readOnly = true;
+            return;
+        }
         readOnly = col.readOnly() || col.isComputed() || (field != null && (field.isReadOnly() || field.isReadOnlyUI()));
         nullable = col.allowDbNull() && (field == null || field.isNullable());
         if (readOnly) {
@@ -162,6 +169,10 @@ abstract class FieldBinding<T> extends Binding {
     }
 
     //  ● Display
+    /** Reports whether the node only renders data and has no editor state to manage. */
+    boolean isDisplayOnly() {
+        return false;
+    }
     /** Reloads the current value even if only the editor contents have changed. */
     final void refresh() {
         if (!closed) {
@@ -195,7 +206,9 @@ abstract class FieldBinding<T> extends Binding {
             if (restoreEditable && control instanceof TextInputControl edt) {
                 edt.setEditable(true);
             }
-            control.setDisable(initiallyDisabled);
+            if (!isDisplayOnly()) {
+                control.setDisable(initiallyDisabled);
+            }
         }
     }
     /** Removes listeners installed by the concrete control binding. */

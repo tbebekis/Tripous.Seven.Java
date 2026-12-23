@@ -22,6 +22,7 @@ import javafx.scene.control.DatePicker;
 import javafx.scene.control.ListView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.image.ImageView;
 import tripous.data.DataColumn;
 import tripous.data.DataRow;
 import tripous.data.DataView;
@@ -112,6 +113,30 @@ public final class ItemBinder implements AutoCloseable {
     /** Binds the DatePicker with optional field metadata. */
     public Binding bind(DatePicker picker, DataColumn<LocalDate> col, FieldDef field) {
         return bindField(field, () -> new DatePickerBinding(picker, DS, col, field));
+    }
+    /** Binds a combo box that stores the selected value directly. */
+    public <T> Binding bind(ComboBox<T> cbo, DataColumn<T> col, List<? extends T> items) {
+        return bind(cbo, col, items, null);
+    }
+    /** Applies field constraints to a list-only combo box. */
+    public <T> Binding bind(ComboBox<T> cbo, DataColumn<T> col, List<? extends T> items, FieldDef field) {
+        return bindField(field, () -> Binder.bind(cbo, DS, col, items));
+    }
+    /** Binds a list that stores the selected value directly. */
+    public <T> Binding bind(ListView<T> lbo, DataColumn<T> col, List<? extends T> items) {
+        return bind(lbo, col, items, null);
+    }
+    /** Applies field constraints to a single-selection list. */
+    public <T> Binding bind(ListView<T> lbo, DataColumn<T> col, List<? extends T> items, FieldDef field) {
+        return bindField(field, () -> Binder.bind(lbo, DS, col, items));
+    }
+    /** Displays a byte array or local file path from the current row. */
+    public Binding bindImage(ImageView view, DataColumn<?> col) {
+        return bindImage(view, col, null);
+    }
+    /** Binds an image field for display only, leaving validation to the editing controls. */
+    public Binding bindImage(ImageView view, DataColumn<?> col, FieldDef field) {
+        return bindField(field, () -> Binder.bindImage(view, DS, col));
     }
     /** Binds a combo box that stores the selected lookup key. */
     public <T> Binding bind(ComboBox<DataRow> cbo, DataColumn<T> col, DataView dsChoices,

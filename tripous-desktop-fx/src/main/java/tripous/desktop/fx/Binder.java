@@ -15,6 +15,7 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.FormatStyle;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 
 import javafx.scene.control.CheckBox;
@@ -26,6 +27,7 @@ import javafx.scene.control.TextField;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
+import javafx.scene.image.ImageView;
 import javafx.util.Callback;
 import tripous.NumberTextConverter;
 import tripous.data.DataColumn;
@@ -60,6 +62,18 @@ public final class Binder {
     /** Binds a date picker to a date column and normalizes partial date input. */
     public static Binding bind(DatePicker picker, DataView ds, DataColumn<LocalDate> col) {
         return new DatePickerBinding(picker, ds, col, null);
+    }
+    /** Binds a list-only combo box to a copy of the supplied values. */
+    public static <T> Binding bind(ComboBox<T> cbo, DataView ds, DataColumn<T> col, List<? extends T> items) {
+        return new ChoiceBinding<>(cbo, ds, col, items);
+    }
+    /** Binds a single-selection list to a copy of the supplied values. */
+    public static <T> Binding bind(ListView<T> lbo, DataView ds, DataColumn<T> col, List<? extends T> items) {
+        return new ChoiceBinding<>(lbo, ds, col, items);
+    }
+    /** Displays a byte array or local file path without editing the column. */
+    public static Binding bindImage(ImageView view, DataView ds, DataColumn<?> col) {
+        return new ImageBinding<>(view, ds, col);
     }
     /** Shows lookup labels in a combo box and stores the selected lookup key. */
     public static <T> Binding bind(ComboBox<DataRow> cbo, DataView ds, DataColumn<T> col,

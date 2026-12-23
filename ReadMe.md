@@ -2681,6 +2681,18 @@ binder.bind(chActive, colActive, fieldActive);
 - Integral check boxes require `field.isBoolean()` or `col.isCheckBox()`. Null and zero display as unchecked. All other integers display as checked. Toggling writes zero or one in the column's type.
 - Numeric and date editors switch between `displayFormat` and `editFormat` on focus changes. Formatting alone never writes the rounded value back. Numbers support Java decimal patterns and the standard N, F and D forms (for example `N2`, `F3` and `D4`). Dates use Java date patterns such as `dd.MM.yyyy` and retain Tripous partial date input. Without an explicit numeric edit pattern, the editor shows the full precision without grouping.
 
+### Simple choices and images
+
+Use a list of values when the selected item itself belongs in the column. Both controls copy the list at binding time. Rebind to replace the choices. A value missing from the list leaves the selection empty and stays in the row.
+
+```java
+binder.bind(cboColor, colColor, List.of("Red", "Blue"));
+binder.bind(lboRank, colRank, List.of(10, 20, 30), fieldRank);
+binder.bindImage(photo, colPhoto);
+```
+
+`bindImage` displays a `byte[]` or a local file path stored in a string column. The form controls the size and aspect ratio of the `ImageView`. Missing or unreadable images clear the view. Call `binder.refresh()` to reload a file after its contents change. Images never post edits or participate in required input checks.
+
 ## JavaFX integration tests
 
 From a graphical desktop session, run `mvn -Pjavafx-integration verify` to run
