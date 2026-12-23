@@ -2940,6 +2940,30 @@ user closure and stop at the first veto. Earlier closures remain effective.
 `workspace.closeForm("Tools")` requests programmatic closure even for a
 protected tab. The form can still veto the request.
 
+### Building a toolbar
+
+Use `tripous.desktop.fx.ToolBar` on the JavaFX application thread. The helper
+creates a native `javafx.scene.control.ToolBar` or accepts one in its constructor.
+For example, in a form with a tree and a host-supplied list of commands:
+
+```java
+var bar = new tripous.desktop.fx.ToolBar();
+bar.addButton("arrow_out.png", "Expand", () -> Ui.expandAll(tree, true));
+bar.addSeparator();
+bar.addRange(definitions, canExecute, execute);
+setTop(bar.panel());
+```
+
+The host supplies `canExecute` and `execute` callbacks by command name.
+Each button keeps its `CommandDef` in `getUserData()`. Toggle commands check
+availability on every selection change, including programmatic changes.
+The helper observes asynchronous failures through `DesktopExceptionHandler`.
+
+Pass a predicate to `addDropDownButton()` to allow or cancel menu opening.
+Combo boxes follow an `ObservableList` directly and copy other iterables.
+Use `placeControlBefore(pivot, item)` or `placeControlAfter(pivot, item)`
+to reorder existing items. Switching panels clears the old panel.
+
 ### Displaying a command sidebar
 
 Use a separate `AppFormPagerHandler` for the sidebar. Supply the definitions

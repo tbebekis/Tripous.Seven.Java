@@ -1,0 +1,223 @@
+/*
+ * Tripous.Seven
+ * Copyright (c) 2026 Theodoros Bebekis
+ *
+ * SPDX-License-Identifier: MIT
+ * See LICENSE for details.
+ */
+
+package tripous.tests.fx;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import javafx.collections.FXCollections;
+import javafx.scene.Scene;
+import javafx.scene.control.Button;
+import javafx.scene.control.ContextMenu;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.input.ContextMenuEvent;
+import javafx.stage.Stage;
+import org.junit.jupiter.api.Test;
+import tripous.CommandDef;
+import tripous.desktop.fx.ToolBar;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Exercises toolbar controls and dispatch with the JavaFX toolkit. */
+class ToolBarTest extends FxTest {
+    //  ● Controls
+    /** Checks packaged icons, fallback text, initial values and the button subset. */
+    @Test
+    void createsNativeItems() throws Exception {
+        onFx(() -> {
+            var bar = new ToolBar();
+            var btnOpen = bar.addButton("folder.png", "Open");
+            var btnOther = bar.addButton("missing.png", "Other");
+            assertNotNull(btnOpen.getGraphic());
+            assertEquals("Open", btnOpen.getTooltip().getText());
+            assertEquals("Open", btnOpen.getAccessibleText());
+            assertNull(btnOther.getGraphic());
+            assertEquals("Other", btnOther.getText());
+            var edtSearch = bar.addTextBox("ABC", 120);
+            assertEquals("ABC", edtSearch.getText());
+            assertEquals(120, edtSearch.getPrefWidth());
+            assertEquals("Search", bar.addLabel("Search").getText());
+            assertEquals("Text", bar.addTextBlock("Text").getText());
+            assertTrue(bar.addCheckBox("Active", true).isSelected());
+            assertFalse(bar.addCheckBox().isSelected());
+            var cboValues = bar.addComboBox(List.of(1, 2), 1, 90);
+            assertEquals(2, cboValues.getValue());
+            assertEquals(90, cboValues.getPrefWidth());
+            assertEquals("one", bar.addComboBox(List.of("one", "two")).getValue());
+            assertNull(bar.addComboBox(List.of(1), -1).getValue());
+            var choices = FXCollections.observableArrayList("A");
+            var cboLive = bar.addComboBox(choices);
+            choices.add("B");
+            assertEquals(List.of("A", "B"), cboLive.getItems());
+            assertEquals(List.of(btnOpen, btnOther), bar.getButtons());
+            assertEquals(bar.panel().getItems(), bar.getControls());
+            return null;
+        });
+    }
+    /** Verifies both directions, invalid moves and stable snapshots. */
+    @Test
+    void movesExistingItemsOnly() throws Exception {
+        onFx(() -> {
+            var bar = new ToolBar();
+            var btnA = bar.addButton();
+            var btnB = bar.addButton();
+            var separator = bar.addSeparator("split");
+            assertEquals("split", separator.getId());
+            var original = bar.getControls();
+            bar.placeControlAfter(btnB, btnA);
+            assertEquals(List.of(btnB, btnA, separator), bar.getControls());
+            bar.placeSeparatorBefore(btnB, separator);
+            assertEquals(List.of(separator, btnB, btnA), bar.getControls());
+            bar.placeControlBefore(btnB, btnA);
+            bar.placeSeparatorAfter(btnB, separator);
+            assertThrows(IllegalArgumentException.class, () -> bar.placeControlBefore(btnA, btnA));
+            assertThrows(IllegalArgumentException.class, () -> bar.placeControlAfter(new Button(), btnA));
+            assertThrows(IllegalArgumentException.class, () -> bar.placeControlBefore(btnA, new Button()));
+            assertEquals(original, bar.getControls());
+            return null;
+        });
+    }
+    /** Checks the old panel's removal hooks, layout visibility and detachment. */
+    @Test
+    void replacesPanel() throws Exception {
+        onFx(() -> {
+            var events = new ArrayList<String>();
+            var bar = new ToolBar() {
+                //  ● Hooks
+                /** Records the old panel size. */
+                @Override
+                protected void removingAll() {
+                    events.add("before " + getControls().size());
+                }
+                /** Records the size after removal. */
+                @Override
+                protected void removedAll() {
+                    events.add("after " + getControls().size());
+                }
+                /** Records the new panel. */
+                @Override
+                protected void panelChanged() {
+                    events.add(panel() == null ? "detached" : "attached");
+                }
+            };
+            var previous = bar.panel();
+            bar.addButton();
+            bar.setPanel(previous);
+            var next = new javafx.scene.control.ToolBar(new Button());
+            bar.setPanel(next);
+            assertEquals(List.of("before 1", "after 0", "attached"), events);
+            assertTrue(previous.getItems().isEmpty());
+            assertEquals(1, bar.getControls().size());
+            bar.setVisible(false);
+            assertFalse(next.isManaged());
+            assertFalse(bar.isVisible());
+            bar.setVisible(true);
+            assertTrue(next.isManaged());
+            bar.setPanel(null);
+            assertTrue(next.getItems().isEmpty());
+            assertEquals("detached", events.getLast());
+            assertThrows(IllegalStateException.class, () -> bar.addButton());
+            return null;
+        });
+    }
+    /** Exercises primary and context menu opening with a live owner. */
+    @Test
+    void checksMenuOpeningOncePerRequest() throws Exception {
+        onFx(() -> {
+            var stage = new Stage();
+            var bar = new ToolBar();
+            var menu = new ContextMenu(new MenuItem("Open"));
+            var count = new AtomicInteger();
+            var btnMenu = bar.addDropDownButton(null, "Menu", menu, value -> count.incrementAndGet() % 2 == 0);
+            stage.setScene(new Scene(bar.panel(), 260, 70));
+            try {
+                stage.show();
+                btnMenu.fire();
+                assertFalse(menu.isShowing());
+                btnMenu.fire();
+                assertTrue(menu.isShowing());
+                menu.hide();
+                for (int i = 0; i < 2; i++) {
+                    btnMenu.fireEvent(new ContextMenuEvent(ContextMenuEvent.CONTEXT_MENU_REQUESTED,
+                            2, 2, stage.getX() + 2, stage.getY() + 2, false, null));
+                    assertEquals(i == 1, menu.isShowing());
+                }
+                assertEquals(4, count.get());
+            } finally {
+                menu.hide();
+                stage.close();
+            }
+            return null;
+        });
+    }
+
+    //  ● Commands
+    /** Tests availability at invocation and both sources of selection changes. */
+    @Test
+    void dispatchesByNameInDefinitionOrder() throws Exception {
+        onFx(() -> {
+            var bar = new ToolBar();
+            var open = new CommandDef();
+            open.setName("Open");
+            var pin = new CommandDef().setToggle(true);
+            pin.setName("Pin");
+            var enabled = new AtomicBoolean();
+            var calls = new ArrayList<String>();
+            bar.addRange(List.of(open, pin), name -> enabled.get(), name -> {
+                calls.add(name);
+                return CompletableFuture.completedFuture(null);
+            });
+            var btnOpen = assertInstanceOf(Button.class, bar.getButtons().getFirst());
+            var btnPin = assertInstanceOf(ToggleButton.class, bar.getButtons().getLast());
+            assertSame(open, btnOpen.getUserData());
+            assertSame(pin, btnPin.getUserData());
+            btnOpen.fire();
+            enabled.set(true);
+            btnOpen.fire();
+            btnPin.fire();
+            btnPin.setSelected(false);
+            enabled.set(false);
+            btnPin.fire();
+            assertEquals(List.of("Open", "Pin", "Pin"), calls);
+            return null;
+        });
+    }
+    /** Completes off thread and checks that the original failure reaches the FX handler. */
+    @Test
+    void observesAsyncButton() throws Exception {
+        var received = new CompletableFuture<Throwable>();
+        var operation = new CompletableFuture<Void>();
+        var previous = onFx(() -> {
+            var thread = Thread.currentThread();
+            var handler = thread.getUncaughtExceptionHandler();
+            thread.setUncaughtExceptionHandler((source, failure) -> received.complete(failure));
+            return handler;
+        });
+        try {
+            onFx(() -> {
+                var bar = new ToolBar();
+                bar.addButton(null, "Run", () -> operation).fire();
+                return null;
+            });
+            var error = new IllegalStateException("async");
+            operation.completeExceptionally(error);
+            assertSame(error, received.get(5, TimeUnit.SECONDS));
+        } finally {
+            onFx(() -> {
+                Thread.currentThread().setUncaughtExceptionHandler(previous);
+                return null;
+            });
+        }
+    }
+}

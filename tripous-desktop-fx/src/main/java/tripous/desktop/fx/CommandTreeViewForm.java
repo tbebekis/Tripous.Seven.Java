@@ -15,9 +15,6 @@ import java.util.concurrent.CompletionStage;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
-import javafx.scene.control.Button;
-import javafx.scene.control.ToolBar;
-import javafx.scene.control.Tooltip;
 import javafx.scene.control.TreeCell;
 import javafx.scene.control.TreeItem;
 import javafx.scene.control.TreeView;
@@ -47,14 +44,6 @@ public class CommandTreeViewForm extends AppForm {
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
         }
-    }
-    /** Creates an icon button with a tooltip and an accessible name. */
-    private static Button createButton(String fileName, String title, Runnable action) {
-        var btn = new Button(null, new ImageView(loadIcon(fileName)));
-        btn.setAccessibleText(title);
-        btn.setTooltip(new Tooltip(title));
-        btn.setOnAction(event -> action.run());
-        return btn;
     }
     /** Preserves the order and nesting supplied by the host. */
     private TreeItem<CommandDef> createNode(CommandDef definition) {
@@ -92,11 +81,7 @@ public class CommandTreeViewForm extends AppForm {
         }
         String name = node.getValue().name();
         if (source.canExecute().test(name)) {
-            source.execute().apply(name).whenComplete((result, failure) -> {
-                if (failure != null) {
-                    Ui.reportFailure(failure);
-                }
-            });
+            DesktopExceptionHandler.observe(source.execute().apply(name));
         }
     }
 
@@ -120,10 +105,11 @@ public class CommandTreeViewForm extends AppForm {
                 tree.getRoot().getChildren().add(createNode(definition));
             }
         }
-        setTop(new ToolBar(
-                createButton("arrow_out.png", "Expand", () -> Ui.expandAll(tree, true)),
-                createButton("arrow_in.png", "Collapse", () -> Ui.expandAll(tree, false)),
-                createButton("lightning.png", "Execute", () -> executeCommand(tree.getSelectionModel().getSelectedItem()))));
+        var bar = new ToolBar();
+        bar.addButton("arrow_out.png", "Expand", () -> Ui.expandAll(tree, true));
+        bar.addButton("arrow_in.png", "Collapse", () -> Ui.expandAll(tree, false));
+        bar.addButton("lightning.png", "Execute", () -> executeCommand(tree.getSelectionModel().getSelectedItem()));
+        setTop(bar.panel());
     }
     /** Leaves keyboard handling to the tree and its host. */
     @Override
