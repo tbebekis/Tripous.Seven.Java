@@ -2661,6 +2661,35 @@ publishes the outcome and invokes `passResultBack()` only after approval.
 A veto leaves the outcome and payload untouched. The same request can be
 retried. Read `context.result()` and `context.resultData()` after closure.
 
+### Managing form tabs
+
+Create one `AppFormPagerHandler` per JavaFX `TabPane` on the application thread.
+
+```java
+var workspace = new AppFormPagerHandler(pager);
+workspace.setCanUserReorderTabs(true);
+workspace.setTabHeaderContextMenuVisible(true);
+workspace.setMaxAllowedTabPages(12);
+var request = FormContext.create(AppForm.class, FormDisplayMode.TabItem)
+        .setFormId("Tools").setTitle("Tools");
+AppForm form = workspace.showAppForm(request);
+CompletionStage<Void> ready = form.setup(form.context());
+```
+
+`showAppForm()` selects an existing form by case-insensitive ID before checking
+the tab limit. The limit counts all tabs and defaults to -1 (unlimited).
+Use `findTabItem()` or `findAppForm()` to look up an opening without selecting it.
+Calling `setup()` with the returned form's own context retrieves its startup
+stage without restarting it. Immediate failures propagate to the caller.
+Later startup failures remove the tab and complete the stage exceptionally.
+
+The handler uses the JavaFX `ALL_TABS` closing policy so middle-click works on
+unselected tabs. Reordering and the header menu are optional. Menu actions
+use the clicked header and current tab order, skip forms protected from
+user closure and stop at the first veto. Earlier closures remain effective.
+`workspace.closeForm("Tools")` requests programmatic closure even for a
+protected tab. The form can still veto the request.
+
 ### Desktop grid column definitions
 
 Use `GridColumnDef.from(col)` to describe a source column or
