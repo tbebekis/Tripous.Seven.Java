@@ -119,7 +119,7 @@ public final class Binder {
     /** Creates lookup cells that display labels and commit keys. */
     public static <T> Callback<TableColumn<DataRow, T>, TableCell<DataRow, T>> lookupCell(
             DataView dsChoices, DataColumn<T> colValue, DataColumn<String> colDisplay) {
-        return col -> new GridLookupCell<>(dsChoices, colValue, colDisplay);
+        return col -> GridLookupCell.forRows(dsChoices, colValue, colDisplay);
     }
     /** Compares lookup keys by the text shown in their grid cells. */
     public static <T> Comparator<T> lookupComparator(DataView dsChoices, DataColumn<T> colValue,

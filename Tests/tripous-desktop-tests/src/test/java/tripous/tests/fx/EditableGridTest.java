@@ -13,9 +13,11 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.ComboBox;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
@@ -24,9 +26,12 @@ import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 import org.junit.jupiter.api.Test;
+import tripous.TypeStore;
 import tripous.data.DataColumn;
 import tripous.data.DataColumnType;
+import tripous.data.DataRegistry;
 import tripous.data.DataRow;
+import tripous.data.DateTimeDisplayMode;
 import tripous.data.FieldFlags;
 import tripous.data.MemTable;
 import tripous.data.SelectDef;
@@ -38,6 +43,10 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Exercises generated editors in a live, virtualized JavaFX grid. */
 class EditableGridTest extends FxTest {
+    private enum GridPriority {
+        Normal, Urgent
+    }
+
     //  ● Private methods
     /** Displays a grid and forces the first visible cells to be created. */
     private static Stage show(TableView<DataRow> grid, Button btnSave) {
@@ -51,6 +60,10 @@ class EditableGridTest extends FxTest {
     }
     /** Starts editing the current row in the selected visible column. */
     private static TextField edit(TableView<DataRow> grid, int index) {
+        return editor(grid, index, TextField.class);
+    }
+    /** Finds the requested control in the actual editing cell. */
+    private static <T> T editor(TableView<DataRow> grid, int index, Class<T> type) {
         grid.applyCss();
         grid.layout();
         var column = grid.getVisibleLeafColumn(index);
@@ -59,7 +72,7 @@ class EditableGridTest extends FxTest {
         grid.edit(row, column);
         for (var node : grid.lookupAll(".table-cell")) {
             if (node instanceof TableCell<?, ?> cell && cell.isEditing() && cell.getTableColumn() == column) {
-                return assertInstanceOf(TextField.class, cell.getGraphic());
+                return assertInstanceOf(type, cell.getGraphic());
             }
         }
         throw new AssertionError("Missing editor for " + column.getId());
@@ -84,12 +97,13 @@ class EditableGridTest extends FxTest {
             tbl.findColumn("Locked").setReadOnly(true);
             table.addString("Field").setFlags(FieldFlags.ReadOnly);
             table.addString("UI").setFlags(FieldFlags.ReadOnlyUI);
-            table.addString("Reference").setLookupSource("Countries");
+            table.addString("Reference").setLocator("Countries");
             table.addString("Notes").setMemo();
             var colTotal = new DataColumn<>("Total", Integer.class);
             tbl.addColumn(colTotal);
             colTotal.setExpression("Qty * 2");
             tbl.addColumn(new DataColumn<>("When", LocalDateTime.class));
+            table.addDateTime("When").setFlags(FieldFlags.ReadOnlyUI);
             var layout = tbl.columns().stream().map(GridColumnDef::from).toList();
             layout.get(1).setReadOnly(false);
             layout.get(4).setReadOnly(true);
@@ -323,5 +337,223 @@ class EditableGridTest extends FxTest {
                 return null;
             });
         }
+    }
+
+    //  ● Lookups
+    /** Selection alone updates snapshots, even when a sort repositions the edited row. */
+    @Test
+    void editsLookupSnapshots() throws Exception {
+        onFx(() -> {
+            var tbl = new MemTable("Customers");
+            var colKey = new DataColumn<>("CountryId", Long.class);
+            tbl.addColumn(colKey);
+            tbl.addColumn(new DataColumn<>("Code", String.class));
+            tbl.loadRow(10L, "Historical");
+            tbl.loadRow(99L, "Old");
+            var table = new TableDef();
+            table.addInteger("CountryId").setLookupSource("countries");
+            table.addJoin("CountryId", "Country", "C");
+            table.addString("Code").setSnapshotOf("C.Code");
+            var grid = new TableView<DataRow>();
+            var sources = Map.of("Countries", LookupSourceBindingTest.countries("Country"));
+            var layout = tbl.columns().stream().map(GridColumnDef::from).toList();
+            try (var binder = GridBinder.bindEditableGrid(grid, tbl.dataView(), null, table, layout,
+                    Locale.US, true, sources)) {
+                var stage = show(grid, new Button());
+                try {
+                    var row = tbl.currentRow();
+                    assertFalse(grid.getColumns().getLast().isEditable());
+                    ComboBox<?> cbo = editor(grid, 0, ComboBox.class);
+                    assertEquals("Greece", cbo.getValue().toString());
+                    cbo.getSelectionModel().select(2);
+                    press(cbo, KeyCode.ESCAPE);
+                    assertEquals(10L, row.get(colKey));
+                    assertEquals("Historical", row.get("Code"));
+                    grid.getSortOrder().add(grid.getColumns().getFirst());
+                    assertEquals(99L, grid.getItems().getFirst().get(colKey));
+                    assertSame(row, tbl.currentRow());
+                    cbo = editor(grid, 0, ComboBox.class);
+                    cbo.getSelectionModel().select(2);
+                    cbo.hide();
+                    assertEquals(20L, row.get(colKey));
+                    assertEquals("IT", row.get("Code"));
+                    cbo = editor(grid, 0, ComboBox.class);
+                    cbo.getSelectionModel().select(0);
+                    press(cbo, KeyCode.ENTER);
+                    assertNull(row.get(colKey));
+                    assertNull(row.get("Code"));
+                    assertSame(row, grid.getItems().getFirst());
+                    tbl.dataView().last();
+                    cbo = editor(grid, 0, ComboBox.class);
+                    assertNull(cbo.getValue());
+                    press(cbo, KeyCode.ENTER);
+                    assertEquals(99L, tbl.currentRow().get(colKey));
+                    assertEquals("Old", tbl.currentRow().get("Code"));
+                } finally {
+                    stage.close();
+                }
+            }
+            return null;
+        });
+    }
+    /** Excludes null choices for required keys and honors explicit read-only metadata. */
+    @Test
+    void restrictsLookupChoices() throws Exception {
+        onFx(() -> {
+            var tbl = new MemTable("Sales");
+            var col = new DataColumn<>("CountryId", Integer.class);
+            col.setAllowDbNull(false);
+            tbl.addColumn(col);
+            tbl.loadRow(10);
+            var grid = new TableView<DataRow>();
+            var def = GridColumnDef.from(col).setLookupSource("Countries");
+            var sources = Map.of("Countries", LookupSourceBindingTest.countries("Country"));
+            try (var binder = GridBinder.bindEditableGrid(grid, tbl.dataView(), null, null, List.of(def),
+                    Locale.US, true, sources)) {
+                var stage = show(grid, new Button());
+                try {
+                    ComboBox<?> cbo = editor(grid, 0, ComboBox.class);
+                    assertEquals(2, cbo.getItems().size());
+                    press(cbo, KeyCode.ESCAPE);
+                } finally {
+                    stage.close();
+                }
+            }
+            def.setReadOnly(true);
+            try (var binder = GridBinder.bindEditableGrid(grid, tbl.dataView(), null, null, List.of(def),
+                    Locale.US, true, sources)) {
+                assertFalse(grid.getColumns().getFirst().isEditable());
+            }
+            return null;
+        });
+    }
+
+    /** Resolves a registered lookup and allows correction after a duplicate key is rejected. */
+    @Test
+    void editsRegisteredLookup() throws Exception {
+        onFx(() -> {
+            TypeStore.register(GridPriority.class);
+            var tbl = new MemTable("Tasks");
+            var col = new DataColumn<>("Priority", Long.class);
+            col.setUnique(true);
+            tbl.addColumn(col);
+            tbl.loadRow(1L);
+            tbl.loadRow(0L);
+            var grid = new TableView<DataRow>();
+            var table = new TableDef();
+            table.addInteger("Priority").setLookupSource("fxgridpriority");
+            var def = DataRegistry.addLookup("FxGridPriority").setEnumTypeName(GridPriority.class.getName());
+            try (var binder = GridBinder.bindEditableGrid(grid, tbl.dataView(), table)) {
+                var stage = show(grid, new Button());
+                try {
+                    ComboBox<?> cbo = editor(grid, 0, ComboBox.class);
+                    assertEquals("Urgent", cbo.getValue().toString());
+                    cbo.getSelectionModel().select(0);
+                    press(cbo, KeyCode.ENTER);
+                    assertEquals(1L, tbl.currentRow().get(col));
+                    assertNotNull(grid.getEditingCell());
+                    cbo.getSelectionModel().select(1);
+                    press(cbo, KeyCode.ENTER);
+                    assertNull(grid.getEditingCell());
+                } finally {
+                    stage.close();
+                }
+            } finally {
+                DataRegistry.lookups().remove(def);
+            }
+            return null;
+        });
+    }
+
+    //  ● Date and time
+    /** Posts one part at a time without truncating the other part of a timestamp. */
+    @Test
+    void editsSeparateDateAndTime() throws Exception {
+        onFx(() -> {
+            var tbl = new MemTable("Events");
+            var col = new DataColumn<>("Starts", LocalDateTime.class);
+            tbl.addColumn(col);
+            var original = LocalDateTime.parse("2026-03-05T07:08:09.123456789");
+            tbl.loadRow(original);
+            var table = new TableDef();
+            table.addDateTime("Starts").setDateTimeDisplayMode(DateTimeDisplayMode.SeparateDateAndTime);
+            var grid = new TableView<DataRow>();
+            try (var binder = GridBinder.bindEditableGrid(grid, tbl.dataView(), table)) {
+                var stage = show(grid, new Button());
+                try {
+                    var row = tbl.currentRow();
+                    press(edit(grid, 1), KeyCode.ENTER);
+                    assertEquals(original, row.get(col));
+                    var edt = edit(grid, 0);
+                    edt.setText("2026-03-06");
+                    press(edt, KeyCode.ENTER);
+                    assertEquals(original.plusDays(1), row.get(col));
+                    edt = edit(grid, 1);
+                    edt.setText("25:10");
+                    press(edt, KeyCode.ENTER);
+                    assertEquals(original.plusDays(1), row.get(col));
+                    edt.setText("15:16:17");
+                    press(edt, KeyCode.ENTER);
+                    assertEquals(LocalDateTime.parse("2026-03-06T15:16:17"), row.get(col));
+                    edt = edit(grid, 0);
+                    edt.clear();
+                    press(edt, KeyCode.ENTER);
+                    assertNull(row.get(col));
+                    edt = edit(grid, 1);
+                    edt.setText("13:59");
+                    press(edt, KeyCode.ENTER);
+                    assertEquals(LocalDateTime.parse("2000-01-01T13:59"), row.get(col));
+                    edt = edit(grid, 1);
+                    edt.clear();
+                    press(edt, KeyCode.ENTER);
+                    assertNull(row.get(col));
+                    edt = edit(grid, 0);
+                    edt.setText("2026-12-23");
+                    press(edt, KeyCode.ENTER);
+                    assertEquals(LocalDateTime.parse("2026-12-23T00:00"), row.get(col));
+                } finally {
+                    stage.close();
+                }
+            }
+            return null;
+        });
+    }
+    /** Uses custom combined input and canonical values for single-part editors. */
+    @Test
+    void editsTimestampModes() throws Exception {
+        onFx(() -> {
+            var tbl = new MemTable("Events");
+            var table = new TableDef();
+            for (String name : List.of("Starts", "Day", "Clock")) {
+                tbl.addColumn(new DataColumn<>(name, LocalDateTime.class));
+            }
+            table.addDateTime("Starts").setEditFormat("dd/MM/yyyy HH:mm:ss");
+            table.addDateTime("Day").setDateTimeDisplayMode(DateTimeDisplayMode.DateOnly);
+            table.addDateTime("Clock").setDateTimeDisplayMode(DateTimeDisplayMode.TimeOnly);
+            var original = LocalDateTime.parse("2026-12-23T09:10:11");
+            tbl.loadRow(original, original, original);
+            var grid = new TableView<DataRow>();
+            try (var binder = GridBinder.bindEditableGrid(grid, tbl.dataView(), table)) {
+                var stage = show(grid, new Button());
+                try {
+                    var edt = edit(grid, 0);
+                    assertEquals("23/12/2026 09:10:11", edt.getText());
+                    edt.setText("24/12/2026 09:10:11");
+                    press(edt, KeyCode.ENTER);
+                    assertEquals(original.plusDays(1), tbl.currentRow().get("Starts"));
+                    edt = edit(grid, 1);
+                    edt.setText("2026-12-24");
+                    press(edt, KeyCode.ENTER);
+                    assertEquals(LocalDateTime.parse("2026-12-24T00:00"), tbl.currentRow().get("Day"));
+                    edt = edit(grid, 2);
+                    edt.setText("16:40");
+                    press(edt, KeyCode.ENTER);
+                    assertEquals(LocalDateTime.parse("2000-01-01T16:40"), tbl.currentRow().get("Clock"));
+                } finally {
+                    stage.close();
+                }
+            }
+            return null;
+        });
     }
 }

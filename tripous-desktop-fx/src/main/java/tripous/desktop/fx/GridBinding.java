@@ -91,7 +91,7 @@ final class GridBinding extends Binding {
             if (node instanceof GridTextCell<?> cell && cell.isEditing()) {
                 return cell.postBeforeNavigation();
             }
-            if (node instanceof GridLookupCell<?> cell && cell.isEditing()) {
+            if (node instanceof GridLookupCell<?, ?> cell && cell.isEditing()) {
                 return cell.postBeforeNavigation();
             }
         }

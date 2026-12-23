@@ -8,8 +8,6 @@
 
 package tripous.desktop.fx;
 
-import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Objects;
@@ -35,57 +33,12 @@ final class LookupSourceBinding<T> extends FieldBinding<T> {
     private final ChangeListener<LookupItem> listener = (sender, previous, item) -> select(item);
 
     //  ● Private methods
-    /** Prefers the field's direct join alias, then the lookup table or definition name. */
-    private static String snapshotAlias(FieldDef field, LookupSource source) {
-        if (field != null && field.tableDef() != null) {
-            var join = field.tableDef().findJoinTableByMasterKeyField(field.name());
-            if (join != null && join.alias() != null && !join.alias().isBlank()) {
-                return join.alias();
-            }
-        }
-        var def = source.lookupDef();
-        return def.tableName() == null || def.tableName().isBlank() ? def.name() : def.tableName();
-    }
-    /** Converts text and numeric keys without rounding integral values. */
-    private T key(Object value) {
-        if (value == null || value instanceof String text && text.isBlank()) {
-            return null;
-        }
-        if (type.isInstance(value)) {
-            return type.cast(value);
-        }
-        if (type == String.class) {
-            return type.cast(value.toString());
-        }
-        if (Number.class.isAssignableFrom(type)) {
-            var number = new BigDecimal(value.toString().strip());
-            if (type == Integer.class) {
-                return type.cast(number.intValueExact());
-            }
-            if (type == Long.class) {
-                return type.cast(number.longValueExact());
-            }
-            if (type == Short.class) {
-                return type.cast(number.shortValueExact());
-            }
-            if (type == Byte.class) {
-                return type.cast(number.byteValueExact());
-            }
-            if (type == BigInteger.class) {
-                return type.cast(number.toBigIntegerExact());
-            }
-            if (type == BigDecimal.class) {
-                return type.cast(number);
-            }
-        }
-        throw new IllegalArgumentException("Incompatible lookup key for " + type.getName());
-    }
     /** Rejects incompatible sources before exposing choices to a JavaFX selection listener. */
     private void checkKeys() {
         for (LookupItem item : items) {
             if (!item.isNullItem()) {
                 try {
-                    key(item.value());
+                    LookupValues.key(type, item.value());
                 } catch (IllegalArgumentException | ArithmeticException exception) {
                     throw new IllegalArgumentException("Invalid key in lookup '" + source.lookupDef().name()
                             + "' for " + type.getSimpleName(), exception);
@@ -95,7 +48,7 @@ final class LookupSourceBinding<T> extends FieldBinding<T> {
     }
     /** Updates snapshots on the original edited row even if posting changes the current position. */
     private void select(LookupItem item) {
-        T value = item == null || item.isNullItem() ? null : key(item.value());
+        T value = item == null || item.isNullItem() ? null : LookupValues.key(type, item.value());
         var row = writeValue(value);
         if (row != null && table != null) {
             table.assignLookupSnapshots(row, alias, value == null ? null : item.row());
@@ -123,7 +76,7 @@ final class LookupSourceBinding<T> extends FieldBinding<T> {
         this.source = Objects.requireNonNull(source, "lookup source");
         type = col.type();
         table = field == null ? null : field.tableDef();
-        alias = snapshotAlias(field, source);
+        alias = LookupValues.snapshotAlias(field, source);
         items = source.getList();
         checkKeys();
         cbo.setEditable(false);

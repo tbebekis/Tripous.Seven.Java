@@ -40,7 +40,7 @@ class LookupSourceBindingTest extends FxTest {
 
     //  ● Private methods
     /** Builds a local source with a null option and an extra snapshot column. */
-    private static LookupSource countries(String tableName) {
+    static LookupSource countries(String tableName) {
         var def = new LookupDef();
         def.setName("Countries");
         var source = def.setUseNullItem(true).setTableName(tableName).create();

@@ -16,8 +16,10 @@ import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 import javafx.scene.control.TableColumn;
@@ -27,10 +29,12 @@ import tripous.Sys;
 import tripous.Texts;
 import tripous.data.DataColumn;
 import tripous.data.DataColumnType;
+import tripous.data.DataRegistry;
 import tripous.data.DataRow;
 import tripous.data.DataView;
 import tripous.data.DateTimeDisplayMode;
 import tripous.data.FieldDef;
+import tripous.data.LookupSource;
 import tripous.data.SelectDef;
 import tripous.data.TableDef;
 
@@ -41,6 +45,7 @@ public final class GridBinder extends Binding {
     private final SelectDef select;
     private final TableDef table;
     private final List<GridColumnDef> definitions;
+    private final Map<String, LookupSource> sources = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private final Locale locale;
     private final GridBinding binding;
     private final boolean editable;
@@ -98,15 +103,15 @@ public final class GridBinder extends Binding {
     }
     /** Keeps restricted fields and fields requiring specialized editors out of direct cell editing. */
     private boolean allowsEditing(DataColumn<?> col, FieldDef field, GridColumnDef def, Set<DataColumnType> types) {
-        if (!editable || col.readOnly() || col.isComputed() || def.isReadOnly() || def.hasLookup()
-                || types.contains(DataColumnType.Lookup) || types.contains(DataColumnType.Image)
+        if (!editable || col.readOnly() || col.isComputed() || def.isReadOnly()
+                || (types.contains(DataColumnType.Lookup) && !def.hasLookup()) || types.contains(DataColumnType.Image)
                 || types.contains(DataColumnType.Memo)) {
             return false;
         }
         if (table != null && table.isDetail() && col.name().equalsIgnoreCase(table.detailField())) {
             return false;
         }
-        return field == null || !field.isReadOnly() && !field.isReadOnlyUI() && !field.isLookup()
+        return field == null || !field.isReadOnly() && !field.isReadOnlyUI()
                 && !field.isLocator() && !field.isMemo() && !field.isLargeMemo() && !field.isImage()
                 && !field.isImagePath() && (field.snapshotOf() == null || field.snapshotOf().isBlank())
                 && (field.tableDef() == null || !field.tableDef().isJoin());
@@ -116,6 +121,9 @@ public final class GridBinder extends Binding {
         FieldDef field = table == null ? null : table.findColumnField(col.name());
         var def = explicit == null ? GridColumnDef.from(col, field) : explicit.clone();
         def.setName(col.name());
+        if (editable && !def.hasLookup() && field != null && field.isLookup()) {
+            def.setLookupSource(field.lookupSource());
+        }
         var flags = types(col);
         boolean writable = allowsEditing(col, field, def, flags);
         def.setDataType(col.type()).setSourceAllowsNull(col.allowDbNull()).setReadOnly(true);
@@ -128,6 +136,12 @@ public final class GridBinder extends Binding {
         }
         if (explicit == null && field != null && field.isHidden()) {
             def.setVisibleIndex(-1);
+        }
+        if (editable && def.hasLookup()) {
+            var source = sources.computeIfAbsent(def.lookupSource(), name -> DataRegistry.lookups().get(name).create());
+            var lookup = new GridLookup(col, field, source);
+            result.add(new GridDisplayColumn(col, def, col.name(), header(def.titleKey()), locale, lookup, writable));
+            return;
         }
         var mode = field == null ? DateTimeDisplayMode.Default : field.dateTimeDisplayMode();
         boolean text = flags.contains(DataColumnType.Text) || flags.contains(DataColumnType.Memo);
@@ -149,13 +163,24 @@ public final class GridBinder extends Binding {
             var time = def.setDataType(LocalTime.class).setDisplayFormat("HH:mm");
             date.setTitleKey("Date");
             time.setTitleKey("Time");
-            result.add(new GridDisplayColumn(col, date, id, Texts.L("Date"), locale));
-            result.add(new GridDisplayColumn(col, time, id + "_Time", Texts.L("Time"), locale));
+            date.setEditFormat(Sys.settings().dateFormat());
+            time.setEditFormat("HH:mm");
+            var dateColumn = new GridDisplayColumn(col, date, id, Texts.L("Date"), locale);
+            var timeColumn = new GridDisplayColumn(col, time, id + "_Time", Texts.L("Time"), locale);
+            if (writable) {
+                dateColumn.enableEditing(col, field, locale);
+                timeColumn.enableEditing(col, field, locale);
+            }
+            result.add(dateColumn);
+            result.add(timeColumn);
             return;
         } else if (def.dataType() == LocalDateTime.class && mode == DateTimeDisplayMode.TimeOnly) {
             def.setDataType(LocalTime.class).setDisplayFormat("HH:mm");
         } else if (def.isDateTime() && (mode == DateTimeDisplayMode.DateOnly || flags.contains(DataColumnType.Date))) {
             def.setDataType(LocalDate.class).setDisplayFormat(Sys.settings().dateFormat());
+            if (col.type() == LocalDateTime.class) {
+                def.setEditFormat(Sys.settings().dateFormat());
+            }
         } else if (!def.hasDisplayFormat()) {
             if (def.isNumeric() && flags.contains(DataColumnType.Integer)) {
                 def.setDisplayFormat("0");
@@ -231,7 +256,8 @@ public final class GridBinder extends Binding {
     //  ● Construction
     /** Checks all column definitions before taking over the grid. */
     private GridBinder(TableView<DataRow> grid, DataView ds, SelectDef select, TableDef table,
-                       List<GridColumnDef> definitions, Locale locale, boolean goToFirst, boolean editable) {
+                       List<GridColumnDef> definitions, Locale locale, boolean goToFirst, boolean editable,
+                       Map<String, LookupSource> sources) {
         this.grid = Objects.requireNonNull(grid, "grid");
         DS = Objects.requireNonNull(ds, "data source");
         this.select = select;
@@ -239,6 +265,7 @@ public final class GridBinder extends Binding {
         this.definitions = List.copyOf(definitions);
         this.locale = Objects.requireNonNull(locale, "locale");
         this.editable = editable;
+        this.sources.putAll(sources);
         initiallyEditable = grid.isEditable();
         columns = createColumns();
         if (editable) {
@@ -270,7 +297,7 @@ public final class GridBinder extends Binding {
     /** Binds a grid-local layout, optionally preserving the data view's current row. */
     public static GridBinder bindGrid(TableView<DataRow> grid, DataView ds, SelectDef select, TableDef table,
                                       List<GridColumnDef> definitions, Locale locale, boolean goToFirst) {
-        return new GridBinder(grid, ds, select, table, definitions, locale, goToFirst, false);
+        return new GridBinder(grid, ds, select, table, definitions, locale, goToFirst, false, Map.of());
     }
 
     //  ● Editable grids
@@ -297,7 +324,13 @@ public final class GridBinder extends Binding {
     /** Configures the layout, application locale and initial selection of an editable grid. */
     public static GridBinder bindEditableGrid(TableView<DataRow> grid, DataView ds, SelectDef select, TableDef table,
                                               List<GridColumnDef> definitions, Locale locale, boolean goToFirst) {
-        return new GridBinder(grid, ds, select, table, definitions, locale, goToFirst, true);
+        return bindEditableGrid(grid, ds, select, table, definitions, locale, goToFirst, Map.of());
+    }
+    /** Uses form-owned lookup sources by name before resolving other names through the registry. */
+    public static GridBinder bindEditableGrid(TableView<DataRow> grid, DataView ds, SelectDef select, TableDef table,
+                                              List<GridColumnDef> definitions, Locale locale, boolean goToFirst,
+                                              Map<String, LookupSource> sources) {
+        return new GridBinder(grid, ds, select, table, definitions, locale, goToFirst, true, sources);
     }
 
     //  ● Synchronization

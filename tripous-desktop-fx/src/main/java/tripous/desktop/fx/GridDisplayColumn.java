@@ -94,17 +94,36 @@ final class GridDisplayColumn extends TableColumn<DataRow, Object> {
     //  ● Construction
     /** Creates a read-only column with a stable identifier and a grid-local descriptor. */
     GridDisplayColumn(DataColumn<?> col, GridColumnDef def, String id, String header, Locale locale) {
+        this(col, def, id, header, locale, null, false);
+    }
+    /** Projects lookup keys without applying numeric or Boolean formatting to their labels. */
+    GridDisplayColumn(DataColumn<?> col, GridColumnDef def, String id, String header, Locale locale,
+                      GridLookup lookup, boolean writable) {
         super(header);
         definition = def;
-        project = projection(col, def.dataType());
-        format = formatter(def, locale);
+        project = projection(col, lookup == null ? def.dataType() : Object.class);
+        format = lookup == null ? formatter(def, locale) : lookup::label;
         setId(id);
         setEditable(false);
         setVisible(def.visibleIndex() >= 0);
         setSortable(col.type() != byte[].class);
         setSortType(def.sortDirection() == ListSortDirection.Descending ? SortType.DESCENDING : SortType.ASCENDING);
         setCellValueFactory(cell -> new ReadOnlyObjectWrapper<>(project.apply(cell.getValue())));
-        setCellFactory(column -> new DisplayCell(position(def.alignment())));
+        if (lookup != null) {
+            setComparator(lookup.comparator(locale));
+        }
+        if (lookup != null && writable) {
+            setEditable(true);
+            definition.setReadOnly(false);
+            setCellFactory(column -> {
+                var cell = GridLookupCell.forSource(lookup);
+                cell.setAlignment(position(def.alignment()));
+                return cell;
+            });
+            setOnEditCommit(event -> lookup.post(event.getRowValue(), event.getNewValue()));
+        } else {
+            setCellFactory(column -> new DisplayCell(position(def.alignment())));
+        }
     }
 
     //  ● Editing
@@ -126,7 +145,10 @@ final class GridDisplayColumn extends TableColumn<DataRow, Object> {
                 cell.setAlignment(position(definition.alignment()));
                 return cell;
             });
-            setOnEditCommit(event -> event.getRowValue().set(col.name(), event.getNewValue()));
+            setOnEditCommit(event -> {
+                var row = event.getRowValue();
+                row.set(col.name(), editor.sourceValue(event.getNewValue(), row.get(col)));
+            });
         }
         definition.setReadOnly(false);
         setEditable(true);

@@ -2660,7 +2660,7 @@ rows and listeners and leaves the data view open.
 ### Editable TableView binding
 
 Use `GridBinder.bindEditableGrid` to generate writable columns for text,
-numbers, Boolean flags and `LocalDate`. The same layout, SELECT metadata,
+numbers, Boolean flags, lookups, `LocalDate` and `LocalDateTime`. The same layout, SELECT metadata,
 locale and selection options used by `bindGrid` are available.
 
 ```java
@@ -2670,8 +2670,21 @@ var binder = GridBinder.bindEditableGrid(grid, ds, select, table, columns, local
 A read-only source column, computed expression, read-only grid definition,
 or field marked `ReadOnly` or `ReadOnlyUI` prevents editing. The binder
 also protects joined fields, snapshots and the detail relationship key.
-Specialized fields such as lookups, locators, images, memos and
-`LocalDateTime` remain display-only in this step.
+Locators, images and memos remain display-only.
+
+An explicit column lookup takes precedence over the field lookup. The
+binder resolves names through `DataRegistry`. Pass a `Map<String, LookupSource>`
+as the last argument to supply form-owned sources first. Choices are
+loaded at binding time. Rebind to pick up a changed list. Columns display
+and sort by label. Selecting a different item writes its typed key and
+updates the edited row's snapshots. A null item clears both when allowed.
+An unknown key remains visible until the user chooses a replacement.
+
+For `LocalDateTime`, the default editor uses the combined edit pattern.
+`DateOnly` writes midnight and `TimeOnly` uses January 1, 2000.
+`SeparateDateAndTime` edits two parts of one value. Changing either
+part preserves the other, using the same defaults when starting from
+null. Clearing either part clears the whole nullable timestamp.
 
 Press F2 or Enter to edit. Enter accepts the draft, Tab accepts it and
 moves horizontally, and Escape discards it. A click or Space toggles a
