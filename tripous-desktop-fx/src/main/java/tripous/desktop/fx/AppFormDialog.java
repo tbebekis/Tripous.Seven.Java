@@ -36,10 +36,7 @@ public class AppFormDialog extends Stage {
         setHeight(640);
         setMinWidth(800);
         setMinHeight(500);
-        if (owner != null && owner.isShowing()) {
-            setX(owner.getX() + (owner.getWidth() - getWidth()) / 2);
-            setY(owner.getY() + (owner.getHeight() - getHeight()) / 2);
-        }
+        DialogOwner.center(this);
     }
     /** Opens the stage only if setup has neither failed nor closed the form. */
     private CompletionStage<FormContext> open() {

@@ -44,4 +44,12 @@ final class DialogOwner {
         }
         return null;
     }
+    /** Centers a sized dialog over its visible owner, leaving ownerless placement to JavaFX. */
+    static void center(Stage dialog) {
+        var owner = dialog.getOwner();
+        if (owner != null && owner.isShowing()) {
+            dialog.setX(owner.getX() + (owner.getWidth() - dialog.getWidth()) / 2);
+            dialog.setY(owner.getY() + (owner.getHeight() - dialog.getHeight()) / 2);
+        }
+    }
 }

@@ -2710,6 +2710,43 @@ payload with `setResultData()` and call `setModalResult(ModalResult.Ok)` on
 the JavaFX thread. Cancel also closes the window. None leaves it open.
 Closing the window directly leaves the default outcome at None.
 
+### Messages, input and progress
+
+Open the basic dialogs on the JavaFX application thread. Supply a calling
+control or window to select the owner explicitly.
+
+```java
+MessageBox.yesNo("Discard changes?", btnCancel).thenAccept(confirmed -> {
+    if (confirmed) {
+        discardChanges();
+    }
+});
+```
+
+Only Yes returns true. No has initial focus,
+the arrow keys switch answers and Escape rejects the question. Use
+`MessageBox.info()` or `MessageBox.error()` for a selectable message with a
+Close button. The exception overload displays only the exception message.
+
+`InputBox` accepts a nonblank string and trims surrounding whitespace.
+
+```java
+InputBox.showModal("Customer name", currentName, btnEdit).thenAccept(data -> {
+    if (data.result()) {
+        updateName(data.value());
+    }
+});
+```
+
+Cancellation preserves the initial
+value. The `isNumeric()` hint does not enforce numeric validation.
+
+`PleaseWaitDialog` is a non-modal progress window. Create it with an
+optional message, call `initOwner()` if needed and then `show()`. Keep long
+operations off the JavaFX thread. Update the message with `setMessage()`
+and call `closeDialog()` on the JavaFX thread on both success and failure.
+Normal window close requests, `close()` and `hide()` leave it open.
+
 ### Managing form tabs
 
 Create one `AppFormPagerHandler` per JavaFX `TabPane` on the application thread.
