@@ -12,10 +12,6 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 
-import javafx.event.EventTarget;
-import javafx.scene.Node;
-import javafx.scene.Scene;
-import javafx.scene.control.Tab;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
 import javafx.stage.Window;
@@ -27,33 +23,12 @@ public class AppFormDialog extends Stage {
     private boolean initialized;
 
     //  ● Private methods
-    /** Resolves the caller before falling back to the currently focused stage. */
-    private static Window findOwner(EventTarget caller) {
-        if (caller instanceof Tab tab) {
-            caller = tab.getTabPane();
-        }
-        if (caller instanceof Node node) {
-            caller = node.getScene();
-        }
-        if (caller instanceof Scene scene) {
-            caller = scene.getWindow();
-        }
-        if (caller instanceof Window window) {
-            return window;
-        }
-        for (var window : Window.getWindows()) {
-            if (window instanceof Stage && window.isFocused()) {
-                return window;
-            }
-        }
-        return null;
-    }
     /** Prepares the owner, modality and initial dimensions before the form starts. */
     private void configure(FormContext value) {
         context = value;
         context.setDisplayMode(FormDisplayMode.Dialog);
         context.setParentControl(this);
-        var owner = findOwner(context.caller());
+        var owner = DialogOwner.findOwner(context.caller());
         initOwner(owner);
         initModality(owner == null ? Modality.APPLICATION_MODAL : Modality.WINDOW_MODAL);
         setTitle(context.title());

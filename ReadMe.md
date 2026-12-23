@@ -2683,6 +2683,33 @@ retried. Read `context.result()` and `context.resultData()` after closure.
 Use the form's close API for programmatic requests. Forcibly hiding the
 window bypasses validation and releases the form without a modal result.
 
+### Opening a standalone dialog
+
+Extend `DialogWindow` for a standalone JavaFX dialog. Give the subclass a
+public no-argument constructor and set its scene there. Call `showModal()`
+on the JavaFX application thread. The dialog uses the same owner selection
+as `AppFormDialog` and completes with a `DialogInfo` when the window closes.
+
+```java
+CompletionStage<DialogInfo> result =
+        DialogWindow.showModal(CustomerDialog.class, customer, btnEdit);
+```
+
+The two-argument overload with a JavaFX `EventTarget` treats it as the caller.
+When input is omitted or null, `inputData()` returns the request itself.
+To pass a JavaFX control as input, supply all three arguments. To set
+`tag()` or populate the case-sensitive `params()` map before opening, create
+a `DialogInfo` and call its instance method `showModal()`.
+
+The window wraps its content in a styleable `modal-dialog-border` and calls
+`windowInitialize()` followed by `itemToControls()` once. Both hooks start
+on the JavaFX thread and can finish asynchronously. A failure closes the
+window and completes the request exceptionally. The acceptance handler
+explicitly calls `controlsToItem()` when needed. After it succeeds, set the
+payload with `setResultData()` and call `setModalResult(ModalResult.Ok)` on
+the JavaFX thread. Cancel also closes the window. None leaves it open.
+Closing the window directly leaves the default outcome at None.
+
 ### Managing form tabs
 
 Create one `AppFormPagerHandler` per JavaFX `TabPane` on the application thread.
