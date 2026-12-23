@@ -9,6 +9,7 @@
 package tripous.remoteops;
 
 import tripous.Json;
+import tripous.Sys;
 import tripous.data.DataModule;
 import tripous.data.DataRegistry;
 import tripous.data.JsonDataModule;
@@ -40,7 +41,7 @@ public abstract class DataModuleRemoteOperation extends RemoteOperation {
     }
 
     //  ● Execution
-    /** Captures status and operation-specific results before the module releases its tables. */
+    /** Captures results before closing the module and logs cleanup failures separately. */
     @Override
     public RemoteResponse execute(RemoteRequest request) {
         DataModule module;
@@ -49,7 +50,7 @@ public abstract class DataModuleRemoteOperation extends RemoteOperation {
         } catch (Exception error) {
             return complete(failure(error), null);
         }
-        try (module) {
+        try {
             RemoteResponse response;
             try {
                 response = Objects.requireNonNull(executeModule(request, module),
@@ -58,6 +59,14 @@ public abstract class DataModuleRemoteOperation extends RemoteOperation {
                 response = failure(error);
             }
             return complete(response, module);
+        } finally {
+            if (module != null) {
+                try {
+                    module.close();
+                } catch (RuntimeException error) {
+                    Sys.logError(error);
+                }
+            }
         }
     }
     /** Executes the requested operation on the newly initialized module. */

@@ -1230,7 +1230,9 @@ or its alias `Packet` when the operation needs a working copy.
 | `DataModule.Delete` | `Id`, `ExpectedRowVersion` when required or requested | `Success` |
 
 Module handlers include `TableSetResultStatus`, which is null when no table set
-outcome is available. A failed operation can still return a saved `Id` with
+outcome is available. If closing the module fails, `Sys.logError` reports
+the cleanup error and the completed response stays intact.
+A failed operation can still return a saved `Id` with
 `Success` or `AfterCommitFailed` as its table set status. Verify the outcome
 before retrying a save.
 

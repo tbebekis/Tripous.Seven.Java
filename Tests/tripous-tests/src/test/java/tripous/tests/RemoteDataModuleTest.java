@@ -12,12 +12,15 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tripous.*;
 import tripous.data.*;
 import tripous.remoteops.*;
 
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -41,6 +44,28 @@ public class RemoteDataModuleTest {
             if (args.stage() == TransactionStage.Commit && args.execTime() == ExecTime.After) {
                 throw new SQLException("Post-commit failure");
             }
+        }
+    }
+
+    /** Simulates cleanup failure after releasing the real module resources. */
+    public static class RemoteCloseFailureModule extends DataModule {
+        //  ● Lifecycle
+        /** Fails after the module has cleared its operation state. */
+        @Override
+        public void close() {
+            super.close();
+            throw new IllegalStateException("Cleanup failure");
+        }
+    }
+
+    /** Combines a failed post-commit callback with a later cleanup failure. */
+    public static class RemoteDoubleFailureModule extends RemoteAfterCommitModule {
+        //  ● Lifecycle
+        /** Raises a different error from the transaction callback. */
+        @Override
+        public void close() {
+            super.close();
+            throw new IllegalStateException("Cleanup failure");
         }
     }
 
@@ -240,6 +265,37 @@ public class RemoteDataModuleTest {
         assertEquals("AfterCommitFailed", response.findResult("TableSetResultStatus"));
         assertNotNull(response.findResult("Id"));
         assertEquals(store.stringResult("select Id from Customer where Caption='Confirmed'"), response.findResult("Id"));
+    }
+    /** Closing the module cannot overwrite a completed response or hide a confirmed write. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void preservesResponseOnCloseFailure(boolean postCommitFailure) throws SQLException {
+        var commit = request("Commit");
+        commit.setParam("DataModule", draft("Saved"));
+        var type = postCommitFailure ? RemoteDoubleFailureModule.class : RemoteCloseFailureModule.class;
+        TypeStore.register(type);
+        definition.setClassName(type.getName());
+        var logged = new ArrayList<Throwable>();
+        var previous = Sys.logExceptionProc();
+        RemoteResponse response;
+        try {
+            Sys.setLogExceptionProc(logged::add);
+            response = send(commit);
+        } finally {
+            Sys.setLogExceptionProc(previous);
+        }
+        assertEquals(1, logged.size());
+        assertEquals("Cleanup failure", logged.getFirst().getMessage());
+        assertEquals(!postCommitFailure, response.isSuccess());
+        assertEquals(postCommitFailure ? "Post-commit failure" : null, response.errorText());
+        assertEquals(postCommitFailure ? "AfterCommitFailed" : "Success", response.findResult("TableSetResultStatus"));
+        assertNotNull(response.findResult("Id"));
+        assertEquals(store.stringResult("select Id from Customer where Caption='Saved'"), response.findResult("Id"));
+        if (postCommitFailure) {
+            assertFalse(response.containsKey("DataModule"));
+        } else {
+            assertEquals("Saved", packet(response).tables().getFirst().rows().getFirst().data()[1]);
+        }
     }
     /** Explicit invalid versions never fall back to an unversioned delete. */
     @Test
