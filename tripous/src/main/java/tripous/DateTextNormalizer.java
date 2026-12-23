@@ -10,8 +10,13 @@ package tripous;
 
 import java.time.DateTimeException;
 import java.time.LocalDate;
+import java.time.chrono.IsoChronology;
+import java.time.format.DateTimeFormatterBuilder;
+import java.time.format.FormatStyle;
+import java.time.temporal.ChronoField;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Pattern;
 
 /** Completes partial date input using the Tripous date-entry rules. */
@@ -19,9 +24,26 @@ public final class DateTextNormalizer {
     private static final String isoPattern = "yyyy-MM-dd";
     private static final Pattern firstNumber = Pattern.compile("[0-9]+");
 
+    /** The completed text in the matching pattern's field order and its calendar date. */
+    public record Result(String text, LocalDate date) {
+    }
+
     //  ● Parsing helpers
+    /** Tries the most likely pattern first and retains the format that succeeded. */
+    private static Result normalize(String input, String localPattern, LocalDate today) {
+        if (input == null || input.isBlank()) {
+            return null;
+        }
+        String text = input.strip();
+        var firstPart = firstNumber.matcher(text);
+        boolean isoLike = text.indexOf('-') >= 0 || firstPart.find() && firstPart.group().length() == 4;
+        String preferred = isoLike ? isoPattern : localPattern;
+        String fallback = isoLike ? localPattern : isoPattern;
+        Result result = parsePattern(text, preferred, today);
+        return result != null || preferred.equalsIgnoreCase(fallback) ? result : parsePattern(text, fallback, today);
+    }
     /** Attempts to complete a date using the field order of one pattern. */
-    private static LocalDate parsePattern(String text, String pattern, LocalDate today) {
+    private static Result parsePattern(String text, String pattern, LocalDate today) {
         char separator = separatorOf(pattern);
         for (int index = 0; index < text.length(); index++) {
             char character = text.charAt(index);
@@ -37,6 +59,7 @@ public final class DateTextNormalizer {
         String day = null;
         String month = null;
         String year = null;
+        var output = new DateTimeFormatterBuilder();
         int dateFieldCount = 0;
         for (int index = 0; index < fields.size(); index++) {
             String field = fields.get(index).replaceAll("^['\"]+|['\"]+$", "");
@@ -44,15 +67,28 @@ public final class DateTextNormalizer {
                 continue;
             }
             String value = index < values.size() ? values.get(index) : null;
+            ChronoField part;
             switch (Character.toUpperCase(field.charAt(0))) {
-                case 'D' -> day = value;
-                case 'M' -> month = value;
-                case 'Y' -> year = value;
+                case 'D' -> {
+                    day = value;
+                    part = ChronoField.DAY_OF_MONTH;
+                }
+                case 'M' -> {
+                    month = value;
+                    part = ChronoField.MONTH_OF_YEAR;
+                }
+                case 'Y' -> {
+                    year = value;
+                    part = ChronoField.YEAR;
+                }
                 default -> {
                     continue;
                 }
             }
-            dateFieldCount++;
+            if (dateFieldCount++ > 0) {
+                output.appendLiteral(separator);
+            }
+            output.appendValue(part, part == ChronoField.YEAR ? 4 : 2);
         }
         if (dateFieldCount != 3 || (day == null && month == null && year == null)) {
             return null;
@@ -62,8 +98,9 @@ public final class DateTextNormalizer {
             if (fullYear < 1 || fullYear > 9999) {
                 return null;
             }
-            return LocalDate.of(fullYear, month == null ? 1 : Integer.parseInt(month),
+            LocalDate date = LocalDate.of(fullYear, month == null ? 1 : Integer.parseInt(month),
                     day == null ? 1 : Integer.parseInt(day));
+            return new Result(output.toFormatter(Locale.ROOT).format(date), date);
         } catch (DateTimeException | NumberFormatException exception) {
             return null;
         }
@@ -104,14 +141,32 @@ public final class DateTextNormalizer {
     }
 
     //  ● Date completion
+    /** Completes a date using ISO or the default formatting locale. Returns null on failure. */
+    public static Result normalize(String input) {
+        return normalize(input, null);
+    }
+    /**
+     * Completes ISO or local short dates with two-digit days and months and a four-digit year.
+     * A null locale selects the default formatting locale. Blank or invalid input returns null.
+     */
+    public static Result normalize(String input, Locale locale) {
+        Locale effective = locale == null ? Locale.getDefault(Locale.Category.FORMAT) : locale;
+        String pattern = DateTimeFormatterBuilder.getLocalizedDateTimePattern(
+                FormatStyle.SHORT, null, IsoChronology.INSTANCE, effective);
+        return normalize(input, pattern, LocalDate.now());
+    }
+    /** Parses ISO or local dates using the default formatting locale. Returns null on failure. */
+    public static LocalDate parse(String input) {
+        return parse(input, null);
+    }
+    /** Parses ISO or local dates. A null locale uses the formatting default. Returns null on failure. */
+    public static LocalDate parse(String input, Locale locale) {
+        Result result = normalize(input, locale);
+        return result == null ? null : result.date();
+    }
     /** Parses using ISO or local short date order. Returns null if both formats fail. */
     public static LocalDate parse(String input, String localPattern, LocalDate today) {
-        String text = input.strip();
-        var firstPart = firstNumber.matcher(text);
-        boolean isoLike = text.indexOf('-') >= 0 || firstPart.find() && firstPart.group().length() == 4;
-        String preferred = isoLike ? isoPattern : localPattern;
-        String fallback = isoLike ? localPattern : isoPattern;
-        LocalDate date = parsePattern(text, preferred, today);
-        return date != null || preferred.equalsIgnoreCase(fallback) ? date : parsePattern(text, fallback, today);
+        Result result = normalize(input, localPattern, today);
+        return result == null ? null : result.date();
     }
 }

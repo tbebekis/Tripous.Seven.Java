@@ -9,10 +9,7 @@
 package tripous.desktop.fx;
 
 import java.time.LocalDate;
-import java.time.chrono.IsoChronology;
-import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
-import java.time.format.FormatStyle;
 import java.util.Locale;
 
 import tripous.DateTextNormalizer;
@@ -30,9 +27,7 @@ final class DateInput {
         if (text == null || text.isBlank()) {
             return null;
         }
-        String pattern = DateTimeFormatterBuilder.getLocalizedDateTimePattern(
-                FormatStyle.SHORT, null, IsoChronology.INSTANCE, locale);
-        LocalDate date = DateTextNormalizer.parse(text, pattern, LocalDate.now());
+        LocalDate date = DateTextNormalizer.parse(text, locale);
         if (date == null) {
             throw new DateTimeParseException("Invalid date", text, 0);
         }
