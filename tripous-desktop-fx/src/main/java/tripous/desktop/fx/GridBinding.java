@@ -38,6 +38,7 @@ final class GridBinding extends Binding {
     private final DataView DS;
     private final GridEditController controller;
     private final boolean autoCreateColumns;
+    private final GridBinder binder;
     private final Callback<TableView<DataRow>, Boolean> previousSortPolicy;
     private final Callback<TableView<DataRow>, Boolean> sortPolicy = this::sort;
     private final EventHandler<MouseEvent> mousePressed = this::focusBeforeSelection;
@@ -96,11 +97,14 @@ final class GridBinding extends Binding {
     private void selectionChanged(DataRow row) {
         if (!refreshing && (row == null || DS.rows().contains(row))) {
             DS.select(row);
+            if (binder != null && DS.current() != row) {
+                refresh();
+            }
         }
     }
     /** Lets the data source sort its view instead of sorting the grid items in place. */
     private boolean sort(TableView<DataRow> table) {
-        return refreshing || DS.sort(table.getComparator());
+        return refreshing || (binder == null ? DS.sort(table.getComparator()) : binder.sort());
     }
     /** Updates the grid while suppressing intermediate selection and sort events. */
     private void refresh() {
@@ -114,7 +118,9 @@ final class GridBinding extends Binding {
         }
         refreshing = true;
         try {
-            if (autoCreateColumns) {
+            if (binder != null) {
+                binder.refreshColumns();
+            } else if (autoCreateColumns) {
                 refreshColumns();
             }
             if (!grid.getItems().equals(DS.rows())) {
@@ -168,6 +174,15 @@ final class GridBinding extends Binding {
     //  ● Construction
     /** Connects the grid and applies its initial view. */
     GridBinding(TableView<DataRow> grid, DataView ds, boolean autoCreateColumns) {
+        this(grid, ds, autoCreateColumns, null);
+    }
+    /** Connects the grid using the desktop column projection. */
+    GridBinding(TableView<DataRow> grid, DataView ds, GridBinder binder) {
+        this(grid, ds, false, binder);
+    }
+    /** Shares selection, sorting and keyboard handling across all column strategies. */
+    private GridBinding(TableView<DataRow> grid, DataView ds, boolean autoCreateColumns, GridBinder binder) {
+        this.binder = binder;
         this.grid = Objects.requireNonNull(grid, "grid");
         this.DS = Objects.requireNonNull(ds, "data source");
         this.autoCreateColumns = autoCreateColumns;
@@ -177,7 +192,7 @@ final class GridBinding extends Binding {
         refreshing = true;
         grid.setSortPolicy(sortPolicy);
         refreshing = false;
-        if (!autoCreateColumns && !grid.getSortOrder().isEmpty()) {
+        if (binder == null && !autoCreateColumns && !grid.getSortOrder().isEmpty()) {
             DS.sort(grid.getComparator());
         }
         refresh();

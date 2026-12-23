@@ -2626,6 +2626,37 @@ The JSON representation excludes the Java runtime type. After loading a
 definition, use `setDataType(col.type())` to restore type information from
 the source schema. The source null policy is available before that step.
 
+### Read-only TableView binding
+
+Use `GridBinder.bindGrid(grid, ds)` on the JavaFX application thread for
+a read-only grid with generated columns. Supply a `SelectDef` and a
+`TableDef` to apply SELECT labels, presentation flags and field metadata.
+The grid uses its own column definitions. Captions, extended properties
+and caller-supplied definitions stay unchanged.
+
+```java
+var amount = GridColumnDef.from(colAmount).setAlignment(HorizontalAlignment.Right)
+        .setDisplayFormat("N2").setSortIndex(0).setSortDirection(ListSortDirection.Descending);
+var columns = List.of(GridColumnDef.from(colName), amount);
+var binder = GridBinder.bindGrid(grid, ds, select, table, columns, locale, false);
+```
+
+A nonempty list selects the fields to show. A negative `visibleIndex`
+hides a column. Equal indices keep the specified order. With an empty
+list, the grid follows schema order and respects hidden fields. Titles
+use the explicit grid title, SELECT label, field title or source caption,
+in that order. Headers are localized. Boolean values use the Tripous
+`x` marker. Split date-time fields create separately sortable Date and
+Time columns. The time column identifier ends in `_Time`.
+
+Sorting uses typed values and affects every control sharing the view.
+The default binding selects the first visible row after sorting. Pass
+`false` for `goToFirst` to preserve the current row. The initial width
+estimate measures the header and up to 200 visible rows, bounded to
+56–480 pixels. Call `bestFitColumns()` to repeat it after a data change.
+Call `close()` before reusing the grid. It removes the generated columns,
+rows and listeners and leaves the data view open.
+
 ## JavaFX field bindings
 
 Use the `Binder.bind` overload for the control. Text fields and text areas apply edits when they lose focus. In a bound text area, Shift+Enter inserts a newline. Check boxes update boolean columns when toggled.

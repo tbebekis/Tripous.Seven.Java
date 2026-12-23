@@ -136,9 +136,13 @@ public class GridColumnDef extends BaseDef {
         }
         return this;
     }
+    /** Reports an explicit format before falling back to the runtime type. */
+    boolean hasDisplayFormat() {
+        return displayFormat != null && !displayFormat.isBlank();
+    }
     /** Returns the display format. */
     public String displayFormat() {
-        if (displayFormat != null && !displayFormat.isBlank()) {
+        if (hasDisplayFormat()) {
             return displayFormat;
         }
         return Types.getDefaultFormat(dataType);

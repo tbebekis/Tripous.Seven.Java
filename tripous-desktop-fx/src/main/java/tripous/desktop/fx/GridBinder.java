@@ -1,0 +1,296 @@
+/*
+ * Tripous.Seven
+ * Copyright (c) 2026 Theodoros Bebekis
+ *
+ * SPDX-License-Identifier: MIT
+ * See LICENSE for details.
+ */
+
+package tripous.desktop.fx;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
+
+import javafx.scene.control.TableColumn;
+import javafx.scene.control.TableView;
+import tripous.Strings;
+import tripous.Sys;
+import tripous.Texts;
+import tripous.data.DataColumn;
+import tripous.data.DataColumnType;
+import tripous.data.DataRow;
+import tripous.data.DataView;
+import tripous.data.DateTimeDisplayMode;
+import tripous.data.FieldDef;
+import tripous.data.SelectDef;
+import tripous.data.TableDef;
+
+/** Owns the read-only columns and data-view connection of one JavaFX table. */
+public final class GridBinder extends Binding {
+    private final TableView<DataRow> grid;
+    private final DataView DS;
+    private final SelectDef select;
+    private final TableDef table;
+    private final List<GridColumnDef> definitions;
+    private final Locale locale;
+    private final GridBinding binding;
+    private List<DataColumn<?>> schema;
+    private List<GridDisplayColumn> columns;
+    private boolean fitted;
+    private boolean closed;
+
+    //  ● Private methods
+    /** Localizes a caption and removes a trailing Id word from compound names. */
+    private static String header(String key) {
+        var words = Strings.splitToWordList(Texts.L(key)).stream().map(String::strip)
+                .filter(word -> !word.isEmpty()).toList();
+        if (words.size() > 1 && words.getLast().equalsIgnoreCase("Id")) {
+            words = words.subList(0, words.size() - 1);
+        }
+        return String.join(" ", words);
+    }
+    /** Resolves presentation flags without writing them back to the source column. */
+    private Set<DataColumnType> types(DataColumn<?> col) {
+        if (select != null && select.columnTypes().containsKey(col.name())) {
+            return select.columnTypes().get(col.name());
+        }
+        Object value = col.extendedProperties().get("ColumnType");
+        if (value instanceof DataColumnType type) {
+            return EnumSet.of(type);
+        }
+        if (value instanceof Integer mask) {
+            return DataColumnType.fromMask(mask);
+        }
+        var result = DataColumnType.none();
+        if (value instanceof Set<?> flags) {
+            for (var flag : flags) {
+                if (flag instanceof DataColumnType type) {
+                    result.add(type);
+                }
+            }
+        }
+        return result;
+    }
+    /** Resolves an explicit grid title, SELECT label, field title or source caption in that order. */
+    private String title(DataColumn<?> col, FieldDef field, GridColumnDef explicit) {
+        if (explicit != null && !explicit.isTitleKeyEmpty()) {
+            return explicit.titleKey();
+        }
+        String label = select == null ? null : select.displayLabels().get(col.name());
+        if (label != null && !label.isBlank()) {
+            return label;
+        }
+        if (field != null && !field.isTitleKeyEmpty()) {
+            return field.titleKey();
+        }
+        return col.caption().isBlank() ? col.name() : col.caption();
+    }
+    /** Combines metadata on a private copy and projects split date-time fields into two columns. */
+    private void addColumns(List<GridDisplayColumn> result, DataColumn<?> col, GridColumnDef explicit) {
+        FieldDef field = table == null ? null : table.findColumnField(col.name());
+        var def = explicit == null ? GridColumnDef.from(col, field) : explicit.clone();
+        def.setName(col.name());
+        def.setDataType(col.type()).setSourceAllowsNull(col.allowDbNull()).setReadOnly(true);
+        def.setTitleKey(title(col, field, explicit));
+        if (field != null && !def.hasDisplayFormat()) {
+            def.setDisplayFormat(field.displayFormat());
+        }
+        if (explicit == null && field != null && field.isHidden()) {
+            def.setVisibleIndex(-1);
+        }
+        var flags = types(col);
+        var mode = field == null ? DateTimeDisplayMode.Default : field.dateTimeDisplayMode();
+        boolean text = flags.contains(DataColumnType.Text) || flags.contains(DataColumnType.Memo);
+        if (text && !flags.contains(DataColumnType.Boolean)) {
+            def.setDataType(String.class);
+        }
+        boolean flag = flags.contains(DataColumnType.Boolean)
+                || !text && (def.isBool() || col.isCheckBox() || field != null && field.isBoolean());
+        if (explicit == null) {
+            def.setAlignment(flag || def.isDateTime() || def.isNumeric()
+                    ? HorizontalAlignment.Center : HorizontalAlignment.Left);
+        }
+        String id = col.name();
+        String caption = header(def.titleKey());
+        if (flag) {
+            def.setDataType(Boolean.class);
+        } else if (def.dataType() == LocalDateTime.class && mode == DateTimeDisplayMode.SeparateDateAndTime) {
+            var date = def.clone().setDataType(LocalDate.class).setDisplayFormat(Sys.settings().dateFormat());
+            var time = def.setDataType(LocalTime.class).setDisplayFormat("HH:mm");
+            date.setTitleKey("Date");
+            time.setTitleKey("Time");
+            result.add(new GridDisplayColumn(col, date, id, Texts.L("Date"), locale));
+            result.add(new GridDisplayColumn(col, time, id + "_Time", Texts.L("Time"), locale));
+            return;
+        } else if (def.dataType() == LocalDateTime.class && mode == DateTimeDisplayMode.TimeOnly) {
+            def.setDataType(LocalTime.class).setDisplayFormat("HH:mm");
+        } else if (def.isDateTime() && (mode == DateTimeDisplayMode.DateOnly || flags.contains(DataColumnType.Date))) {
+            def.setDataType(LocalDate.class).setDisplayFormat(Sys.settings().dateFormat());
+        } else if (!def.hasDisplayFormat()) {
+            if (def.isNumeric() && flags.contains(DataColumnType.Integer)) {
+                def.setDisplayFormat("0");
+            } else if (def.isNumeric() && flags.contains(DataColumnType.Currency)) {
+                def.setDisplayFormat("C");
+            } else if (def.isNumeric() && flags.contains(DataColumnType.Decimal)) {
+                def.setDisplayFormat(Sys.settings().numericFormat());
+            } else if (def.dataType() == LocalDateTime.class && !flags.contains(DataColumnType.DateTime)
+                    && id.toLowerCase(Locale.ROOT).endsWith("date")) {
+                def.setDisplayFormat(Sys.settings().dateFormat());
+            }
+        }
+        result.add(new GridDisplayColumn(col, def, id, caption, locale));
+    }
+    /** Builds a stable projection in schema order or the supplied visible order. */
+    private List<GridDisplayColumn> createColumns() {
+        var result = new ArrayList<GridDisplayColumn>();
+        if (definitions.isEmpty()) {
+            for (var col : DS.table().columns()) {
+                addColumns(result, col, null);
+            }
+        } else {
+            for (var def : definitions) {
+                var col = DS.table().findColumn(def.fieldName());
+                if (col != null) {
+                    addColumns(result, col, def);
+                } else if (schema == null && !DS.table().columns().isEmpty()) {
+                    throw new IllegalArgumentException("Unknown grid field: " + def.fieldName());
+                }
+            }
+        }
+        result.sort(Comparator.comparingInt(column -> column.isVisible()
+                ? column.definition().visibleIndex() : Integer.MAX_VALUE));
+        var ids = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+        for (var column : result) {
+            if (!ids.add(column.getId())) {
+                throw new IllegalArgumentException("Duplicate grid column: " + column.getId());
+            }
+        }
+        return result;
+    }
+    /** Installs generated columns and their initial multi-column sort under the binding's event guard. */
+    private void installColumns() {
+        var order = new ArrayList<GridDisplayColumn>();
+        boolean preserveSort = schema != null && !grid.getSortOrder().isEmpty();
+        if (preserveSort) {
+            for (var previous : grid.getSortOrder()) {
+                for (var column : columns) {
+                    if (column.isSortable() && column.getId().equalsIgnoreCase(previous.getId())) {
+                        column.setSortType(previous.getSortType());
+                        order.add(column);
+                        break;
+                    }
+                }
+            }
+        } else {
+            columns.stream().filter(column -> column.isSortable() && column.definition().sortIndex() >= 0)
+                    .sorted(Comparator.comparingInt(column -> column.definition().sortIndex())).forEach(order::add);
+        }
+        grid.getSortOrder().clear();
+        grid.getColumns().setAll(columns);
+        grid.getSortOrder().setAll(order);
+        if ((!order.isEmpty() || preserveSort) && !sort()) {
+            grid.getSortOrder().clear();
+        }
+        fitted = false;
+    }
+
+    //  ● Construction
+    /** Checks all column definitions before taking over the grid. */
+    private GridBinder(TableView<DataRow> grid, DataView ds, SelectDef select, TableDef table,
+                       List<GridColumnDef> definitions, Locale locale, boolean goToFirst) {
+        this.grid = Objects.requireNonNull(grid, "grid");
+        DS = Objects.requireNonNull(ds, "data source");
+        this.select = select;
+        this.table = table;
+        this.definitions = List.copyOf(definitions);
+        this.locale = Objects.requireNonNull(locale, "locale");
+        columns = createColumns();
+        binding = new GridBinding(grid, ds, this);
+        if (goToFirst && DS.count() > 0) {
+            DS.first();
+        }
+    }
+
+    //  ● Binding
+    /** Generates columns from the schema and selects the first visible row. */
+    public static GridBinder bindGrid(TableView<DataRow> grid, DataView ds) {
+        return bindGrid(grid, ds, null, null);
+    }
+    /** Generates columns from the schema and optionally moves to the first row. */
+    public static GridBinder bindGrid(TableView<DataRow> grid, DataView ds, boolean goToFirst) {
+        return bindGrid(grid, ds, null, null, List.of(), Locale.getDefault(Locale.Category.FORMAT), goToFirst);
+    }
+    /** Uses optional SELECT and table metadata for the complete schema. */
+    public static GridBinder bindGrid(TableView<DataRow> grid, DataView ds, SelectDef select, TableDef table) {
+        return bindGrid(grid, ds, select, table, List.of(), Locale.getDefault(Locale.Category.FORMAT), true);
+    }
+    /** Displays an explicit projection. An empty list selects the complete schema. */
+    public static GridBinder bindGrid(TableView<DataRow> grid, DataView ds, List<GridColumnDef> definitions) {
+        return bindGrid(grid, ds, null, null, definitions, Locale.getDefault(Locale.Category.FORMAT), true);
+    }
+    /** Binds a grid-local layout, optionally preserving the data view's current row. */
+    public static GridBinder bindGrid(TableView<DataRow> grid, DataView ds, SelectDef select, TableDef table,
+                                      List<GridColumnDef> definitions, Locale locale, boolean goToFirst) {
+        return new GridBinder(grid, ds, select, table, definitions, locale, goToFirst);
+    }
+
+    //  ● Synchronization
+    /** Rebuilds the projection only when the schema changes. */
+    void refreshColumns() {
+        var current = DS.table().columns();
+        if (!current.equals(schema)) {
+            if (schema != null) {
+                columns = createColumns();
+            }
+            installColumns();
+            schema = current;
+        }
+        if (!fitted) {
+            bestFitColumns();
+        }
+    }
+    /** Sorts the shared view by typed values, independently of cell text and grid lifetime. */
+    boolean sort() {
+        Comparator<DataRow> order = null;
+        for (TableColumn<DataRow, ?> column : grid.getSortOrder()) {
+            if (column instanceof GridDisplayColumn display) {
+                var next = display.order();
+                order = order == null ? next : order.thenComparing(next);
+            }
+        }
+        return DS.sort(order);
+    }
+    /** Recalculates widths from headers and the first 200 visible rows. */
+    public void bestFitColumns() {
+        if (!closed) {
+            var rows = DS.rows();
+            for (var column : columns) {
+                column.bestFit(rows);
+            }
+            fitted = !rows.isEmpty();
+        }
+    }
+
+    //  ● Lifecycle
+    /** Detaches listeners and removes the managed columns and rows, leaving the view open. */
+    @Override
+    public void close() {
+        if (!closed) {
+            closed = true;
+            binding.close();
+            grid.getSortOrder().clear();
+            grid.getColumns().clear();
+            grid.getItems().clear();
+            columns = List.of();
+        }
+    }
+}

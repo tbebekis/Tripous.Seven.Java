@@ -35,9 +35,9 @@ final class FieldFormats {
     private static final DateTimeFormatter timeEdit = DateTimeFormatter.ofPattern("HH:mm[:ss]", Locale.ROOT)
             .withResolverStyle(ResolverStyle.STRICT);
 
-    //  ● Private methods
+    //  ● Numeric patterns
     /** Supports Tripous standard numeric formats and custom decimal patterns. */
-    private static DecimalFormat number(String pattern, Locale locale) {
+    static DecimalFormat number(String pattern, Locale locale) {
         if (pattern == null || pattern.isBlank()) {
             return null;
         }
@@ -120,10 +120,14 @@ final class FieldFormats {
     }
     /** Parses dates strictly, interpreting years of era as modern calendar years. */
     static DateTimeFormatter date(String pattern) {
+        return date(pattern, Locale.getDefault(Locale.Category.FORMAT));
+    }
+    /** Applies a form-specific formatting locale. */
+    static DateTimeFormatter date(String pattern, Locale locale) {
         if (pattern == null || pattern.isBlank()) {
             return null;
         }
         return new DateTimeFormatterBuilder().appendPattern(pattern).parseDefaulting(ChronoField.ERA, 1)
-                .toFormatter(Locale.getDefault(Locale.Category.FORMAT)).withResolverStyle(ResolverStyle.STRICT);
+                .toFormatter(locale).withResolverStyle(ResolverStyle.STRICT);
     }
 }
