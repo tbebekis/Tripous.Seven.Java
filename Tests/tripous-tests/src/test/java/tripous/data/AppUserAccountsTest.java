@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import tripous.AppUser;
 import tripous.Sys;
 import tripous.UserContext;
 import tripous.UserLevel;
@@ -216,6 +217,49 @@ class AppUserAccountsTest {
         assertNull(accounts.authenticate("staff", replacement));
     }
 
+    //  ● Login transaction
+    /** Exercises a session insert and a failing second insert inside the account transaction. */
+    private void checkLoginTransaction() throws SQLException {
+        String id = createStaff("loginUser").currentUser().id();
+        String sessions = table + "S";
+        store.execSql("create table " + sessions + " (AccountId varchar(64) primary key)");
+        try {
+            var profiles = new ArrayList<AppUser>();
+            String insert = "insert into " + sessions + " (AccountId) values (:Id)";
+            IAuthenticationAction save = (context, profile) -> {
+                assertTrue(context.isActive());
+                assertEquals(id, profile.id());
+                assertEquals("de-DE", profile.cultureCode());
+                assertNotNull(profile.lastLoginAt());
+                var params = new SqlParams().add("Id", profile.id());
+                assertNotNull(store.selectResult(context, "select LastLoginAt from " + table + " where Id=:Id",
+                        null, params));
+                assertEquals(1, store.execSql(context, insert, params));
+                profiles.add(profile);
+            };
+            assertNull(accounts.authenticate("loginUser", "wrong", "de-DE", save));
+            assertNull(accounts.authenticate("missing", password, "de-DE", save));
+            assertTrue(profiles.isEmpty());
+            assertThrows(SQLException.class, () -> accounts.authenticate("loginUser", password, "de-DE",
+                    (context, profile) -> {
+                        save.execute(context, profile);
+                        store.execSql(context, insert, new SqlParams().add("Id", profile.id()));
+                    }));
+            assertEquals(1, profiles.size());
+            assertNull(value("loginUser", "LastLoginAt"));
+            assertNull(store.selectResult("select AccountId from " + sessions));
+            profiles.clear();
+            var user = accounts.authenticate("loginUser", password, "de-DE", save);
+            assertEquals(1, profiles.size());
+            assertSame(user, profiles.getFirst());
+            assertEquals(id, store.selectResult("select AccountId from " + sessions));
+            assertNotNull(value("loginUser", "LastLoginAt"));
+            assertEquals("el-GR", value("loginUser", "CultureCode"));
+        } finally {
+            store.execSql("drop table " + sessions + (info.dbServerType() == DbServerType.Oracle ? " purge" : ""));
+        }
+    }
+
     //  ● Password updates
     /** Tests rollback of the callback's own work and the credentials in the same transaction. */
     private void checkPasswords() throws SQLException {
@@ -292,8 +336,13 @@ class AppUserAccountsTest {
                         new SqlParams().add("Id", id));
             };
             var login = new ConcurrentLogin(info, write);
-            var result = login.authenticate(operation, password);
+            var calls = new ArrayList<String>();
+            var result = login.authenticate(operation, password, null, (context, profile) -> {
+                assertTrue(context.isActive());
+                calls.add(profile.id());
+            });
             assertTrue(login.attempted);
+            assertEquals(login.busy ? List.of(id) : List.of(), calls);
             if (login.busy) {
                 assertEquals(DbServerType.Sqlite, info.dbServerType());
                 assertNotNull(result);
@@ -321,6 +370,7 @@ class AppUserAccountsTest {
             try {
                 checkProfiles();
                 checkPermissions();
+                checkLoginTransaction();
                 checkPasswords();
                 checkDiagnostics();
                 checkConcurrentLogin();

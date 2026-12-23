@@ -55,7 +55,8 @@ public class AppUserAccounts {
                 .userLevel(UserLevel.fromMask(rows.getInt(4))).cultureCode(culture).isActive(true);
     }
     /** Checks credentials and records a login only if the stored password and salt still match. */
-    private AppUser readActiveUser(String userName, String password, String cultureCode) throws SQLException {
+    private AppUser readActiveUser(String userName, String password, String cultureCode,
+                                   IAuthenticationAction beforeCommit) throws SQLException {
         String sql = "select " + profileFields + ", Password, Salt from " + tableName
                 + " where UserName = :UserName and " + active;
         try (var context = store.beginTransactionContext()) {
@@ -81,6 +82,9 @@ public class AppUserAccounts {
                     + active + " and " + unchanged;
             if (update(context, login, params) != 1) {
                 return null;
+            }
+            if (beforeCommit != null) {
+                beforeCommit.execute(context, user);
             }
             context.commit();
             return user;
@@ -267,10 +271,20 @@ public class AppUserAccounts {
     }
     /** Returns null on rejected credentials. A language override applies only to this session. */
     public AppUser authenticate(String userName, String password, String cultureCode) throws SQLException {
+        return authenticate(userName, password, cultureCode, null);
+    }
+    /**
+     * Runs the optional action once after the guarded login update and before commit.
+     * A rejected login returns null without invoking the action. If the action throws,
+     * its writes and the login update roll back together. Issue session tokens only
+     * after this method returns a non-null profile.
+     */
+    public AppUser authenticate(String userName, String password, String cultureCode,
+                                IAuthenticationAction beforeCommit) throws SQLException {
         if (userName == null || userName.isBlank() || password == null || password.isEmpty()) {
             return null;
         }
-        return readActiveUser(userName.strip(), password, cultureCode);
+        return readActiveUser(userName.strip(), password, cultureCode, beforeCommit);
     }
 
     //  ● Password changes
