@@ -648,6 +648,26 @@ The application selects visible settings and resolves defaults. On receipt
 it checks the authenticated user's permissions and validates the submitted
 values against registered definitions before calling `Config.setValue()`.
 
+## Generating and validating passwords
+
+`Passwords.generatePassword()` generates 12 characters with at least one
+uppercase letter, lowercase letter, digit and character from
+`Passwords.SPECIAL_CHARS`. The result satisfies `Passwords.isValid()`,
+which requires all four categories and a length of 8 through 12.
+
+The full generation overload takes the minimum length followed by switches
+for uppercase, lowercase, digits and special characters. Generation uses
+only enabled categories. At least one must be enabled. A short length is
+raised to the number of enabled categories.
+
+The validation overload follows the C# parameter order. After the password
+and both length limits, pass lowercase first, then uppercase, digits and
+special characters. A false switch removes a requirement and still permits
+characters from that category. Validation rejects blank passwords.
+
+These are optional application helpers. Account authentication and hashing
+remain independent of these rules.
+
 ## Password interoperability
 
 The core `tripous.Sec` class uses the C# Tripous.Seven account format.
