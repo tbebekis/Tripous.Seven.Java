@@ -345,8 +345,12 @@ public class LocatorDef extends BaseDef {
     public void setJsonAllowedActions(String value) {
         setAllowedActions(parseActions(value));
     }
-    /** Parses the named flags shared by declarations and locator packets. */
+    /** Parses names or a mask shared by declarations and locator packets. */
     static EnumSet<LocatorActions> parseActions(String value) {
+        Integer mask = JsonFlags.mask(value);
+        if (mask != null) {
+            return LocatorActions.fromMask(mask);
+        }
         var actions = LocatorActions.none();
         if (value != null) {
             for (String part : value.split(",", -1)) {

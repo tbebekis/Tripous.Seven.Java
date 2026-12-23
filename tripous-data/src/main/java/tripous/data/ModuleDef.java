@@ -423,14 +423,6 @@ public class ModuleDef extends BaseDef {
     }
     /** Rejects unknown flags before replacing the access requirements. */
     public void setJsonSecurityLevel(String value) {
-        var levels = EnumSet.noneOf(UserLevel.class);
-        if (value != null) {
-            for (String part : value.split(",", -1)) {
-                String name = part.strip();
-                levels.add(EnumSet.allOf(UserLevel.class).stream().filter(level -> level.name().equalsIgnoreCase(name))
-                        .findFirst().orElseThrow(() -> new IllegalArgumentException("Unknown user level: " + name)));
-            }
-        }
-        setSecurityLevel(levels);
+        setSecurityLevel(JsonFlags.securityLevel(value));
     }
 }

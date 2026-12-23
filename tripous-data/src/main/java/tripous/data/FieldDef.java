@@ -583,17 +583,8 @@ public class FieldDef extends BaseDef {
         flags.forEach(flag -> names.add(flag.name()));
         return names.toString();
     }
-    /** Reads comma-separated names and rejects unknown flags before updating the definition. */
+    /** Reads named flags or a checked integer mask. */
     public void setJsonFlags(String value) {
-        var result = EnumSet.noneOf(FieldFlags.class);
-        if (value != null) {
-            for (String part : value.split(",", -1)) {
-                String name = part.strip();
-                var flag = EnumSet.allOf(FieldFlags.class).stream().filter(item -> item.name().equalsIgnoreCase(name))
-                        .findFirst().orElseThrow(() -> new IllegalArgumentException("Unknown field flag: " + name));
-                result.add(flag);
-            }
-        }
-        setFlags(result);
+        setFlags(JsonFlags.parse(FieldFlags.class, value, FieldFlags::fromMask));
     }
 }

@@ -16,6 +16,7 @@ import tools.jackson.databind.SerializationContext;
 import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.ValueSerializer;
 
+import java.lang.reflect.Modifier;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -30,6 +31,20 @@ final class NumericEnum {
     };
     private final Map<Object, Integer> numbers = new HashMap<>();
     private final Map<Integer, Object> constants = new HashMap<>();
+
+    //  ● Discovery
+    /** Leaves enums without an explicit instance value to the normal name-only reader. */
+    static boolean hasValues(Class<?> type) {
+        if (!type.isEnum()) {
+            return false;
+        }
+        try {
+            var method = type.getMethod("value");
+            return method.getReturnType() == int.class && !Modifier.isStatic(method.getModifiers());
+        } catch (NoSuchMethodException ex) {
+            return false;
+        }
+    }
 
     //  ● Construction
     /** Requires a distinct explicit integer for every enum constant. */
@@ -71,25 +86,43 @@ final class NumericEnum {
 
     /** Rejects numbers outside the declared set. */
     static final class Reader extends ValueDeserializer<Object> {
-        private final NumericEnum mapping;
+        private final Class<?> type;
+        private final boolean numberOnly;
 
         //  ● Construction
-        /** Gets the mapping for the declared enum type. */
-        Reader(Class<?> type) {
-            mapping = mappings.get(type);
+        /** Keeps explicitly numeric enums on their strict integer-only contract. */
+        Reader(Class<?> type, boolean numberOnly) {
+            this.type = type;
+            this.numberOnly = numberOnly;
         }
 
         //  ● Deserialization
-        /** Resolves an exact JSON integer. */
+        /** Resolves ordinary names or exact declared integers without using declaration order. */
         @Override
         public Object deserialize(JsonParser input, DeserializationContext context) {
+            int number;
             if (input.currentToken() == JsonToken.VALUE_NUMBER_INT) {
-                Object constant = mapping.constants.get(input.getIntValue());
-                if (constant != null) {
-                    return constant;
+                number = input.getIntValue();
+            } else if (!numberOnly && input.currentToken() == JsonToken.VALUE_STRING) {
+                String text = input.getString().strip();
+                for (Object constant : type.getEnumConstants()) {
+                    if (((Enum<?>) constant).name().equalsIgnoreCase(text)) {
+                        return constant;
+                    }
                 }
+                try {
+                    number = Integer.parseInt(text);
+                } catch (NumberFormatException ex) {
+                    throw new IllegalArgumentException("Unknown " + type.getSimpleName() + " value: " + text, ex);
+                }
+            } else {
+                throw new IllegalArgumentException("Expected a declared " + type.getSimpleName() + " value.");
             }
-            throw new IllegalArgumentException("Expected a declared numeric enum value.");
+            Object constant = mappings.get(type).constants.get(number);
+            if (constant == null) {
+                throw new IllegalArgumentException("Unknown " + type.getSimpleName() + " value: " + number);
+            }
+            return constant;
         }
     }
 }

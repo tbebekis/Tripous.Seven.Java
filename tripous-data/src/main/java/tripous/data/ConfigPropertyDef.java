@@ -39,27 +39,22 @@ public class ConfigPropertyDef extends BaseDef {
         }
         return names.toString();
     }
-    /** Parses named flags without silently dropping unknown requirements. */
-    private static <E extends Enum<E>> EnumSet<E> parseFlags(Class<E> type, String value) {
-        var result = EnumSet.noneOf(type);
-        if (value == null || value.equalsIgnoreCase("None")) {
-            return result;
+    /** Decodes ConfigScopeFlags using its own bits, independent of the ConfigScope database IDs. */
+    private static EnumSet<ConfigScope> scopesFromMask(int mask) {
+        if ((mask & ~7) != 0) {
+            throw new IllegalArgumentException("Unknown configuration scope bits: " + mask);
         }
-        for (String part : value.split(",", -1)) {
-            String name = part.strip();
-            E match = null;
-            for (E flag : type.getEnumConstants()) {
-                if (flag.name().equalsIgnoreCase(name)) {
-                    match = flag;
-                    break;
-                }
-            }
-            if (match == null) {
-                throw new IllegalArgumentException("Unknown " + type.getSimpleName() + " flag: " + name);
-            }
-            result.add(match);
+        var scopes = EnumSet.noneOf(ConfigScope.class);
+        if ((mask & 1) != 0) {
+            scopes.add(ConfigScope.System);
         }
-        return result;
+        if ((mask & 2) != 0) {
+            scopes.add(ConfigScope.Company);
+        }
+        if ((mask & 4) != 0) {
+            scopes.add(ConfigScope.User);
+        }
+        return scopes;
     }
 
     //  ● Construction
@@ -188,16 +183,16 @@ public class ConfigPropertyDef extends BaseDef {
     }
     /** Reads the C# UserLevel flags. */
     public void setJsonSecurityLevel(String value) {
-        setSecurityLevel(parseFlags(UserLevel.class, value));
+        setSecurityLevel(JsonFlags.securityLevel(value));
     }
     /** Writes the C# ConfigScopeFlags representation. */
     @JsonProperty("Scopes")
     public String jsonScopes() {
         return scopes.size() == ConfigScope.values().length ? "All" : flagNames(scopes);
     }
-    /** Reads named scopes independently of the numeric database IDs. */
+    /** Reads named scopes or a checked mask independently of the numeric database IDs. */
     public void setJsonScopes(String value) {
         setScopes("All".equalsIgnoreCase(value) ? EnumSet.allOf(ConfigScope.class)
-                : parseFlags(ConfigScope.class, value));
+                : JsonFlags.parse(ConfigScope.class, value, ConfigPropertyDef::scopesFromMask));
     }
 }

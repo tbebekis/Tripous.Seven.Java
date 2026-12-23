@@ -78,8 +78,12 @@ public enum DataColumnType {
         types.forEach(type -> names.add(type.name()));
         return names.toString();
     }
-    /** Parses a comma-separated C# flag value without changing the registered types. */
+    /** Parses named C# flags or a mask without changing the registered types. */
     static EnumSet<DataColumnType> parse(String text) {
+        Integer mask = JsonFlags.mask(text);
+        if (mask != null) {
+            return DataColumnType.fromMask(mask);
+        }
         var result = none();
         for (String part : text.split(",", -1)) {
             String name = part.strip();

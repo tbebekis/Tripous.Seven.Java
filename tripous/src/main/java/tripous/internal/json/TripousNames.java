@@ -147,7 +147,9 @@ final class TripousNames extends NopAnnotationIntrospector {
     /** Looks up the stable enum value without using its declaration position. */
     @Override
     public Object findDeserializer(MapperConfig<?> config, Annotated member) {
-        return member.hasAnnotation(JsonEnumAsNumber.class) ? new NumericEnum.Reader(member.getRawType()) : null;
+        boolean numberOnly = member.hasAnnotation(JsonEnumAsNumber.class);
+        Class<?> type = member.getRawType();
+        return numberOnly || NumericEnum.hasValues(type) ? new NumericEnum.Reader(type, numberOnly) : null;
     }
     /** Applies the requested casing to ordinary enum names. */
     @Override

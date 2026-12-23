@@ -435,6 +435,23 @@ or `addLookupListModuleWithCodeAndIsActive()`. Their `addOrUpdate` variants
 append missing fields and only rewrite the unchanged default query when
 the table name changes. These operations configure descriptors in memory.
 
+## Reading enum values from JSON
+
+An ordinary enum with a public instance method `int value()` accepts its
+name, an integer code or a quoted decimal code. Each code must identify
+one constant. For example, `DataMode.Edit` accepts `"Edit"`, `4` and `"4"`.
+It still serializes as `"Edit"`. Enums without an explicit code use names.
+JSON never uses declaration positions as numeric codes.
+
+Descriptor properties that represent flags also accept a complete integer
+mask. For example, `CommandDef.PlaceIn` accepts `"Menu, TreeView"`, `5` and
+`"5"`. Unknown codes, unknown bits, fractions and overflowing integers are
+rejected. For `ConfigPropertyDef.Scopes`, the mask bits are System (1),
+Company (2) and User (4). Individual `ConfigScope` IDs remain 0, 1 and 2.
+
+Enums marked with `@JsonEnumAsNumber`, including `DataRowState`, continue
+to read and write JSON integers only.
+
 ## Declaring application commands
 
 A `CommandDef` describes an action or a group of actions. A host can use

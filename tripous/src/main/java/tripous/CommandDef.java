@@ -13,6 +13,7 @@ import tripous.internal.json.JsonDefaultText;
 import java.util.EnumSet;
 import java.util.Objects;
 import java.util.StringJoiner;
+import java.util.function.IntFunction;
 
 /** Describes a command or group independently of the host's execution handlers. */
 public class CommandDef extends BaseDef {
@@ -35,10 +36,15 @@ public class CommandDef extends BaseDef {
         flags.forEach(flag -> names.add(flag.name()));
         return names.toString();
     }
-    /** Resolves all names before replacing a flag set. */
-    private static <T extends Enum<T>> EnumSet<T> parseFlags(Class<T> type, String value) {
+    /** Resolves named flags or a complete checked integer mask before replacing a flag set. */
+    private static <T extends Enum<T>> EnumSet<T> parseFlags(Class<T> type, String value,
+                                                               IntFunction<EnumSet<T>> fromMask) {
         if (value == null) {
             throw new IllegalArgumentException(type.getSimpleName() + " flags cannot be null.");
+        }
+        String text = value.strip();
+        if (text.matches("[+-]?[0-9]+")) {
+            return fromMask.apply(Integer.parseInt(text));
         }
         var flags = EnumSet.noneOf(type);
         var known = EnumSet.allOf(type);
@@ -205,10 +211,10 @@ public class CommandDef extends BaseDef {
     public String jsonSecurityLevel() {
         return flagNames(securityLevel);
     }
-    /** Reads the required levels from C# flag names. */
+    /** Reads the required levels from C# names or a mask. */
     @JsonDefaultText("None")
     public void setJsonSecurityLevel(String value) {
-        setSecurityLevel(parseFlags(UserLevel.class, value));
+        setSecurityLevel(parseFlags(UserLevel.class, value, UserLevel::fromMask));
     }
 
     //  ● Placements
@@ -236,10 +242,10 @@ public class CommandDef extends BaseDef {
     public String jsonPlaceIn() {
         return flagNames(placeIn);
     }
-    /** Reads the placements from C# flag names. */
+    /** Reads the placements from C# names or a mask. */
     @JsonDefaultText("None")
     public void setJsonPlaceIn(String value) {
-        setPlaceIn(parseFlags(CommandPlace.class, value));
+        setPlaceIn(parseFlags(CommandPlace.class, value, CommandPlace::fromMask));
     }
 
     //  ● Children
