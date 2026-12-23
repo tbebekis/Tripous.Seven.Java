@@ -10,19 +10,15 @@ package tripous.data;
 
 import tripous.AppUser;
 import tripous.BaseDef;
-import tripous.JsonIgnore;
-import tripous.JsonProperty;
 import tripous.TypeStore;
 import tripous.UserContext;
 import tripous.UserLevel;
 
-import java.util.EnumSet;
 import java.util.Objects;
-import java.util.StringJoiner;
 
 /** Describes an independent query and the access required to create its view. */
 public class SelectViewDef extends BaseDef {
-    private EnumSet<UserLevel> securityLevel = EnumSet.noneOf(UserLevel.class);
+    private UserLevel securityLevel = UserLevel.None;
     private SelectDef select;
     private String className;
     private String connectionName;
@@ -66,35 +62,19 @@ public class SelectViewDef extends BaseDef {
     }
 
     //  ● Access
-    /** Checks all required flags after applying the Admin, User and Guest hierarchy. */
+    /** Checks the required level using the shared access hierarchy. */
     public boolean canAccess(AppUser user) {
-        var levels = user == null ? EnumSet.noneOf(UserLevel.class) : user.userLevel();
-        if (levels.contains(UserLevel.God)) {
-            return true;
-        }
-        if (levels.contains(UserLevel.Admin)) {
-            levels.add(UserLevel.User);
-        }
-        if (levels.contains(UserLevel.User)) {
-            levels.add(UserLevel.Guest);
-        }
-        return levels.containsAll(securityLevel);
+        return UserLevel.canAccess(user, securityLevel);
     }
-    /** Returns a copy of the required levels. */
-    @JsonIgnore
-    public EnumSet<UserLevel> securityLevel() {
-        return securityLevel.clone();
+    /** Returns the single required level. None allows anonymous access. */
+    public UserLevel securityLevel() {
+        return securityLevel;
     }
-    /** Requires a single level, or none for unrestricted access. */
+    /** Sets the level required for access. */
     public SelectViewDef setSecurityLevel(UserLevel value) {
-        return setSecurityLevel(EnumSet.of(value));
-    }
-    /** Requires all supplied flags and treats None as zero. */
-    public SelectViewDef setSecurityLevel(EnumSet<UserLevel> value) {
-        var next = value.clone();
-        next.remove(UserLevel.None);
-        if (!securityLevel.equals(next)) {
-            securityLevel = next;
+        Objects.requireNonNull(value, "securityLevel");
+        if (securityLevel != value) {
+            securityLevel = value;
             notifyPropertyChanged("securityLevel");
         }
         return this;
@@ -136,18 +116,5 @@ public class SelectViewDef extends BaseDef {
             notifyPropertyChanged("connectionName");
         }
         return this;
-    }
-
-    //  ● JSON
-    /** Writes C# flag names in ascending bit order. */
-    @JsonProperty("SecurityLevel")
-    public String jsonSecurityLevel() {
-        var names = new StringJoiner(", ").setEmptyValue("None");
-        securityLevel.forEach(level -> names.add(level.name()));
-        return names.toString();
-    }
-    /** Rejects unknown flags before replacing the access requirements. */
-    public void setJsonSecurityLevel(String value) {
-        setSecurityLevel(JsonFlags.securityLevel(value));
     }
 }

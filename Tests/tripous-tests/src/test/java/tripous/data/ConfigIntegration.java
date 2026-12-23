@@ -14,7 +14,6 @@ import tripous.UserLevel;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.UUID;
@@ -29,7 +28,7 @@ final class ConfigIntegration {
         store.execSql("INSERT INTO SYS_APP_USER (Id, UserName, Password, Salt, FullName, UserLevelId)"
                 + " VALUES (:id, :id, 'fixture', 'fixture', :id, :level)",
                 new SqlParams().add("id", id).add("level", level.value()));
-        var user = AppUser.builder().id(id).userLevel(EnumSet.of(level)).build();
+        var user = AppUser.builder().id(id).userLevel(level).build();
         return new UserContext(user, SystemSchema.DEFAULT_COMPANY_ID);
     }
     /** Validates inheritance, clearing, audit information and failed writes. */
@@ -57,7 +56,7 @@ final class ConfigIntegration {
         assertEquals("company", Config.getValue(name, user, store));
         assertEquals("cfgUser", store.stringResult("SELECT ModifiedBy FROM SYS_CONFIG WHERE OwnerKey = 'cfgUser'"
                 + " AND ScopeId = 2 AND ConfigValue IS NULL AND TextValue IS NULL AND ModifiedAt IS NOT NULL"));
-        var missing = AppUser.builder().id("missing").userLevel(EnumSet.of(UserLevel.Admin)).build();
+        var missing = AppUser.builder().id("missing").userLevel(UserLevel.Admin).build();
         assertThrows(SQLException.class, () -> Config.setValue(name, "rejected", ConfigScope.System,
                 new UserContext(missing), store));
         assertEquals(1, applied.size());

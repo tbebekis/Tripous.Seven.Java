@@ -25,7 +25,7 @@ public class CommandDef extends BaseDef {
     private boolean isSync;
     private boolean isAsync;
     private boolean isToggle;
-    private EnumSet<UserLevel> securityLevel = EnumSet.noneOf(UserLevel.class);
+    private UserLevel securityLevel = UserLevel.None;
     private EnumSet<CommandPlace> placeIn = EnumSet.noneOf(CommandPlace.class);
     private DefList<CommandDef> children = new DefList<>(CommandDef.class);
 
@@ -186,35 +186,20 @@ public class CommandDef extends BaseDef {
         return this;
     }
 
-    //  ● Required levels
-    /** Returns a copy of the required levels. */
-    @JsonIgnore
-    public EnumSet<UserLevel> securityLevel() {
-        return securityLevel.clone();
+    //  ● Required level
+    /** Returns the single required level. None allows anonymous access. */
+    public UserLevel securityLevel() {
+        return securityLevel;
     }
-    /** Sets the required levels to a single flag or None. */
+    /** Sets the level required for access. */
+    @JsonDefaultText("None")
     public CommandDef setSecurityLevel(UserLevel value) {
-        return setSecurityLevel(EnumSet.of(value));
-    }
-    /** Copies the required levels, removing the zero flag. */
-    public CommandDef setSecurityLevel(EnumSet<UserLevel> value) {
-        var next = value.clone();
-        next.remove(UserLevel.None);
-        if (!securityLevel.equals(next)) {
-            securityLevel = next;
+        Objects.requireNonNull(value, "securityLevel");
+        if (securityLevel != value) {
+            securityLevel = value;
             notifyPropertyChanged("securityLevel");
         }
         return this;
-    }
-    /** Writes the required levels as C# flag names. */
-    @JsonProperty("SecurityLevel")
-    public String jsonSecurityLevel() {
-        return flagNames(securityLevel);
-    }
-    /** Reads the required levels from C# names or a mask. */
-    @JsonDefaultText("None")
-    public void setJsonSecurityLevel(String value) {
-        setSecurityLevel(parseFlags(UserLevel.class, value, UserLevel::fromMask));
     }
 
     //  ● Placements

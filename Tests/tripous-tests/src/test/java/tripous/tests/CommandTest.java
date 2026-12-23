@@ -45,39 +45,29 @@ class CommandTest {
     void allLevels() {
         var command = new Command(definition());
         var module = new ModuleDef();
-        int all = UserLevel.toMask(EnumSet.allOf(UserLevel.class));
-        for (int assigned = all; ; assigned = (assigned - 1) & all) {
-            var user = AppUser.builder().userLevel(UserLevel.fromMask(assigned)).build();
+        for (var assigned : UserLevel.values()) {
+            var user = AppUser.builder().userLevel(assigned).build();
             var context = new UserContext(user);
-            int effective = assigned;
-            if ((effective & UserLevel.Admin.value()) != 0) {
-                effective |= UserLevel.User.value();
+            var allowed = EnumSet.of(UserLevel.None, assigned);
+            switch (assigned) {
+                case God -> allowed.addAll(EnumSet.allOf(UserLevel.class));
+                case Admin -> allowed.addAll(EnumSet.of(UserLevel.User, UserLevel.Guest));
+                case User -> allowed.add(UserLevel.Guest);
+                default -> { }
             }
-            if ((effective & UserLevel.User.value()) != 0) {
-                effective |= UserLevel.Guest.value();
-            }
-            for (int required = all; ; required = (required - 1) & all) {
-                boolean expected = user.isGod() || (effective & required) == required;
-                var levels = UserLevel.fromMask(required);
-                command.definition().setSecurityLevel(levels);
-                module.setSecurityLevel(levels);
-                assertEquals(expected, command.canAccess(context));
-                assertEquals(expected, module.canAccess(user));
-                if (required == 0) {
-                    break;
-                }
-            }
-            assertEquals(assigned, UserLevel.toMask(user.userLevel()));
-            if (assigned == 0) {
-                break;
+            for (var required : UserLevel.values()) {
+                command.definition().setSecurityLevel(required);
+                module.setSecurityLevel(required);
+                assertEquals(allowed.contains(required), command.canAccess(context));
+                assertEquals(allowed.contains(required), module.canAccess(user));
             }
         }
     }
-    /** None is a zero flag and anonymous users have no assigned roles. */
+    /** Anonymous users have access only when no level is required. */
     @Test
     void anonymousAccess() {
-        assertTrue(UserLevel.canAccess(null, EnumSet.of(UserLevel.None)));
-        assertFalse(UserLevel.canAccess(null, EnumSet.of(UserLevel.None, UserLevel.Guest)));
+        assertTrue(UserLevel.canAccess(null, UserLevel.None));
+        assertFalse(UserLevel.canAccess(null, UserLevel.Guest));
         var def = definition();
         var command = new Command(def);
         assertTrue(command.canAccess(null));
@@ -91,7 +81,7 @@ class CommandTest {
     /** Denial precedes every callback, including on a later change to the live definition. */
     @Test
     void checksAccessBeforeCallbacks() {
-        var context = new UserContext(AppUser.builder().userLevel(EnumSet.of(UserLevel.User)).build());
+        var context = new UserContext(AppUser.builder().userLevel(UserLevel.User).build());
         var checks = new AtomicInteger();
         var command = Command.builder(definition())
                 .canExecuteFunc((cmd, ctx) -> checks.incrementAndGet() > 0)

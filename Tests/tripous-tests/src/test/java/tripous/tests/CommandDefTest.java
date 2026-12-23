@@ -36,7 +36,7 @@ class CommandDefTest {
         def.checkDescriptor();
         assertEquals(CommandDisplayMode.TabPage, def.displayMode());
         assertTrue(def.placeIn().isEmpty());
-        assertTrue(def.securityLevel().isEmpty());
+        assertEquals(UserLevel.None, def.securityLevel());
         assertFalse(def.isToggle());
         for (int mask = 0; mask < 4; mask++) {
             def.setSync((mask & 1) != 0).setAsync((mask & 2) != 0);
@@ -98,20 +98,17 @@ class CommandDefTest {
         var changes = new ArrayList<String>();
         def.addPropertyChangedListener(event -> changes.add(event.propertyName()));
         var places = EnumSet.of(CommandPlace.None, CommandPlace.TreeView);
-        var levels = EnumSet.of(UserLevel.None, UserLevel.Admin);
-        def.setPlaceIn(places).setSecurityLevel(levels).setToggle(true);
+        def.setPlaceIn(places).setSecurityLevel(UserLevel.Admin).setToggle(true);
         places.clear();
-        levels.clear();
         def.placeIn().clear();
-        def.securityLevel().clear();
         assertEquals(EnumSet.of(CommandPlace.TreeView), def.placeIn());
-        assertEquals(EnumSet.of(UserLevel.Admin), def.securityLevel());
+        assertEquals(UserLevel.Admin, def.securityLevel());
         def.setPlaceIn(CommandPlace.TreeView).setSecurityLevel(UserLevel.Admin).setToggle(true);
         assertEquals(List.of("placeIn", "securityLevel", "isToggle"), changes);
     }
 
     //  ● JSON
-    /** Verifies the complete descriptor tree against JSON produced by Tripous.Seven for .NET. */
+    /** Rejects the legacy C# combination and round-trips the tree with a single level. */
     @Test
     void definitionRoundTrips() throws IOException {
         String text;
@@ -119,7 +116,9 @@ class CommandDefTest {
             assertNotNull(stream);
             text = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
         }
-        var def = Json.deserialize(text, CommandDef.class);
+        assertThrows(RuntimeException.class, () -> Json.deserialize(text, CommandDef.class));
+        String valid = text.replace("Admin, Service", "Admin");
+        var def = Json.deserialize(valid, CommandDef.class);
         def.checkDescriptor();
         assertFalse(def.canExecute());
         assertEquals("Main", def.page());
@@ -130,8 +129,8 @@ class CommandDefTest {
         assertEquals("order.png", child.imageFileName());
         assertEquals("SalesOrder", child.form());
         assertEquals("Orders", child.group());
-        assertEquals(EnumSet.of(UserLevel.Admin, UserLevel.Service), child.securityLevel());
-        assertEquals(Json.deserialize(text, Map.class), Json.deserialize(Json.serialize(def), Map.class));
+        assertEquals(UserLevel.Admin, child.securityLevel());
+        assertEquals(Json.deserialize(valid, Map.class), Json.deserialize(Json.serialize(def), Map.class));
     }
     /** Explicit null cannot remove an access requirement or placement, even on a child. */
     @Test
@@ -152,7 +151,7 @@ class CommandDefTest {
             String text = "{\"Name\":\"Open\",\"DisplayMode\":\"Dialog\",\"" + name + "\":null}";
             assertThrows(RuntimeException.class, () -> Json.populateObject(def, text));
             assertEquals("Original", def.name());
-            assertEquals(EnumSet.of(UserLevel.Admin), def.securityLevel());
+            assertEquals(UserLevel.Admin, def.securityLevel());
             assertEquals(EnumSet.of(CommandPlace.Menu), def.placeIn());
             assertEquals(CommandDisplayMode.TabPage, def.displayMode());
         }
@@ -166,7 +165,7 @@ class CommandDefTest {
         Json.populateObject(existing, text);
         for (var def : List.of(existing, Json.deserialize(text, CommandDef.class))) {
             def.checkDescriptor();
-            assertTrue(def.securityLevel().isEmpty());
+            assertEquals(UserLevel.None, def.securityLevel());
             assertTrue(def.placeIn().isEmpty());
             assertEquals(CommandDisplayMode.TabPage, def.displayMode());
         }
@@ -176,8 +175,8 @@ class CommandDefTest {
     void rejectsUnknownFlags() {
         var def = new CommandDef().setPlaceIn(CommandPlace.Menu).setSecurityLevel(UserLevel.Admin);
         assertThrows(IllegalArgumentException.class, () -> def.setJsonPlaceIn("ToolBar, Unknown"));
-        assertThrows(IllegalArgumentException.class, () -> def.setJsonSecurityLevel("User, Unknown"));
+        assertThrows(RuntimeException.class, () -> Json.populateObject(def, "{\"SecurityLevel\":\"User, Unknown\"}"));
         assertEquals("Menu", def.jsonPlaceIn());
-        assertEquals("Admin", def.jsonSecurityLevel());
+        assertEquals(UserLevel.Admin, def.securityLevel());
     }
 }

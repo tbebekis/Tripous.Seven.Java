@@ -53,7 +53,7 @@ public class ConfigTest {
     //  ● Fixtures
     /** Builds a session for the default company. */
     private static UserContext context(String id, UserLevel level) {
-        return new UserContext(AppUser.builder().id(id).userLevel(EnumSet.of(level)).build(),
+        return new UserContext(AppUser.builder().id(id).userLevel(level).build(),
                 SystemSchema.DEFAULT_COMPANY_ID);
     }
     /** Installs the actual system schema and supplies two audit identities. */
@@ -122,7 +122,7 @@ public class ConfigTest {
                 new UserContext(admin.currentUser())));
         assertThrows(NoSuchElementException.class, () -> Config.setValue(name, "x", ConfigScope.Company,
                 new UserContext(admin.currentUser(), "missing")));
-        property.setSecurityLevel(EnumSet.of(UserLevel.Admin));
+        property.setSecurityLevel(UserLevel.Admin);
         assertThrows(SecurityException.class, () -> Config.getValue(name, user));
         assertThrows(SecurityException.class, () -> Config.getValue(name, ConfigScope.User, user));
         assertThrows(SecurityException.class, () -> Config.setValue(name, "x", ConfigScope.User, user));
@@ -130,7 +130,7 @@ public class ConfigTest {
         assertEquals(0, store.integerResult("SELECT COUNT(*) FROM SYS_CONFIG", -1));
         Config.setValue(name, "ok", ConfigScope.System, context("admin", UserLevel.God));
         assertEquals("ok", Config.getValue(name, admin));
-        property.setSecurityLevel(EnumSet.noneOf(UserLevel.class)).setScopes(EnumSet.of(ConfigScope.User));
+        property.setSecurityLevel(UserLevel.None).setScopes(EnumSet.of(ConfigScope.User));
         assertThrows(IllegalStateException.class, () -> Config.setApplicationValue(name, "x"));
         assertThrows(IllegalStateException.class, () -> Config.setValue(name, "x", ConfigScope.System, admin));
     }

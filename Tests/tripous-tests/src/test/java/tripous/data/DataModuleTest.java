@@ -23,7 +23,6 @@ import tripous.UserLevel;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.UUID;
@@ -35,7 +34,7 @@ public class DataModuleTest {
     private final DbConnectionInfo info = new DbConnectionInfo();
     private final ModuleDef definition = new ModuleDef();
     private final UserContext context = new UserContext(AppUser.builder().id("42")
-            .userLevel(EnumSet.of(UserLevel.Admin)).build());
+            .userLevel(UserLevel.Admin).build());
     private SqlStore store;
 
     /** Records initialization and callbacks on a registered application subclass. */

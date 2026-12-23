@@ -8,10 +8,9 @@
 
 package tripous;
 
-import java.util.EnumSet;
-import java.util.Set;
+import java.util.Objects;
 
-/** Stable bit values shared with C# and SYS_APP_USER.UserLevelId. */
+/** Exclusive account levels with stable values shared with C# and SYS_APP_USER.UserLevelId. */
 public enum UserLevel {
     None(0),
     Guest(1),
@@ -24,53 +23,33 @@ public enum UserLevel {
     private final int value;
 
     //  ● Construction
-    /** Associates a level with its stored bit value. */
+    /** Associates a level with its stored value. */
     UserLevel(int value) {
         this.value = value;
     }
 
     //  ● Access
-    /**
-     * Checks every required level. Admin includes User, User includes Guest and God grants all levels.
-     * A missing user has no levels. None contributes no requirement, even in a combined set.
-     */
-    public static boolean canAccess(AppUser user, EnumSet<UserLevel> required) {
-        var levels = user == null ? EnumSet.noneOf(UserLevel.class) : user.userLevel();
-        levels.add(None);
-        if (levels.contains(Admin)) {
-            levels.add(User);
-        }
-        if (levels.contains(User)) {
-            levels.add(Guest);
-        }
-        return levels.containsAll(required) || levels.contains(God);
+    /** Checks one requirement. Admin inherits User and Guest. Service and ClientApp are independent. */
+    public static boolean canAccess(AppUser user, UserLevel required) {
+        Objects.requireNonNull(required, "required");
+        var level = user == null ? None : user.userLevel();
+        return required == None || level == God || level == required
+                || level == Admin && (required == User || required == Guest)
+                || level == User && required == Guest;
     }
 
     //  ● Numeric representation
-    /** Returns the stable value of this flag. */
+    /** Returns the stable database identifier. */
     public int value() {
         return value;
     }
-    /** Combines assigned levels. None contributes no bits. */
-    public static int toMask(Set<UserLevel> levels) {
-        int mask = 0;
-        for (var level : levels) {
-            mask |= level.value;
-        }
-        return mask;
-    }
-    /** Decodes known flags, representing zero by an empty set and rejecting unknown bits. */
-    public static EnumSet<UserLevel> fromMask(int mask) {
-        var levels = EnumSet.noneOf(UserLevel.class);
+    /** Rejects unknown identifiers and legacy combinations without assigning a fallback level. */
+    public static UserLevel fromValue(int value) {
         for (var level : values()) {
-            if ((mask & level.value) != 0) {
-                levels.add(level);
-                mask &= ~level.value;
+            if (level.value == value) {
+                return level;
             }
         }
-        if (mask != 0) {
-            throw new IllegalArgumentException("Unknown user level bits: " + mask);
-        }
-        return levels;
+        throw new IllegalArgumentException("Invalid user level: " + value);
     }
 }

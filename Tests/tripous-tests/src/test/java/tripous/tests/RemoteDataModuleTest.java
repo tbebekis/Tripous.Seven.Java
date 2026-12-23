@@ -21,7 +21,6 @@ import tripous.remoteops.*;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -140,7 +139,7 @@ public class RemoteDataModuleTest {
         var denied = send(request);
         assertFalse(denied.isSuccess());
         assertNull(denied.findResult("TableSetResultStatus"));
-        var admin = AppUser.builder().userLevel(EnumSet.of(UserLevel.Admin)).build();
+        var admin = AppUser.builder().userLevel(UserLevel.Admin).build();
         var result = packet(RemoteOperations.execute(request, new UserContext(admin)));
         assertEquals(definition.name(), result.name());
         request.setParam("ModuleName", " ");

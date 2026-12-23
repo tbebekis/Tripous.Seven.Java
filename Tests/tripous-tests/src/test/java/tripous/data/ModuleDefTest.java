@@ -15,7 +15,6 @@ import tripous.UserContext;
 import tripous.UserLevel;
 
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.NoSuchElementException;
 
@@ -32,9 +31,9 @@ class ModuleDefTest {
         result.table().addStringId();
         return result;
     }
-    /** Builds a user with only the supplied levels. */
-    private static AppUser user(UserLevel level, UserLevel... other) {
-        return AppUser.builder().userLevel(EnumSet.of(level, other)).build();
+    /** Builds a user with only the supplied level. */
+    private static AppUser user(UserLevel level) {
+        return AppUser.builder().userLevel(level).build();
     }
 
     //  ● Delete policy
@@ -160,9 +159,9 @@ class ModuleDefTest {
     }
 
     //  ● Access
-    /** Distinguishes inherited levels from independent application and service flags. */
+    /** Distinguishes inherited levels from independent application and service levels. */
     @Test
-    void checksAllRequiredLevels() {
+    void checksRequiredLevel() {
         var definition = module();
         definition.checkAccess(null);
         definition.setSecurityLevel(UserLevel.Guest);
@@ -170,13 +169,10 @@ class ModuleDefTest {
         assertTrue(definition.canAccess(user(UserLevel.User)));
         assertTrue(definition.canAccess(user(UserLevel.Admin)));
         assertFalse(definition.canAccess(user(UserLevel.Service)));
-        var required = EnumSet.of(UserLevel.User, UserLevel.Service, UserLevel.ClientApp);
-        definition.setSecurityLevel(required);
-        required.clear();
-        definition.securityLevel().clear();
+        definition.setSecurityLevel(UserLevel.ClientApp);
         assertThrows(SecurityException.class, () -> definition.checkAccess(null));
-        assertFalse(definition.canAccess(user(UserLevel.Admin, UserLevel.Service)));
-        definition.checkAccess(new UserContext(user(UserLevel.Admin, UserLevel.Service, UserLevel.ClientApp)));
+        assertFalse(definition.canAccess(user(UserLevel.Admin)));
+        definition.checkAccess(new UserContext(user(UserLevel.ClientApp)));
         assertTrue(definition.canAccess(user(UserLevel.God)));
         assertTrue(definition.setSecurityLevel(UserLevel.None).canAccess(null));
     }
@@ -184,8 +180,8 @@ class ModuleDefTest {
     @Test
     void rejectsUnknownLevels() {
         var definition = module().setSecurityLevel(UserLevel.Admin);
-        assertThrows(IllegalArgumentException.class, () -> definition.setJsonSecurityLevel("User, Unknown"));
-        assertEquals(EnumSet.of(UserLevel.Admin), definition.securityLevel());
+        assertThrows(RuntimeException.class, () -> Json.populateObject(definition, "{\"SecurityLevel\":\"User, Unknown\"}"));
+        assertEquals(UserLevel.Admin, definition.securityLevel());
     }
 
     //  ● References
@@ -212,14 +208,14 @@ class ModuleDefTest {
     @Test
     void reconnectsJsonAndClone() {
         var definition = module().setSingleSelect(true).setCascadeDeletes(false).setUseFilters(false);
-        definition.setSecurityLevel(EnumSet.of(UserLevel.Admin, UserLevel.Service));
+        definition.setSecurityLevel(UserLevel.Admin);
         definition.detailOrder().put("OrderHeader", List.of("Lines"));
         definition.table().addDetail("Lines", "Id", "OrderId").addIntegerId();
         definition.selectList().add("Open", "select * from OrderHeader").addFilter("Name");
         definition.stocks().add("Products", "select * from Product");
         definition.updateReferences();
         String json = Json.serialize(definition);
-        assertTrue(json.contains("Admin, Service"));
+        assertEquals("Admin", Json.deserialize(json, java.util.Map.class).get("SecurityLevel"));
         assertFalse(json.contains("\"Owner\""));
         assertFalse(json.contains("\"ModuleDef\""));
         for (var copy : List.of(definition.clone(), Json.deserialize(json, ModuleDef.class))) {

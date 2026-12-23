@@ -22,7 +22,7 @@ import java.util.function.BiConsumer;
 /** Describes a configuration property independently of the values stored for each owner. */
 public class ConfigPropertyDef extends BaseDef {
     private String groupName;
-    private EnumSet<UserLevel> securityLevel = EnumSet.noneOf(UserLevel.class);
+    private UserLevel securityLevel = UserLevel.None;
     private ConfigValueKind kind = ConfigValueKind.String;
     private String defaultValue;
     private EnumSet<ConfigScope> scopes = EnumSet.allOf(ConfigScope.class);
@@ -78,23 +78,9 @@ public class ConfigPropertyDef extends BaseDef {
             throw new IllegalStateException("Configuration property '" + name() + "' requires at least one scope.");
         }
     }
-    /** Checks all required levels. Admin includes User, User includes Guest and God has full access. */
+    /** Checks the required level using the shared access hierarchy. */
     public boolean canAccess(UserContext context) {
-        var user = context == null ? null : context.currentUser();
-        if (user == null) {
-            return securityLevel.isEmpty();
-        }
-        if (user.isGod()) {
-            return true;
-        }
-        var levels = user.userLevel();
-        if (levels.contains(UserLevel.Admin)) {
-            levels.add(UserLevel.User);
-        }
-        if (levels.contains(UserLevel.User)) {
-            levels.add(UserLevel.Guest);
-        }
-        return levels.containsAll(securityLevel);
+        return UserLevel.canAccess(context == null ? null : context.currentUser(), securityLevel);
     }
 
     //  ● Properties
@@ -107,15 +93,14 @@ public class ConfigPropertyDef extends BaseDef {
         groupName = value;
         return this;
     }
-    /** Returns a copy of the required levels. An empty set allows anonymous access. */
-    @JsonIgnore
-    public EnumSet<UserLevel> securityLevel() {
-        return securityLevel.clone();
+    /** Returns the single required level. None allows anonymous access. */
+    public UserLevel securityLevel() {
+        return securityLevel;
     }
-    /** Requires all supplied levels, treating None as zero. */
-    public ConfigPropertyDef setSecurityLevel(EnumSet<UserLevel> value) {
-        securityLevel = Objects.requireNonNull(value, "value").clone();
-        securityLevel.remove(UserLevel.None);
+    /** Sets the level required for access. */
+    public ConfigPropertyDef setSecurityLevel(UserLevel value) {
+        Objects.requireNonNull(value, "securityLevel");
+        securityLevel = value;
         return this;
     }
     /** Returns the value classification. */
@@ -176,15 +161,6 @@ public class ConfigPropertyDef extends BaseDef {
     }
 
     //  ● JSON compatibility
-    /** Writes the C# UserLevel flags. */
-    @JsonProperty("SecurityLevel")
-    public String jsonSecurityLevel() {
-        return flagNames(securityLevel);
-    }
-    /** Reads the C# UserLevel flags. */
-    public void setJsonSecurityLevel(String value) {
-        setSecurityLevel(JsonFlags.securityLevel(value));
-    }
     /** Writes the C# ConfigScopeFlags representation. */
     @JsonProperty("Scopes")
     public String jsonScopes() {

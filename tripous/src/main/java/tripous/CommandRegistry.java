@@ -99,16 +99,6 @@ public class CommandRegistry {
     /** Creates an asynchronous command with a required level. */
     public CommandDef register(String name, String title, String icon, EnumSet<CommandPlace> placeIn,
                                Function<UserContext, CompletionStage<Void>> action, UserLevel securityLevel) {
-        return register(name, title, icon, placeIn, action, EnumSet.of(securityLevel));
-    }
-    /** Creates an asynchronous command for one placement requiring all supplied levels. */
-    public CommandDef register(String name, String title, String icon, CommandPlace placeIn,
-                               Function<UserContext, CompletionStage<Void>> action, EnumSet<UserLevel> securityLevel) {
-        return register(name, title, icon, EnumSet.of(placeIn), action, securityLevel);
-    }
-    /** Creates an asynchronous command requiring all supplied levels. */
-    public CommandDef register(String name, String title, String icon, EnumSet<CommandPlace> placeIn,
-                               Function<UserContext, CompletionStage<Void>> action, EnumSet<UserLevel> securityLevel) {
         var definition = createDefinition(name, title, icon, placeIn).setAsync(true).setSecurityLevel(securityLevel);
         return register(definition, action);
     }

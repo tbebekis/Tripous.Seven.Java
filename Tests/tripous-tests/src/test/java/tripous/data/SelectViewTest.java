@@ -21,7 +21,6 @@ import tripous.UserLevel;
 
 import java.nio.file.Path;
 import java.sql.SQLException;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -125,7 +124,7 @@ public class SelectViewTest {
         assertThrows(IllegalArgumentException.class, () -> DataRegistry.addOrUpdateSelectView(name));
         TypeStore.register(CustomSelectView.class);
         var view = DataRegistry.addOrUpdateSelectView(name, "select 1", "Orders", CustomSelectView.class.getName(),
-                "Primary", EnumSet.of(UserLevel.Guest, UserLevel.User));
+                "Primary", UserLevel.User);
         var filter = view.select().addFilter("Amount");
         String lower = name.toLowerCase(Locale.ROOT);
         assertSame(view, DataRegistry.addOrUpdateSelectView(lower, "select 2"));
@@ -136,11 +135,11 @@ public class SelectViewTest {
         assertEquals("select 2", view.select().sqlText());
         assertThrows(IllegalStateException.class, () -> DataRegistry.addSelectView(lower, "select 3"));
         assertThrows(SecurityException.class, () -> DataRegistry.createSelectView(name));
-        var admin = AppUser.builder().userLevel(EnumSet.of(UserLevel.Admin)).build();
+        var admin = AppUser.builder().userLevel(UserLevel.Admin).build();
         var result = DataRegistry.createSelectView(lower, new UserContext(admin));
         assertInstanceOf(CustomSelectView.class, result);
         assertSame(view, result.definition());
-        assertTrue(view.canAccess(AppUser.builder().userLevel(EnumSet.of(UserLevel.God)).build()));
+        assertTrue(view.canAccess(AppUser.builder().userLevel(UserLevel.God).build()));
         for (var copy : List.of(view.clone(), Json.deserialize(Json.serialize(view), SelectViewDef.class))) {
             assertNotSame(view.select(), copy.select());
             assertEquals(view.securityLevel(), copy.securityLevel());

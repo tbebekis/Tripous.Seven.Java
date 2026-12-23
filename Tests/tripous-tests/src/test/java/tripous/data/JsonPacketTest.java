@@ -319,7 +319,7 @@ public class JsonPacketTest {
                 module.listSelect(query);
                 assertTrue(module.edit(5000000000L));
                 module.currentRow().set("Name", "Updated");
-                module.moduleDef().setSecurityLevel(EnumSet.of(UserLevel.Admin, UserLevel.Service));
+                module.moduleDef().setSecurityLevel(UserLevel.Admin);
                 var json = Json.serialize(new JsonDataModule(module));
                 var copy = Json.deserialize(json, JsonDataModule.class);
                 assertEquals("Customers", copy.name());
@@ -327,7 +327,11 @@ public class JsonPacketTest {
                 assertTrue(copy.isSingleSelect());
                 assertFalse(copy.useFilters());
                 assertFalse(copy.cascadeDeletes());
-                assertEquals(List.of("Admin", "Service"), copy.securityLevel());
+                assertEquals(List.of("Admin"), copy.securityLevel());
+                assertThrows(RuntimeException.class, () -> Json.deserialize(
+                        "{\"SecurityLevel\":[\"Admin\",\"Service\"]}", JsonDataModule.class));
+                assertThrows(IllegalArgumentException.class, () -> copy.setSecurityLevel(List.of("Admin", "Service")));
+                assertThrows(IllegalArgumentException.class, () -> copy.setSecurityLevel(List.of("Admin, Service")));
                 assertEquals(List.of("Address"), copy.detailOrder().get("customer"));
                 assertEquals(List.of("AllCustomers"), copy.queryNames());
                 assertEquals("Customer", copy.itemTableName());

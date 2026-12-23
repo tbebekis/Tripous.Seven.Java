@@ -14,52 +14,38 @@ import tripous.UserContext;
 import tripous.UserLevel;
 
 import java.time.Instant;
-import java.util.EnumSet;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Verifies the public identity model and its stored C# flag values. */
+/** Verifies the public identity model and its stored database identifiers. */
 class UserContextTest {
     //  ● User levels
-    /** Preserves every combination of known flags and rejects unknown bits. */
+    /** Only the seven stable identifiers represent levels, including zero for None. */
     @Test
     void roundTripsDatabaseLevels() {
-        assertEquals(0, UserLevel.None.value());
-        assertTrue(UserLevel.fromMask(0).isEmpty());
-        assertEquals(0, UserLevel.toMask(EnumSet.of(UserLevel.None)));
-        var flags = new UserLevel[] { UserLevel.Guest, UserLevel.User, UserLevel.Admin,
-                UserLevel.ClientApp, UserLevel.Service, UserLevel.God };
-        int[] bits = { 1, 2, 4, 8, 256, 4096 };
-        for (int combination = 0; combination < 64; combination++) {
-            var levels = EnumSet.noneOf(UserLevel.class);
-            int mask = 0;
-            for (int i = 0; i < flags.length; i++) {
-                if ((combination & (1 << i)) != 0) {
-                    levels.add(flags[i]);
-                    mask |= bits[i];
-                }
-            }
-            assertEquals(mask, UserLevel.toMask(levels));
-            assertEquals(levels, UserLevel.fromMask(mask));
+        int[] ids = {0, 1, 2, 4, 8, 256, 4096};
+        assertEquals(ids.length, UserLevel.values().length);
+        for (var level : UserLevel.values()) {
+            assertEquals(ids[level.ordinal()], level.value());
+            assertSame(level, UserLevel.fromValue(level.value()));
         }
-        assertThrows(IllegalArgumentException.class, () -> UserLevel.fromMask(20));
-        assertThrows(IllegalArgumentException.class, () -> UserLevel.fromMask(-1));
+        for (int id : new int[]{3, 6, 20, 260, 4100, -1}) {
+            assertThrows(IllegalArgumentException.class, () -> UserLevel.fromValue(id));
+        }
     }
-    /** Keeps privilege flags independent of changes to input and returned sets. */
+    /** Each profile keeps exactly one level even when the builder is reused. */
     @Test
     void isolatesPrivileges() {
-        var levels = EnumSet.of(UserLevel.None, UserLevel.Admin, UserLevel.Service);
-        var builder = AppUser.builder().userLevel(levels);
-        levels.clear();
+        var builder = AppUser.builder().userLevel(UserLevel.Admin);
         var admin = builder.build();
-        var god = builder.userLevel(EnumSet.of(UserLevel.God)).build();
-        admin.userLevel().clear();
-        assertEquals(EnumSet.of(UserLevel.Admin, UserLevel.Service), admin.userLevel());
+        var god = builder.userLevel(UserLevel.God).build();
+        assertEquals(UserLevel.Admin, admin.userLevel());
         assertTrue(admin.isAdmin());
         assertFalse(admin.isGod());
         assertTrue(god.isGod());
         assertFalse(god.isAdmin());
-        assertTrue(AppUser.builder().build().userLevel().isEmpty());
+        assertEquals(UserLevel.None, AppUser.builder().build().userLevel());
+        assertThrows(NullPointerException.class, () -> builder.userLevel(null));
     }
 
     //  ● Request identity

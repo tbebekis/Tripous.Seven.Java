@@ -128,7 +128,7 @@ public final class DataRegistry {
     }
     /** Registers a module with a top table and a default list SELECT. */
     public static ModuleDef addModule(String name, String titleKey, String className,
-            String listSelectSql, boolean isSingleSelect, EnumSet<UserLevel> securityLevel) {
+            String listSelectSql, boolean isSingleSelect, UserLevel securityLevel) {
         checkName(name, "module");
         var module = new ModuleDef();
         module.setName(name);
@@ -167,7 +167,7 @@ public final class DataRegistry {
     }
     /** Updates supplied settings in place or registers a new module. */
     public static ModuleDef addOrUpdateModule(String name, String titleKey, String className,
-            String listSelectSql, Boolean isSingleSelect, EnumSet<UserLevel> securityLevel) {
+            String listSelectSql, Boolean isSingleSelect, UserLevel securityLevel) {
         checkName(name, "module");
         var module = modules.find(name);
         if (module == null) {
@@ -406,7 +406,7 @@ public final class DataRegistry {
     }
     /** Registers a named independent SELECT. */
     public static SelectViewDef addSelectView(String name, String sqlText, String titleKey,
-            String className, String connectionName, EnumSet<UserLevel> securityLevel) {
+            String className, String connectionName, UserLevel securityLevel) {
         checkName(name, "select view");
         if (sqlText == null || sqlText.isBlank()) {
             throw new IllegalArgumentException("A select view requires SQL text.");
@@ -449,7 +449,7 @@ public final class DataRegistry {
     }
     /** Applies supplied settings while preserving the existing filters. */
     public static SelectViewDef addOrUpdateSelectView(String name, String sqlText, String titleKey,
-            String className, String connectionName, EnumSet<UserLevel> securityLevel) {
+            String className, String connectionName, UserLevel securityLevel) {
         checkName(name, "select view");
         var view = selectViews.find(name);
         if (view == null) {

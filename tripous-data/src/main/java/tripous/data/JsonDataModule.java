@@ -22,7 +22,7 @@ public class JsonDataModule {
     private String description;
     private boolean isSingleSelect;
     private boolean useFilters = true;
-    private List<String> securityLevel = new ArrayList<>();
+    private UserLevel securityLevel = UserLevel.None;
     private String rowVersionFieldName;
     private boolean requireRowVersionOnDelete;
     private String itemCaptionField;
@@ -56,11 +56,7 @@ public class JsonDataModule {
         description = definition.description();
         isSingleSelect = definition.isSingleSelect();
         useFilters = definition.useFilters();
-        for (var level : definition.securityLevel()) {
-            if (level != UserLevel.None) {
-                securityLevel.add(level.name());
-            }
-        }
+        securityLevel = definition.securityLevel();
         rowVersionFieldName = definition.rowVersionFieldName();
         requireRowVersionOnDelete = definition.requireRowVersionOnDelete();
         itemCaptionField = definition.itemCaptionField();
@@ -120,13 +116,16 @@ public class JsonDataModule {
     public void setUseFilters(boolean value) {
         useFilters = value;
     }
-    /** Returns the names of the required access levels. */
+    /** Preserves the packet array format with at most one required level. */
     public List<String> securityLevel() {
-        return securityLevel;
+        return securityLevel == UserLevel.None ? List.of() : List.of(securityLevel.name());
     }
-    /** Sets the names of the required access levels. */
+    /** Rejects composite requirements instead of selecting one of the supplied levels. */
     public void setSecurityLevel(List<String> value) {
-        securityLevel = value;
+        if (value == null || value.size() > 1) {
+            throw new IllegalArgumentException("Expected zero or one security level.");
+        }
+        securityLevel = value.isEmpty() ? UserLevel.None : UserLevel.valueOf(value.getFirst());
     }
     /** Returns the list field containing the version seen by the client. */
     public String rowVersionFieldName() {

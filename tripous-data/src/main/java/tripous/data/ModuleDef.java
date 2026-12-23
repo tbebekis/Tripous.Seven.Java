@@ -19,11 +19,9 @@ import tripous.UserLevel;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.StringJoiner;
 import java.util.TreeMap;
 
 /** Describes an item tree, its list and stock queries, and the policies of a data module. */
@@ -36,7 +34,7 @@ public class ModuleDef extends BaseDef {
     private SelectDefs selectList = new SelectDefs();
     private SelectDefs stocks = new SelectDefs();
     private DefList<ItemFactBoxDef> factBoxes = new DefList<>(ItemFactBoxDef.class);
-    private EnumSet<UserLevel> securityLevel = EnumSet.noneOf(UserLevel.class);
+    private UserLevel securityLevel = UserLevel.None;
     private final Map<String, List<String>> detailOrder = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private String connectionName;
     private String className;
@@ -155,7 +153,7 @@ public class ModuleDef extends BaseDef {
     }
 
     //  ● Access
-    /** Checks all required flags after applying the Admin, User and Guest hierarchy. */
+    /** Checks the required level using the shared access hierarchy. */
     public boolean canAccess(AppUser user) {
         return UserLevel.canAccess(user, securityLevel);
     }
@@ -165,21 +163,15 @@ public class ModuleDef extends BaseDef {
             throw new SecurityException("Access denied to data module '" + name() + "'.");
         }
     }
-    /** Returns a copy of the required levels. */
-    @JsonIgnore
-    public EnumSet<UserLevel> securityLevel() {
-        return securityLevel.clone();
+    /** Returns the single required level. None allows anonymous access. */
+    public UserLevel securityLevel() {
+        return securityLevel;
     }
-    /** Requires a single level, or none for unrestricted access. */
+    /** Sets the level required for access. */
     public ModuleDef setSecurityLevel(UserLevel value) {
-        return setSecurityLevel(EnumSet.of(value));
-    }
-    /** Requires all supplied flags and treats None as zero. */
-    public ModuleDef setSecurityLevel(EnumSet<UserLevel> value) {
-        var next = value.clone();
-        next.remove(UserLevel.None);
-        if (!securityLevel.equals(next)) {
-            securityLevel = next;
+        Objects.requireNonNull(value, "securityLevel");
+        if (securityLevel != value) {
+            securityLevel = value;
             notifyPropertyChanged("securityLevel");
         }
         return this;
@@ -411,18 +403,5 @@ public class ModuleDef extends BaseDef {
             notifyPropertyChanged("detailOrder");
         }
         return this;
-    }
-
-    //  ● JSON
-    /** Writes C# flag names in ascending bit order. */
-    @JsonProperty("SecurityLevel")
-    public String jsonSecurityLevel() {
-        var names = new StringJoiner(", ").setEmptyValue("None");
-        securityLevel.forEach(level -> names.add(level.name()));
-        return names.toString();
-    }
-    /** Rejects unknown flags before replacing the access requirements. */
-    public void setJsonSecurityLevel(String value) {
-        setSecurityLevel(JsonFlags.securityLevel(value));
     }
 }

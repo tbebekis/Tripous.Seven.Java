@@ -9,16 +9,16 @@
 package tripous;
 
 import java.time.Instant;
-import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /** An application user with fixed account details and mutable custom properties. */
 public final class AppUser {
     private final String id;
     private final String userName;
     private final String fullName;
-    private final EnumSet<UserLevel> userLevel;
+    private final UserLevel userLevel;
     private final String email;
     private final String phone;
     private final Instant lastLoginAt;
@@ -34,7 +34,7 @@ public final class AppUser {
         id = builder.id;
         userName = builder.userName;
         fullName = builder.fullName;
-        userLevel = builder.userLevel.clone();
+        userLevel = builder.userLevel;
         email = builder.email;
         phone = builder.phone;
         lastLoginAt = builder.lastLoginAt;
@@ -43,7 +43,7 @@ public final class AppUser {
         languageCode = builder.languageCode;
         remarks = builder.remarks;
     }
-    /** Starts a user description with no assigned levels. */
+    /** Starts a user description with the default level None. */
     public static Builder builder() {
         return new Builder();
     }
@@ -61,9 +61,9 @@ public final class AppUser {
     public String fullName() {
         return fullName;
     }
-    /** Returns a copy of the assigned levels. */
-    public EnumSet<UserLevel> userLevel() {
-        return userLevel.clone();
+    /** Returns the assigned level. */
+    public UserLevel userLevel() {
+        return userLevel;
     }
     /** Returns the email address. */
     public String email() {
@@ -99,13 +99,13 @@ public final class AppUser {
     }
 
     //  ● Assigned privileges
-    /** Returns whether the administrator flag is explicitly assigned. */
+    /** Returns whether the administrator level is explicitly assigned. */
     public boolean isAdmin() {
-        return userLevel.contains(UserLevel.Admin);
+        return userLevel == UserLevel.Admin;
     }
-    /** Returns whether the God flag is explicitly assigned. */
+    /** Returns whether the God level is explicitly assigned. */
     public boolean isGod() {
-        return userLevel.contains(UserLevel.God);
+        return userLevel == UserLevel.God;
     }
 
     /** Collects the init-only account properties of the C# AppUser. */
@@ -113,7 +113,7 @@ public final class AppUser {
         private String id;
         private String userName;
         private String fullName;
-        private EnumSet<UserLevel> userLevel = EnumSet.noneOf(UserLevel.class);
+        private UserLevel userLevel = UserLevel.None;
         private String email;
         private String phone;
         private Instant lastLoginAt;
@@ -147,10 +147,9 @@ public final class AppUser {
             fullName = value;
             return this;
         }
-        /** Sets the assigned levels. */
-        public Builder userLevel(EnumSet<UserLevel> value) {
-            userLevel = value.clone();
-            userLevel.remove(UserLevel.None);
+        /** Sets the assigned level. */
+        public Builder userLevel(UserLevel value) {
+            userLevel = Objects.requireNonNull(value, "userLevel");
             return this;
         }
         /** Sets the email address. */

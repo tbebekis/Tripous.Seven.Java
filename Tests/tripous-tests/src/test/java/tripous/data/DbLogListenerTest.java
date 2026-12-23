@@ -26,7 +26,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.LocalDate;
-import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -166,7 +165,7 @@ class DbLogListenerTest {
                     assertThrows(SQLException.class, () -> listener.processLog(first));
                     assertSame(definition, DataRegistry.modules().get("SysLog"));
                     assertThrows(SecurityException.class, definition::create);
-                    var admin = new UserContext(AppUser.builder().userLevel(EnumSet.of(UserLevel.Admin)).build());
+                    var admin = new UserContext(AppUser.builder().userLevel(UserLevel.Admin).build());
                     try (var reader = definition.create(admin)) {
                         checkEntry(reader, first);
                         assertTrue(reader.edit(second.id()));

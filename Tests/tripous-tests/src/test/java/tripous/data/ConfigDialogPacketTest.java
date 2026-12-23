@@ -28,7 +28,7 @@ class ConfigDialogPacketTest {
         String text = """
                 {"Scopes":{
                   "User":[
-                    {"Definition":{"GroupName":"Προβολή","SecurityLevel":"User, Admin","Kind":"Lookup",
+                    {"Definition":{"GroupName":"Προβολή","SecurityLevel":"Admin","Kind":"Lookup",
                        "DefaultValue":"en","Scopes":"Company, User","TypeName":"Languages",
                        "Name":"Language","TitleKey":"DisplayLanguage"},
                      "Value":"el","Choices":{"el":"Ελληνικά","en":"English"}},
@@ -53,7 +53,7 @@ class ConfigDialogPacketTest {
         assertEquals(ConfigValueKind.Lookup, definition.kind());
         assertEquals("DisplayLanguage", definition.titleKey());
         assertEquals("Προβολή", definition.groupName());
-        assertEquals(EnumSet.of(UserLevel.User, UserLevel.Admin), definition.securityLevel());
+        assertEquals(UserLevel.Admin, definition.securityLevel());
         assertEquals(EnumSet.of(ConfigScope.Company, ConfigScope.User), definition.scopes());
         assertNull(entries[1].value());
         assertNull(entries[1].choices());

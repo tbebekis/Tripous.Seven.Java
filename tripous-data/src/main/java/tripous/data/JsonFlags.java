@@ -8,7 +8,6 @@
 
 package tripous.data;
 
-import tripous.UserLevel;
 
 import java.util.EnumSet;
 import java.util.function.IntFunction;
@@ -42,9 +41,5 @@ final class JsonFlags {
             }
         }
         return flags;
-    }
-    /** Reads the security requirements shared by data descriptors. */
-    static EnumSet<UserLevel> securityLevel(String value) {
-        return parse(UserLevel.class, value, UserLevel::fromMask);
     }
 }

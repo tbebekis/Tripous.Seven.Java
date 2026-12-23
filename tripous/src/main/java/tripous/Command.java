@@ -51,7 +51,7 @@ public class Command {
     }
 
     //  ● Access
-    /** Checks the levels of the supplied user without running the host condition. */
+    /** Checks the level of the supplied user without running the host condition. */
     boolean canAccessUser(AppUser user) {
         return UserLevel.canAccess(user, definition.securityLevel());
     }

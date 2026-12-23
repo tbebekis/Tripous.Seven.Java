@@ -93,7 +93,7 @@ public class JsonEnumInputTest {
     @Test
     void commandFlags() {
         String text = """
-                {"Name":"Sales","DisplayMode":"1","PlaceIn":5,"SecurityLevel":"6",
+                {"Name":"Sales","DisplayMode":"1","PlaceIn":5,"SecurityLevel":"4",
                  "Children":[{"Name":"New","PlaceIn":"2","SecurityLevel":256}]}
                 """;
         var existing = new CommandDef();
@@ -101,23 +101,26 @@ public class JsonEnumInputTest {
         for (var def : List.of(existing, Json.deserialize(text, CommandDef.class))) {
             assertEquals(CommandDisplayMode.Dialog, def.displayMode());
             assertEquals(EnumSet.of(CommandPlace.Menu, CommandPlace.TreeView), def.placeIn());
-            assertEquals(EnumSet.of(UserLevel.User, UserLevel.Admin), def.securityLevel());
+            assertEquals(UserLevel.Admin, def.securityLevel());
             var child = def.children().get("New");
-            assertEquals(EnumSet.of(UserLevel.Service), child.securityLevel());
+            assertEquals(UserLevel.Service, child.securityLevel());
             assertEquals(EnumSet.of(CommandPlace.ToolBar), child.placeIn());
             var output = Json.deserialize(Json.serialize(def), Map.class);
             assertEquals("Menu, TreeView", output.get("PlaceIn"));
-            assertEquals("User, Admin", output.get("SecurityLevel"));
+            assertEquals("Admin", output.get("SecurityLevel"));
             assertEquals("Dialog", output.get("DisplayMode"));
         }
     }
     /** Unknown bits, mixed formats, fractions and overflow cannot silently change access. */
     @Test
     void invalidMasks() {
-        for (String token : List.of("16", "\"16\"", "-1", "4.0", "\"User, 4\"", "4294967300")) {
+        for (String token : List.of("6", "260", "4100", "\"Admin, Service\"", "\"None, Admin\"",
+                "16", "\"16\"", "-1", "4.0", "\"User, 4\"", "4294967300")) {
             String text = "{\"SecurityLevel\":" + token + "}";
             assertThrows(RuntimeException.class, () -> Json.deserialize(text, CommandDef.class), token);
             assertThrows(RuntimeException.class, () -> Json.deserialize(text, ModuleDef.class), token);
+            assertThrows(RuntimeException.class, () -> Json.deserialize(text, SelectViewDef.class), token);
+            assertThrows(RuntimeException.class, () -> Json.deserialize(text, ConfigPropertyDef.class), token);
         }
         assertThrows(RuntimeException.class, () -> Json.deserialize("{\"PlaceIn\":8}", CommandDef.class));
         assertThrows(RuntimeException.class, () -> Json.deserialize("{\"Flags\":8192}", FieldDef.class));
@@ -128,12 +131,12 @@ public class JsonEnumInputTest {
     /** Scope bits use ConfigScopeFlags rather than the stored ConfigScope IDs. */
     @Test
     void scopeAndAccessMasks() {
-        var config = Json.deserialize("{\"Scopes\":5,\"SecurityLevel\":260}", ConfigPropertyDef.class);
+        var config = Json.deserialize("{\"Scopes\":5,\"SecurityLevel\":4}", ConfigPropertyDef.class);
         assertEquals(EnumSet.of(ConfigScope.System, ConfigScope.User), config.scopes());
-        var required = EnumSet.of(UserLevel.Admin, UserLevel.Service);
+        var required = UserLevel.Admin;
         assertEquals(required, config.securityLevel());
-        assertEquals(required, Json.deserialize("{\"SecurityLevel\":\"260\"}", ModuleDef.class).securityLevel());
-        assertEquals(required, Json.deserialize("{\"SecurityLevel\":260}", SelectViewDef.class).securityLevel());
+        assertEquals(required, Json.deserialize("{\"SecurityLevel\":\"4\"}", ModuleDef.class).securityLevel());
+        assertEquals(required, Json.deserialize("{\"SecurityLevel\":4}", SelectViewDef.class).securityLevel());
         assertEquals("All", Json.deserialize("{\"Scopes\":\"7\"}", ConfigPropertyDef.class).jsonScopes());
         assertEquals("None", Json.deserialize("{\"Scopes\":0}", ConfigPropertyDef.class).jsonScopes());
     }

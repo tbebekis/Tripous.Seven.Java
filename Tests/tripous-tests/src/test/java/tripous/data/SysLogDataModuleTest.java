@@ -21,7 +21,6 @@ import tripous.UserLevel;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -81,7 +80,7 @@ class SysLogDataModuleTest {
         assertEquals("Other", writer.connectionName());
         assertEquals(DbConfig.defaultConnectionName(), registered.connectionName());
         assertTrue(registered.isSingleSelect());
-        assertEquals(EnumSet.of(UserLevel.Admin), registered.securityLevel());
+        assertEquals(UserLevel.Admin, registered.securityLevel());
         assertThrows(SecurityException.class, registered::create);
         assertThrows(IllegalStateException.class, SystemDefs::registerSysLogModule);
         assertTrue(registered.table().getField("LogMessage").isLargeMemo());
@@ -219,7 +218,7 @@ class SysLogDataModuleTest {
             store.createTable(schema.getDefText());
             try {
                 registered = SystemDefs.registerSysLogModule(info.name());
-                var admin = new UserContext(AppUser.builder().userLevel(EnumSet.of(UserLevel.Admin)).build());
+                var admin = new UserContext(AppUser.builder().userLevel(UserLevel.Admin).build());
                 try (var reader = registered.create(admin)) {
                     var module = assertInstanceOf(SysLogDataModule.class, reader);
                     checkAppend(module);

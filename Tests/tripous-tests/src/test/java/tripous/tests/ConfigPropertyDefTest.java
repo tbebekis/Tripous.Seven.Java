@@ -26,9 +26,9 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Verifies configuration metadata, permissions and C# JSON conventions. */
 class ConfigPropertyDefTest {
     //  ● Fixtures
-    /** Builds a context with exactly the supplied levels. */
-    private static UserContext context(UserLevel first, UserLevel... other) {
-        return new UserContext(AppUser.builder().userLevel(EnumSet.of(first, other)).build());
+    /** Builds a context with exactly the supplied level. */
+    private static UserContext context(UserLevel first) {
+        return new UserContext(AppUser.builder().userLevel(first).build());
     }
 
     //  ● Metadata
@@ -64,32 +64,29 @@ class ConfigPropertyDefTest {
     }
 
     //  ● Access
-    /** Checks inherited and independent flags without changing the user or definition. */
+    /** Checks inherited and independent levels without changing the user or definition. */
     @Test
-    void enforcesAllRequiredLevels() {
+    void enforcesRequiredLevel() {
         var def = new ConfigPropertyDef();
         var admin = context(UserLevel.Admin);
         var user = context(UserLevel.User);
         assertTrue(def.canAccess(null));
-        def.setSecurityLevel(EnumSet.of(UserLevel.None));
+        def.setSecurityLevel(UserLevel.None);
         assertTrue(def.canAccess(new UserContext(null)));
-        def.setSecurityLevel(EnumSet.of(UserLevel.Guest));
+        def.setSecurityLevel(UserLevel.Guest);
         assertFalse(def.canAccess(null));
         assertFalse(def.canAccess(new UserContext(null)));
         assertTrue(def.canAccess(user));
         assertTrue(def.canAccess(admin));
         assertFalse(def.canAccess(context(UserLevel.Service)));
-        def.setSecurityLevel(EnumSet.of(UserLevel.User));
+        def.setSecurityLevel(UserLevel.User);
         assertFalse(def.canAccess(context(UserLevel.Guest)));
         assertTrue(def.canAccess(admin));
-        assertEquals(EnumSet.of(UserLevel.Admin), admin.currentUser().userLevel());
-        var required = EnumSet.of(UserLevel.Admin, UserLevel.ClientApp);
-        def.setSecurityLevel(required);
-        required.clear();
-        def.securityLevel().clear();
+        assertEquals(UserLevel.Admin, admin.currentUser().userLevel());
+        def.setSecurityLevel(UserLevel.ClientApp);
         assertFalse(def.canAccess(admin));
         assertFalse(def.canAccess(user));
-        assertTrue(def.canAccess(context(UserLevel.Admin, UserLevel.ClientApp)));
+        assertTrue(def.canAccess(context(UserLevel.ClientApp)));
         assertTrue(def.canAccess(context(UserLevel.God)));
     }
 
@@ -98,16 +95,16 @@ class ConfigPropertyDefTest {
     @Test
     void roundTripsMetadata() {
         var def = Json.deserialize("""
-                {"Name":"Ui.Layout","Kind":"Object","SecurityLevel":"Admin, Service",
+                {"Name":"Ui.Layout","Kind":"Object","SecurityLevel":"Admin",
                  "Scopes":"System, User","TypeName":"GridLayout","EditorClassName":"LayoutEditor",
                  "DefaultValue":"{}","GroupName":"Ui"}
                 """, ConfigPropertyDef.class);
         def.checkDescriptor();
-        assertEquals(EnumSet.of(UserLevel.Admin, UserLevel.Service), def.securityLevel());
+        assertEquals(UserLevel.Admin, def.securityLevel());
         assertEquals(EnumSet.of(ConfigScope.System, ConfigScope.User), def.scopes());
         def.setApplyValueFunc((property, value) -> fail("Metadata changes must not apply values."));
         String json = Json.serialize(def);
-        assertTrue(json.contains("\"Admin, Service\""));
+        assertTrue(json.contains("\"Admin\""));
         assertTrue(json.contains("\"System, User\""));
         assertFalse(json.contains("ApplyValueFunc"));
         var copy = (ConfigPropertyDef) def.clone();
@@ -122,8 +119,8 @@ class ConfigPropertyDefTest {
         def.clear();
         assertNotNull(def.applyValueFunc());
         assertEquals("All", def.jsonScopes());
-        assertEquals("None", def.jsonSecurityLevel());
-        assertThrows(IllegalArgumentException.class, () -> def.setJsonSecurityLevel("Admin, Unknown"));
+        assertEquals(UserLevel.None, def.securityLevel());
+        assertThrows(RuntimeException.class, () -> Json.populateObject(def, "{\"SecurityLevel\":\"Admin, Unknown\"}"));
         assertThrows(IllegalArgumentException.class, () -> def.setJsonScopes("Invalid"));
     }
 

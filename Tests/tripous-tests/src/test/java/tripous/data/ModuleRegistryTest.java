@@ -11,7 +11,6 @@ package tripous.data;
 import org.junit.jupiter.api.Test;
 import tripous.UserLevel;
 
-import java.util.EnumSet;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -42,7 +41,7 @@ class ModuleRegistryTest {
     @Test
     void updatesInPlace() {
         var module = DataRegistry.addOrUpdateModule("TestInvoices", "Invoices", "app.Invoices", "select 1",
-                true, EnumSet.of(UserLevel.User));
+                true, UserLevel.User);
         try {
             var key = module.table().addIntegerId();
             var first = module.selectList().getFirst();
@@ -58,10 +57,10 @@ class ModuleRegistryTest {
             assertEquals("select 3", first.sqlText());
             assertEquals("select 2", second.sqlText());
             assertTrue(module.isSingleSelect());
-            assertEquals(EnumSet.of(UserLevel.User), module.securityLevel());
-            DataRegistry.addOrUpdateModule(module.name(), "New", "app.New", null, false, EnumSet.of(UserLevel.None));
+            assertEquals(UserLevel.User, module.securityLevel());
+            DataRegistry.addOrUpdateModule(module.name(), "New", "app.New", null, false, UserLevel.None);
             assertFalse(module.isSingleSelect());
-            assertTrue(module.securityLevel().isEmpty());
+            assertEquals(UserLevel.None, module.securityLevel());
             assertEquals("New", module.titleKey());
             assertEquals("app.New", module.className());
             assertEquals("select 3", first.sqlText());

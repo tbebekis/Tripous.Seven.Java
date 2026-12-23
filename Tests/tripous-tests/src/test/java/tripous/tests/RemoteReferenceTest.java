@@ -34,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.*;
 public class RemoteReferenceTest {
     private static final long key = 9007199254740993L;
     private static final UserContext admin = new UserContext(
-            AppUser.builder().userLevel(EnumSet.of(UserLevel.Admin)).build());
+            AppUser.builder().userLevel(UserLevel.Admin).build());
     private final DbConnectionInfo info = new DbConnectionInfo();
     private final ModuleDef module = new ModuleDef();
     private LookupDef lookup;
@@ -182,6 +182,18 @@ public class RemoteReferenceTest {
         assertEquals("A", table(send(request)).rows().getFirst().data()[0]);
     }
 
+    /** Returns each stable level once through the remote lookup contract. */
+    @Test
+    void projectsSingleUserLevels() {
+        TypeStore.register(UserLevelLookupSource.class);
+        lookup.setClassName(UserLevelLookupSource.class.getName());
+        module.table().getField("ContactId").setDataType(DataFieldType.Integer);
+        var rows = table(send(request("Lookup.GetList"))).rows();
+        assertEquals(7, rows.size());
+        for (var level : UserLevel.values()) {
+            assertArrayEquals(new Object[]{level.value(), level.name()}, rows.get(level.ordinal()).data());
+        }
+    }
     /** Projects Boolean values as integers and converts an absent label to empty text. */
     @Test
     void projectsBooleanChoices() {

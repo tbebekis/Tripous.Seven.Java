@@ -40,7 +40,7 @@ class SystemDefsTest {
     private final LookupDef previousLookup = DataRegistry.lookups().find("ResetPeriod");
     private final List<ModuleDef> registered = new ArrayList<>();
     private final UserContext admin = new UserContext(AppUser.builder().id("Admin")
-            .userLevel(EnumSet.of(UserLevel.Admin)).build());
+            .userLevel(UserLevel.Admin).build());
 
     /** Drops only a table successfully created by this fixture. */
     private static final class TestTable implements AutoCloseable {
@@ -89,7 +89,7 @@ class SystemDefsTest {
         assertTrue(definition.isSingleSelect());
         assertEquals(DataModule.class.getName(), definition.className());
         assertEquals(connection, definition.connectionName());
-        assertEquals(EnumSet.of(UserLevel.Admin), definition.securityLevel());
+        assertEquals(UserLevel.Admin, definition.securityLevel());
         assertThrows(SecurityException.class, definition::create);
         assertEquals(1, definition.selectList().size());
         assertEquals("Default", definition.selectList().get(0).name());

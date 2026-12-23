@@ -41,8 +41,8 @@ class CommandRegistryTest {
         return def;
     }
     /** Creates a context for the given levels. */
-    private static UserContext context(UserLevel first, UserLevel... others) {
-        return new UserContext(AppUser.builder().userLevel(EnumSet.of(first, others)).build());
+    private static UserContext context(UserLevel first) {
+        return new UserContext(AppUser.builder().userLevel(first).build());
     }
 
     //  ● Registration
@@ -151,18 +151,18 @@ class CommandRegistryTest {
     void asynchronousActions() {
         var registry = new CommandRegistry();
         var places = EnumSet.of(CommandPlace.Menu, CommandPlace.TreeView);
-        var admin = context(UserLevel.Admin, UserLevel.Service);
+        var service = context(UserLevel.Service);
         var pending = new CompletableFuture<Void>();
         var def = registry.register("Refresh", "Reload", "load.png", places, ctx -> {
-            assertSame(admin, ctx);
+            assertSame(service, ctx);
             return pending;
-        }, EnumSet.of(UserLevel.Admin, UserLevel.Service));
+        }, UserLevel.Service);
         assertEquals("Reload", def.titleKey());
         assertEquals("load.png", def.imageFileName());
         assertEquals(places, def.placeIn());
         assertFalse(registry.canAccess("Refresh", context(UserLevel.Admin).currentUser()));
-        assertThrows(IllegalStateException.class, () -> registry.execute("Refresh", admin));
-        var result = registry.executeAsync("Refresh", admin).toCompletableFuture();
+        assertThrows(IllegalStateException.class, () -> registry.execute("Refresh", service));
+        var result = registry.executeAsync("Refresh", service).toCompletableFuture();
         assertFalse(result.isDone());
         pending.complete(null);
         assertNull(result.join());

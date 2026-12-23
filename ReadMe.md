@@ -518,8 +518,8 @@ can be enabled. A group can leave both disabled. The host checks access
 and availability when executing an action.
 
 The default display mode is `TabPage`. Use `CommandDisplayMode.Dialog`
-for a modal form. JSON stores placement and security flags as comma-separated
-names and uses `None` for an empty set. Omitted `SecurityLevel` and
+for a modal form. JSON stores placements as comma-separated names and
+uses one name for the required security level. Omitted `SecurityLevel` and
 `PlaceIn` default to `None`. An explicit null for either property is invalid.
 When populating an existing command, both null checks run before any
 updates are applied.
@@ -537,9 +537,13 @@ var openOrder = Command.builder(sales.children().get("Sales.Order.Open"))
         .build();
 ```
 
-`canAccess(context)` checks the required levels. Both commands and modules
-use `UserLevel.canAccess(user, required)`. Admin includes User, User includes
-Guest and God grants all levels. An anonymous caller has no levels.
+Each user has one `UserLevel`. Commands, modules, select views and
+configuration properties each require one `SecurityLevel`. Use
+`AppUser.builder().userLevel(UserLevel.Admin)` to assign a level.
+`UserLevel.canAccess(user, required)` allows everyone for `None`.
+Admin inherits User and Guest, User inherits Guest, and God has full
+access. ClientApp and Service are independent. Inherited access does
+not change the assigned level.
 
 Use `canExecute(context)` to update the UI. Keep the condition quick and
 free of side effects. Execution checks access again before calling the
@@ -831,19 +835,27 @@ wins. The generated UPDATE leaves account timestamps untouched.
 Only active administrators or God users can change activation. They
 cannot deactivate themselves or assign God privileges. Only a God user
 can edit a God account, which must stay active and retain its level.
-Profile saves reject unknown bits in `UserLevelId`. Zero and combinations
-of declared flags remain valid subject to the God restrictions.
 
-The `SysAppUsers` list displays all 64 current masks in ascending flag
-order. For example, 6 displays as `User, Admin`. The `UserLevel` text
-filter defaults to `Contains`, so both `Admin` and `Adm` match this
-profile. Use `Equal` with `Admin` to match only level 4.
+The stored identifiers are None (0), Guest (1), User (2), Admin (4),
+ClientApp (8), Service (256) and God (4096). The profile lookup and
+list use these seven names. The text filter defaults to `Contains`
+and also supports `Equal`. The list labels unsupported values as
+`Invalid`.
 
-The default `UserLevelLookupSource` offers the 32 combinations without
-God and God alone. A stored combination such as `Admin, God` (4100)
-has no matching choice. Editors must preserve the stored value when
-changing other fields. Registration supports up to ten distinct single
-bits to bound the number of SQL CASE branches.
+Authentication, profile saves and administrative checks reject unknown
+or combined identifiers. Before upgrading, review existing accounts
+and choose one valid level for each legacy combination. No automatic
+conversion is performed. For the default table, identify affected rows
+with this read-only query.
+
+```sql
+select Id, UserLevelId from SYS_APP_USER
+where UserLevelId is null or UserLevelId not in (0, 1, 2, 4, 8, 256, 4096)
+```
+
+Descriptor JSON accepts one level name or its numeric identifier.
+The `JsonDataModule.SecurityLevel` array remains empty for unrestricted
+access and otherwise contains one name. Multiple entries are invalid.
 
 ## Reading and appending system log entries
 

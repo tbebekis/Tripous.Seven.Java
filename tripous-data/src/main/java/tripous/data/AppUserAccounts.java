@@ -18,7 +18,6 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.util.EnumSet;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -49,10 +48,18 @@ public class AppUserAccounts {
             return rows.getLong(1);
         }
     }
+    /** Reads the exact stored identifier without narrowing invalid values to a valid level. */
+    private static UserLevel readLevel(ResultSet rows, int index) throws SQLException {
+        var value = rows.getBigDecimal(index);
+        if (value == null) {
+            throw new IllegalArgumentException("A user level is required.");
+        }
+        return UserLevel.fromValue(value.intValueExact());
+    }
     /** Builds a profile without copying any credentials into application objects. */
     private static AppUser.Builder profile(ResultSet rows, String culture) throws SQLException {
         return AppUser.builder().id(rows.getString(1)).userName(rows.getString(2)).fullName(rows.getString(3))
-                .userLevel(UserLevel.fromMask(rows.getInt(4))).cultureCode(culture).isActive(true);
+                .userLevel(readLevel(rows, 4)).cultureCode(culture).isActive(true);
     }
     /** Checks credentials and records a login only if the stored password and salt still match. */
     private AppUser readActiveUser(String userName, String password, String cultureCode,
@@ -116,21 +123,21 @@ public class AppUserAccounts {
         return actor;
     }
     /** Reads current permissions, optionally excluding inactive accounts. */
-    private EnumSet<UserLevel> storedLevels(SqlTransactionContext context, String id, boolean activeOnly)
+    private UserLevel storedLevel(SqlTransactionContext context, String id, boolean activeOnly)
             throws SQLException {
         String sql = "select UserLevelId from " + tableName + " where Id = :Id" + (activeOnly ? " and " + active : "");
         try (var command = createCommand(context, sql, new SqlParams().add("Id", id));
                 var rows = command.statement().executeQuery()) {
-            return rows.next() ? UserLevel.fromMask(rows.getInt(1)) : EnumSet.noneOf(UserLevel.class);
+            return rows.next() ? readLevel(rows, 1) : UserLevel.None;
         }
     }
     /** Rechecks the actor in the same transaction as the protected write. */
-    private EnumSet<UserLevel> checkAdministrator(SqlTransactionContext context, AppUser actor) throws SQLException {
-        var levels = storedLevels(context, actor.id(), true);
-        if (!levels.contains(UserLevel.Admin) && !levels.contains(UserLevel.God)) {
+    private UserLevel checkAdministrator(SqlTransactionContext context, AppUser actor) throws SQLException {
+        var level = storedLevel(context, actor.id(), true);
+        if (level != UserLevel.Admin && level != UserLevel.God) {
             throw new SecurityException("An active administrator or God user is required.");
         }
-        return levels;
+        return level;
     }
 
     //  ● Credentials
@@ -236,7 +243,7 @@ public class AppUserAccounts {
         requireText(password, "Password");
         var params = credentials(password);
         var user = AppUser.builder().id(firstAdministratorId).userName(userName).fullName(fullName)
-                .userLevel(EnumSet.of(UserLevel.God)).cultureCode("en-US").isActive(true).lastLoginAt(Instant.now()).build();
+                .userLevel(UserLevel.God).cultureCode("en-US").isActive(true).lastLoginAt(Instant.now()).build();
         try (var context = store.beginTransactionContext()) {
             if (countUsers(context) != 0) {
                 throw new IllegalStateException("The first administrator requires an empty account table.");
@@ -306,12 +313,13 @@ public class AppUserAccounts {
         try (var transaction = store.beginTransactionContext()) {
             String oldHash;
             String oldSalt;
-            String sql = "select Password, Salt from " + tableName + " where Id = :Id and " + active;
+            String sql = "select Password, Salt, UserLevelId from " + tableName + " where Id = :Id and " + active;
             try (var command = createCommand(transaction, sql, new SqlParams().add("Id", id));
                     var rows = command.statement().executeQuery()) {
                 if (!rows.next()) {
                     throw new SecurityException("An active account is required.");
                 }
+                readLevel(rows, 3);
                 oldHash = rows.getString(1);
                 oldSalt = rows.getString(2);
             }
@@ -332,8 +340,8 @@ public class AppUserAccounts {
         requireText(newPassword, "New password");
         var actor = administrator(context);
         try (var transaction = store.beginTransactionContext()) {
-            var levels = checkAdministrator(transaction, actor);
-            if (storedLevels(transaction, userId, false).contains(UserLevel.God) && !levels.contains(UserLevel.God)) {
+            var level = checkAdministrator(transaction, actor);
+            if (storedLevel(transaction, userId, false) == UserLevel.God && level != UserLevel.God) {
                 throw new SecurityException("Only a God user can reset a God account's password.");
             }
             savePassword(transaction, userId, newPassword, null, null, beforeCommit);

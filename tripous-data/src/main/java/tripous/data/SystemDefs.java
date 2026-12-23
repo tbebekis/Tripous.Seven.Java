@@ -27,14 +27,6 @@ public final class SystemDefs {
         }
         return cases.toString();
     }
-    /** Includes every stored mask, even combinations with God excluded from the editor. */
-    private static String buildUserLevelCases() {
-        var cases = new StringJoiner("\n");
-        for (var level : UserLevelLookupSource.levels) {
-            cases.add("        when " + level.value() + " then '" + level.text() + "'");
-        }
-        return cases.toString();
-    }
     /** Copies the system fields into an independent module without registering it. */
     private static ModuleDef createSingleTableModule(DataTableDef schema, String name, String title,
             Class<? extends DataModule> moduleType, String connectionName) {
@@ -168,11 +160,11 @@ public final class SystemDefs {
                 select Id, UserName, FullName,
                     trim(case UserLevelId
                 %s
-                        else ''
+                        else 'Invalid'
                     end) as UserLevel,
                     CultureCode, Email, Phone, LastLoginAt, PasswordChangedAt, IsActive
                 from %s
-                order by UserName""".formatted(buildUserLevelCases(), schema.name()));
+                order by UserName""".formatted(buildEnumCases(UserLevel.values(), UserLevel::value), schema.name()));
         select.setColumnType("UserLevel", DataColumnType.Text);
         select.setColumnType("LastLoginAt", DataColumnType.DateTime);
         select.setColumnType("PasswordChangedAt", DataColumnType.DateTime);

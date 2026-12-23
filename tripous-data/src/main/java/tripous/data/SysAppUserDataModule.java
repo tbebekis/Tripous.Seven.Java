@@ -33,16 +33,15 @@ public class SysAppUserDataModule extends DataModule {
             }
         }
         var actor = userContext() == null ? null : userContext().currentUser();
-        int originalLevel = (Integer) row.getOriginal(row.findColumn("UserLevelId"));
-        int level = (Integer) row.get("UserLevelId");
-        var levels = UserLevel.fromMask(level);
+        var originalLevel = UserLevel.fromValue((Integer) row.getOriginal(row.findColumn("UserLevelId")));
+        var level = UserLevel.fromValue((Integer) row.get("UserLevelId"));
         boolean wasActive = Sys.toBoolean(row.getOriginal(row.findColumn("IsActive")));
         boolean active = Sys.toBoolean(row.get("IsActive"));
-        if ((originalLevel & UserLevel.God.value()) != 0) {
+        if (originalLevel == UserLevel.God) {
             if (actor == null || !actor.isGod() || level != originalLevel || !active) {
                 throw new SecurityException("The God account must remain active and keep its user level.");
             }
-        } else if (levels.contains(UserLevel.God)) {
+        } else if (level == UserLevel.God) {
             throw new SecurityException("God privileges can only be assigned during first run.");
         }
         if (wasActive != active) {

@@ -21,7 +21,6 @@ import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -105,7 +104,7 @@ class AppUserAccountsTest {
         accounts.createUser(owner, name, "Staff", password);
         String id = (String) value(name, "Id");
         var user = accounts.findActiveProfile(id);
-        assertEquals(EnumSet.of(UserLevel.User), user.userLevel());
+        assertEquals(UserLevel.User, user.userLevel());
         assertNull(user.lastLoginAt());
         assertNull(value(name, "LastLoginAt"));
         assertNotNull(value(name, "PasswordChangedAt"));
@@ -204,6 +203,11 @@ class AppUserAccountsTest {
             assertEquals(flag != 0, accounts.findActiveProfile(id) != null);
         }
         store.execSql("update " + table + " set UserLevelId=6 where UserName='staff'");
+        assertThrows(IllegalArgumentException.class, () -> accounts.findActiveProfile(id));
+        assertThrows(IllegalArgumentException.class, () -> accounts.authenticate("staff", password));
+        assertThrows(IllegalArgumentException.class, () -> accounts.resetPassword(owner, id, replacement));
+        assertThrows(IllegalArgumentException.class, () -> accounts.changePassword(staff, password, replacement));
+        store.execSql("update " + table + " set UserLevelId=4 where UserName='staff'");
         var admin = new UserContext(accounts.findActiveProfile(id));
         assertTrue(admin.currentUser().isAdmin());
         assertThrows(SecurityException.class, () -> accounts.resetPassword(admin, owner.currentUser().id(), replacement));
