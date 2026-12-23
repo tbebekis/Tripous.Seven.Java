@@ -29,6 +29,23 @@ public enum UserLevel {
         this.value = value;
     }
 
+    //  ● Access
+    /**
+     * Checks every required level. Admin includes User, User includes Guest and God grants all levels.
+     * A missing user has no levels. None contributes no requirement, even in a combined set.
+     */
+    public static boolean canAccess(AppUser user, EnumSet<UserLevel> required) {
+        var levels = user == null ? EnumSet.noneOf(UserLevel.class) : user.userLevel();
+        levels.add(None);
+        if (levels.contains(Admin)) {
+            levels.add(User);
+        }
+        if (levels.contains(User)) {
+            levels.add(Guest);
+        }
+        return levels.containsAll(required) || levels.contains(God);
+    }
+
     //  ● Numeric representation
     /** Returns the stable value of this flag. */
     public int value() {

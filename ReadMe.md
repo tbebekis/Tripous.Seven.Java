@@ -461,6 +461,33 @@ The default display mode is `TabPage`. Use `CommandDisplayMode.Dialog`
 for a modal form. JSON stores placement and security flags as comma-separated
 names and uses `None` for an empty set.
 
+### Binding a command to a host
+
+Use `Command.builder(definition)` to bind callbacks for one host. The
+command retains the live definition and captures the handlers at build
+time. For example, the host can supply an order selection and an editor.
+
+```java
+var openOrder = Command.builder(sales.children().get("Sales.Order.Open"))
+        .canExecuteFunc((cmd, ctx) -> selectedOrder() != null)
+        .executeFunc((cmd, ctx) -> openOrderForm(selectedOrder(), ctx))
+        .build();
+```
+
+`canAccess(context)` checks the required levels. Both commands and modules
+use `UserLevel.canAccess(user, required)`. Admin includes User, User includes
+Guest and God grants all levels. An anonymous caller has no levels.
+
+Use `canExecute(context)` to update the UI. Keep the condition quick and
+free of side effects. Execution checks access again before calling the
+condition. Denied access raises `SecurityException`. A false condition
+skips the handler and yields null.
+
+`execute(context)` requires a synchronous handler. `executeAsync(context)`
+prefers a declared asynchronous handler and otherwise runs the synchronous
+operation on the caller's thread. It returns a `CompletionStage<Object>`
+that reports the result or failure.
+
 ## Exchanging configuration dialog settings
 
 `ConfigDialogPacket.scopes()` groups editable settings by `ConfigScope`.

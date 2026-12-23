@@ -157,17 +157,7 @@ public class ModuleDef extends BaseDef {
     //  ● Access
     /** Checks all required flags after applying the Admin, User and Guest hierarchy. */
     public boolean canAccess(AppUser user) {
-        var levels = user == null ? EnumSet.noneOf(UserLevel.class) : user.userLevel();
-        if (levels.contains(UserLevel.God)) {
-            return true;
-        }
-        if (levels.contains(UserLevel.Admin)) {
-            levels.add(UserLevel.User);
-        }
-        if (levels.contains(UserLevel.User)) {
-            levels.add(UserLevel.Guest);
-        }
-        return levels.containsAll(securityLevel);
+        return UserLevel.canAccess(user, securityLevel);
     }
     /** Rejects a context that lacks any required level. */
     void checkAccess(UserContext context) {
