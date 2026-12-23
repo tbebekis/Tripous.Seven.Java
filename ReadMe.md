@@ -1158,6 +1158,32 @@ with the returned packet to pick up assigned keys and the new row version.
 If reconstruction fails, discard the request module. Earlier tables may
 already contain rows in memory.
 
+## Remote operation contracts
+
+The Maven artifact `tripous:tripous-remoteops` exports the package
+`tripous.remoteops`. The client assigns a GUID to the request. The operation
+receives the record identifier separately in `Params.Id`.
+
+```java
+var request = new RemoteRequest();
+request.setId(UUID.randomUUID().toString());
+request.setOperationName("DataModule.Edit");
+request.setClientType(RemoteClientType.Desktop);
+request.setParam("ModuleName", "Customer");
+request.setParam("Id", "CUSTOMER-001");
+String requestJson = Json.serialize(request);
+```
+
+Use `toJsonObject()` to include named results alongside `IsSuccess` and
+`ErrorText`. It returns an independent map and preserves explicit null results.
+Use `containsKey` to distinguish a null result from an absent one.
+
+```java
+var response = new RemoteResponse();
+response.setResult("DataModule", packet);
+String responseJson = Json.serialize(response.toJsonObject());
+```
+
 ## Restoring rows from a JSON packet
 
 Prepare the destination schema first. The destination column order and types
