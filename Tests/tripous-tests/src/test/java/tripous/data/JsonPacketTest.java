@@ -220,6 +220,34 @@ public class JsonPacketTest {
             assertEquals(DataRowState.Modified, changed.state());
         }
     }
+    /** Missing detail declarations stay empty on the wire and after deserialization. */
+    @Test
+    void preservesAnUnassignedDetailField() {
+        var packet = Json.deserialize("{}", JsonDataTable.class);
+        assertEquals("Id", packet.keyField());
+        assertEquals("Id", packet.masterField());
+        assertEquals("", properties(packet).get("DetailField"));
+        try (var tbl = new MemTable()) {
+            tbl.setKeyField("OtherKey");
+            assertEquals("", properties(new JsonDataTable(tbl)).get("DetailField"));
+        }
+    }
+    /** Exports the actual explicit column pair without inventing a named mapping on detach. */
+    @Test
+    void exportsExplicitColumnPair() {
+        try (var tblRoot = new MemTable("Orders"); var tblChild = new MemTable("Lines")) {
+            var colKey = new DataColumn<>("OrderNo", Integer.class);
+            var colParent = new DataColumn<>("ParentNo", Integer.class);
+            tblRoot.addColumn(colKey);
+            tblChild.addColumn(colParent);
+            tblRoot.details().add(tblChild, colKey, colParent);
+            var packet = new JsonDataTable(tblChild);
+            assertEquals("OrderNo", packet.masterField());
+            assertEquals("ParentNo", packet.detailField());
+            tblRoot.removeDetail(tblChild);
+            assertEquals("", new JsonDataTable(tblChild).detailField());
+        }
+    }
     /** Uses descriptor relationships for a plain table and preserves the exact Boolean property names. */
     @Test
     void exportsDescriptorRelationships() {

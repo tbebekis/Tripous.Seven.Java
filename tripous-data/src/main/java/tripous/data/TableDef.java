@@ -82,9 +82,11 @@ public class TableDef extends BaseDef {
     private static String getMasterRelationFieldName(TableDef detail) {
         return blank(detail.masterField()) ? "Id" : detail.masterField();
     }
-    /** Defaults the detail side of a relation to the detail's own key. */
-    private static String getDetailRelationFieldName(TableDef detail) {
-        return blank(detail.detailField()) ? detail.keyField() : detail.detailField();
+    /** Requires an explicit child column even when it has the same name as the key. */
+    private void requireDetailField() {
+        if (blank(detailField)) {
+            throw new IllegalStateException("Detail table '" + name() + "' requires an explicit DetailField.");
+        }
     }
     /** Rejects cycles and shared instances before traversing or changing runtime links. */
     private void checkTopology() {
@@ -133,6 +135,9 @@ public class TableDef extends BaseDef {
     /** Checks a master or detail table. Join names belong to a separate alias namespace. */
     private void checkTable(Set<String> names) {
         super.checkDescriptor();
+        if (isDetail()) {
+            requireDetailField();
+        }
         DataTableDef.validateIdentifier(name());
         if (!names.add(name())) {
             throw new IllegalStateException("Repeated table name in detail tree: " + name());
@@ -155,7 +160,7 @@ public class TableDef extends BaseDef {
             if (parent == null || child == null || !blank(parent.expression()) || !blank(child.expression())
                     || relationType(parent) != relationType(child)) {
                 throw new IllegalStateException("Relation fields '" + name() + "." + getMasterRelationFieldName(detail)
-                        + "' and '" + detail.name() + "." + getDetailRelationFieldName(detail)
+                        + "' and '" + detail.name() + "." + detail.detailField()
                         + "' must exist, be noncomputed and have matching types.");
             }
         }
@@ -311,8 +316,9 @@ public class TableDef extends BaseDef {
     }
     /** Resolves both local fields without requiring a complete or validated table tree. */
     RelationFields getRelationFields(TableDef detail) {
+        detail.requireDetailField();
         return new RelationFields(findField(getMasterRelationFieldName(detail)),
-                detail.findField(getDetailRelationFieldName(detail)));
+                detail.findField(detail.detailField()));
     }
 
     //  ● Descriptor operations
@@ -996,7 +1002,7 @@ public class TableDef extends BaseDef {
     }
     /** Returns the detail relation field name. */
     public String detailField() {
-        return detailField == null ? keyField : detailField;
+        return Objects.requireNonNullElse(detailField, "");
     }
     /** Sets the detail relation field name. */
     public void setDetailField(String value) {

@@ -342,7 +342,7 @@ class TableDefTest {
     @Test
     void checksRelations() {
         var table = customer();
-        var detail = table.addDetail("Contact", null, null);
+        var detail = table.addDetail("Contact", null, "Id");
         var key = detail.addInt64Id();
         assertThrows(IllegalStateException.class, table::checkDescriptor);
         key.setDataType(DataFieldType.Integer);

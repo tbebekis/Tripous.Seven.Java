@@ -26,7 +26,7 @@ public class JsonDataTable {
     private String name;
     private String keyField = "Id";
     private String masterField = "Id";
-    private String detailField = "Id";
+    private String detailField = "";
     private String masterTableName = "";
     private boolean autoGenerateGuidKeys = true;
     private boolean isOneToOne;
@@ -200,8 +200,9 @@ public class JsonDataTable {
         }
         if (tblSource instanceof MemTable tbl) {
             keyField = tbl.keyField();
-            masterField = tbl.masterField();
-            detailField = tbl.detailField();
+            var pair = tbl.explicitRelation();
+            masterField = pair == null ? tbl.masterField() : pair.parent().getFirst().name();
+            detailField = pair == null ? tbl.detailField() : pair.child().getFirst().name();
             masterTableName = tbl.master() == null ? "" : tbl.master().name();
             autoGenerateGuidKeys = tbl.autoGenerateGuidKeys();
             for (var tblDetail : tbl.details().tables()) {

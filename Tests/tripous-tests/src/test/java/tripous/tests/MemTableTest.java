@@ -76,6 +76,9 @@ class MemTableTest {
                 tbl.loadRow(3);
             }
             tblFirst.setUserRowFilter("Id < 3");
+            tblFirst.setDetailField("Id");
+            tblSecond.setDetailField("Id");
+            tblChild.setDetailField("Id");
             tblFirst.addDetail(tblChild);
             tblFirst.setDetailsActive(true);
             tblRoot.addDetail(tblFirst);

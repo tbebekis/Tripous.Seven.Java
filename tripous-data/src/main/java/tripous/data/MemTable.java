@@ -10,8 +10,10 @@ package tripous.data;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.function.Consumer;
 import java.util.Objects;
@@ -47,7 +49,7 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
     private final List<String> keyFieldsView = Collections.unmodifiableList(keyFields);
     private final List<String> masterFields = new ArrayList<>(List.of("Id"));
     private final List<String> masterFieldsView = Collections.unmodifiableList(masterFields);
-    private final List<String> detailFields = new ArrayList<>(List.of("Id"));
+    private final List<String> detailFields = new ArrayList<>();
     private final List<String> detailFieldsView = Collections.unmodifiableList(detailFields);
     private String masterTableName = "";
     private String userRowFilter = "";
@@ -60,6 +62,10 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         if (names.isEmpty() || names.stream().anyMatch(String::isBlank)) {
             throw new IllegalArgumentException("Expected nonblank field names");
         }
+        return updateFields(target, names);
+    }
+    /** Updates a live field list, including an incomplete mapping during staged setup. */
+    private static boolean updateFields(List<String> target, List<String> names) {
         if (target.equals(names)) {
             return false;
         }
@@ -67,17 +73,8 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         target.addAll(names);
         return true;
     }
-    /** Resolves the current mapping even when the work view is not filtered. */
-    private RelationColumns relationColumns() {
-        if (master == null) {
-            throw new IllegalStateException("Table '" + name() + "' has no master.");
-        }
-        return resolveRelation(master, explicitRelation);
-    }
-
     /** Builds one condition for the view and for unfiltered child lookup. */
-    private String createRelationFilter(DataRow masterRow) {
-        var relation = relationColumns();
+    private static String createRelationFilter(DataRow masterRow, RelationColumns relation) {
         var parts = new ArrayList<String>();
         for (int i = 0; i < relation.child().size(); i++) {
             String name = relation.child().get(i).name().replace("\\", "\\\\").replace("]", "\\]");
@@ -90,6 +87,18 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
             parts.add("[" + name + "]" + condition);
         }
         return String.join(" AND ", parts);
+    }
+    /** Deletes descendants using the mappings checked before the first row change. */
+    private void deleteValidatedDetailRows(DataRow row, Map<MemTable, RelationColumns> relations) {
+        for (var tblDetail : details.tables()) {
+            var filter = createRelationFilter(row, relations.get(tblDetail));
+            for (var child : tblDetail.selectRows(filter)) {
+                if (tblDetail.rows().contains(child)) {
+                    tblDetail.deleteValidatedDetailRows(child, relations);
+                    tblDetail.deleteRow(child);
+                }
+            }
+        }
     }
     /** Combines trimmed expressions while preserving the original property values. */
     private void applyRowFilters(String detailFilter, String userFilter, boolean canVeto) {
@@ -312,7 +321,7 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
     void updateFromMaster() {
         if (master != null) {
             var row = master.currentRow();
-            applyMasterFilter(row == null ? "1 = 0" : createRelationFilter(row));
+            applyMasterFilter(row == null ? "1 = 0" : createRelationFilter(row, relationColumns()));
         }
     }
     /** Follows the current master without changing its selection or the application filter. */
@@ -365,9 +374,23 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         this.master = master;
         explicitRelation = relation;
     }
+    /** Resolves the current mapping even when the work view is not filtered. */
+    RelationColumns relationColumns() {
+        if (master == null) {
+            throw new IllegalStateException("Table '" + name() + "' has no master.");
+        }
+        return resolveRelation(master, explicitRelation);
+    }
+    /** Returns the column pair supplied at attachment, or null for a named mapping. */
+    RelationColumns explicitRelation() {
+        return explicitRelation;
+    }
     /** Resolves named keys or checks a supplied mapping before using the relationship. */
     RelationColumns resolveRelation(MemTable tblParent, RelationColumns relation) {
         if (relation == null) {
+            if (detailFields.size() != masterFields.size() || detailFields.stream().anyMatch(String::isBlank)) {
+                throw new IllegalStateException("Incomplete master-detail field mapping for '" + name() + "'.");
+            }
             try {
                 relation = new RelationColumns(tblParent.getColumns(masterFields.toArray(String[]::new)),
                         getColumns(detailFields.toArray(String[]::new)));
@@ -522,25 +545,34 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
             changed();
         }
     }
-    /** Returns the field name used on the detail side of a relation. */
+    /** Returns the first explicit detail field or an empty string when unassigned. */
     public String detailField() {
-        return detailFields.getFirst();
+        return detailFields.isEmpty() ? "" : detailFields.getFirst();
     }
-    /** Sets the detail field name. A blank name uses the current key field. */
+    /** Sets only the first detail field, leaving any other components in place. */
     public void setDetailField(String name) {
-        String field = name == null || name.isBlank() ? keyField() : name;
-        if (!detailField().equals(field)) {
+        String field = Objects.requireNonNullElse(name, "");
+        if (detailFields.isEmpty()) {
+            if (field.isBlank()) {
+                return;
+            }
+            detailFields.add(field);
+        } else if (!detailField().equals(field)) {
             detailFields.set(0, field);
-            changed();
+        } else {
+            return;
         }
+        changed();
     }
-    /** Returns a live read-only view of the detail fields in key order. */
+    /** Returns a live read-only view of the explicitly declared detail fields. */
     public List<String> detailFields() {
         return detailFieldsView;
     }
-    /** Replaces the detail fields, including the first field used by the single-field API. */
+    /** Replaces the detail fields. Null clears the mapping. Completeness is checked on use. */
     public void setDetailFields(List<String> fields) {
-        if (replaceFields(detailFields, fields)) {
+        var names = fields == null ? List.<String>of()
+                : fields.stream().map(field -> Objects.requireNonNullElse(field, "")).toList();
+        if (updateFields(detailFields, names)) {
             changed();
         }
     }
@@ -662,23 +694,21 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
         if (masterRow.table() != master || !master.rows().contains(masterRow)) {
             throw new IllegalArgumentException("Expected an active row of the master table");
         }
-        return selectRows(createRelationFilter(masterRow));
+        return selectRows(createRelationFilter(masterRow, relationColumns()));
     }
-    /** Deletes descendants of an active row from the deepest details upward. */
+    /** Checks the whole subtree before deleting descendants from the deepest details upward. */
     public void deleteDetailRows(DataRow row) {
         Objects.requireNonNull(row, "row");
         if (row.table() != this || !rows().contains(row)) {
             throw new IllegalArgumentException("Expected an active row of this table");
         }
-        for (MemTable detail : details.tables()) {
-            var children = detail.getChildRows(row);
-            for (DataRow child : children) {
-                if (detail.rows().contains(child)) {
-                    detail.deleteDetailRows(child);
-                    detail.deleteRow(child);
-                }
+        var relations = new IdentityHashMap<MemTable, RelationColumns>();
+        for (var tbl : getTreeAsFlatList()) {
+            if (tbl != this) {
+                relations.put(tbl, tbl.relationColumns());
             }
         }
+        deleteValidatedDetailRows(row, relations);
     }
 
     //  ● Row providers
@@ -743,7 +773,7 @@ public final class MemTable extends DataTable implements IRowProvider, IRowProvi
             super.assignSchema(source);
             replaceFields(keyFields, source.keyFields);
             replaceFields(masterFields, source.masterFields);
-            replaceFields(detailFields, source.detailFields);
+            updateFields(detailFields, source.detailFields);
             masterTableName = source.masterTableName;
         } finally {
             endBatch();

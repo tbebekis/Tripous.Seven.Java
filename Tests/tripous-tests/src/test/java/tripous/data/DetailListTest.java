@@ -21,6 +21,7 @@ class DetailListTest {
     private static MemTable table(String name) {
         var tbl = new MemTable(name);
         tbl.addColumn(new DataColumn<>("Id", Integer.class));
+        tbl.setDetailField("Id");
         return tbl;
     }
 
@@ -85,6 +86,7 @@ class DetailListTest {
             assertTrue(tblRoot.details().tables().isEmpty());
             assertFalse(tblLines.detailsActive());
             tblLots.addColumn(new DataColumn<>("Id", Integer.class));
+            tblLots.setDetailField("Id");
             tblRoot.details().add(tblLines);
             assertTrue(tblLots.detailsActive());
             tblRoot.details().remove(tblLines);
@@ -171,6 +173,8 @@ class DetailListTest {
                 assertThrows(IllegalStateException.class, () -> tblCopy.setDetailsActive(true));
                 tblCopy.addColumn(new DataColumn<>("Id", Integer.class));
                 tblChild.addColumn(new DataColumn<>("Id", Integer.class));
+                assertThrows(IllegalStateException.class, () -> tblCopy.setDetailsActive(true));
+                tblChild.setDetailField("Id");
                 tblCopy.setDetailsActive(true);
                 assertTrue(tblChild.detailsActive());
             }

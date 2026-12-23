@@ -318,6 +318,92 @@ class MemTableFilterTest {
             }
         }
     }
+    //  ● Explicit detail mappings
+    /** Reversed identifiers expose accidental matching by Id or the table key. */
+    @Test
+    void requiresAnExplicitDetailFieldEvenForAOneToOneKey() {
+        try (var tblRoot = new MemTable("Orders"); var tblDetail = new MemTable("OrderInfo")) {
+            tblRoot.addColumn(new DataColumn<>("Id", Integer.class));
+            tblDetail.addColumn(new DataColumn<>("OrderId", Integer.class));
+            tblDetail.addColumn(new DataColumn<>("Id", Integer.class));
+            var parent = tblRoot.loadRow(1);
+            tblRoot.loadRow(2);
+            var child = tblDetail.loadRow(1, 2);
+            var other = tblDetail.loadRow(2, 1);
+            tblDetail.setKeyField("OrderId");
+            tblRoot.addDetail(tblDetail);
+            assertEquals("Id", tblDetail.masterField());
+            assertEquals("", tblDetail.detailField());
+            assertTrue(tblDetail.detailFields().isEmpty());
+            assertThrows(IllegalStateException.class, () -> tblRoot.setDetailsActive(true));
+            assertFalse(tblRoot.detailsActive());
+            assertThrows(IllegalStateException.class, () -> tblDetail.getChildRows(parent));
+            assertThrows(IllegalStateException.class, () -> tblRoot.deleteDetailRows(parent));
+            assertFalse(tblRoot.hasChangesAll());
+            tblDetail.setDetailField("OrderId");
+            tblRoot.setDetailsActive(true);
+            assertEquals(List.of(child), tblDetail.dataView().rows());
+            assertEquals(List.of(child), tblDetail.getChildRows(parent));
+            tblRoot.deleteDetailRows(parent);
+            assertEquals(List.of(other), tblDetail.rows());
+            assertEquals(List.of(child), tblDetail.deletedRows());
+        }
+    }
+    /** A staged or copied relation never borrows a missing component from a composite key. */
+    @Test
+    void copiesIncompleteAndExplicitCompositeMappings() {
+        try (var tblRoot = new MemTable("Orders"); var tblDetail = new MemTable("Lines");
+             var tblCopy = new MemTable()) {
+            tblRoot.addDetail(tblDetail);
+            for (var tbl : List.of(tblRoot, tblDetail)) {
+                tbl.addColumn(new DataColumn<>("Id", Integer.class));
+                tbl.addColumn(new DataColumn<>("Zone", Integer.class));
+            }
+            tblDetail.setKeyFields(List.of("Id", "Zone"));
+            tblDetail.setMasterFields(List.of("Id", "Zone"));
+            tblCopy.copyFrom(tblRoot);
+            assertTrue(tblCopy.details().get(0).detailFields().isEmpty());
+            assertThrows(IllegalStateException.class, () -> tblCopy.setDetailsActive(true));
+            tblDetail.setDetailField("Id");
+            assertEquals(List.of("Id"), tblDetail.detailFields());
+            assertThrows(IllegalStateException.class, tblDetail::validateRelationSchema);
+            tblDetail.setDetailFields(List.of("Id", " "));
+            assertThrows(IllegalStateException.class, tblDetail::validateRelationSchema);
+            tblDetail.setDetailFields(List.of("Id", "Zone"));
+            tblCopy.copyFrom(tblRoot);
+            tblDetail.setDetailFields(null);
+            assertTrue(tblDetail.detailFields().isEmpty());
+            assertEquals(List.of("Id", "Zone"), tblCopy.details().get(0).detailFields());
+            tblCopy.setDetailsActive(true);
+        }
+    }
+    /** A missing relation under an empty or unmatched sibling blocks deletion of the first child. */
+    @Test
+    void validatesUnvisitedBranchesBeforeDeletingAnyRow() {
+        try (var tblRoot = new MemTable(); var tblFirst = new MemTable();
+             var tblSecond = new MemTable(); var tblLeaf = new MemTable()) {
+            for (var tbl : List.of(tblRoot, tblFirst, tblSecond, tblLeaf)) {
+                tbl.addColumn(new DataColumn<>("Id", Integer.class));
+            }
+            var parent = tblRoot.loadRow(1);
+            var child = tblFirst.loadRow(1);
+            tblFirst.setDetailField("Id");
+            tblSecond.setDetailField("Id");
+            tblRoot.addDetail(tblFirst);
+            tblRoot.addDetail(tblSecond);
+            tblSecond.addDetail(tblLeaf);
+            assertThrows(IllegalStateException.class, () -> tblRoot.deleteDetailRows(parent));
+            tblSecond.loadRow(2);
+            assertThrows(IllegalStateException.class, () -> tblRoot.deleteDetailRows(parent));
+            assertFalse(tblRoot.hasChangesAll());
+            assertEquals(List.of(child), tblFirst.rows());
+            tblLeaf.setDetailField("Id");
+            tblRoot.deleteDetailRows(parent);
+            assertEquals(List.of(child), tblFirst.deletedRows());
+            assertEquals(1, tblSecond.rowCount());
+        }
+    }
+
     /** The caller must supply an active row from the actual parent, even for an inactive relation. */
     @Test
     void rejectsUnrelatedOrInactiveMasters() {
@@ -328,6 +414,7 @@ class MemTableFilterTest {
             var parent = tblMaster.loadRow(1);
             var child = tblDetail.loadRow(1);
             var foreign = tblOther.loadRow(1);
+            tblDetail.setDetailField("Id");
             assertThrows(IllegalStateException.class, () -> tblDetail.getChildRows(parent));
             tblMaster.details().add(tblDetail);
             tblDetail.setUserRowFilter("FALSE");
@@ -348,6 +435,7 @@ class MemTableFilterTest {
             var other = tblMaster.loadRow(2);
             tblDetail.loadRow(1);
             var child = tblDetail.loadRow(2);
+            tblDetail.setDetailField("Id");
             tblMaster.details().add(tblDetail);
             tblMaster.setDetailsActive(true);
             tblDetail.setUserRowFilter("Id > 0");

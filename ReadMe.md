@@ -118,13 +118,21 @@ registration order. `removeDetail(tblContacts)` throws if the table is
 not a direct detail. `details().clear()` disconnects direct details in
 reverse order and preserves their rows and subtrees.
 
+The key and master fields default to `Id`. Each detail must explicitly
+declare its child fields, even when the child column is also named `Id`.
+Use `setDetailFields(...)` for a composite mapping, in master field order.
+For a single pair, `details().add(tblContacts, colId, colCustomerId)`
+also supplies the mapping. A detail `TableDef` requires a `detailField`.
+An unassigned `DetailField` in a JSON table defaults to an empty string.
+
 Named relations can be registered before the columns exist. The first
 activation checks every mapping in the subtree before applying filters.
 Adding a branch to an active master checks the branch immediately.
 Call `tblContacts.validateRelationSchema()` to check a single attached
 detail before activation.
 New detail rows and explicit child lookups still use the key mapping
-when filtering is inactive.
+when filtering is inactive. Before removing any row, `deleteDetailRows()`
+checks all descendant mappings, including branches without matching rows.
 
 Each `setDetailsActive(true)` requires a matching `setDetailsActive(false)`.
 The first activation acquires one level on each direct detail. The last

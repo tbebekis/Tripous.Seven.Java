@@ -247,9 +247,10 @@ public class DataModule implements IDataModule, AutoCloseable {
     private static void selectPacketRow(MemTable tbl, DataRow row) {
         var tblMaster = tbl.master();
         if (tblMaster != null) {
+            var relation = tbl.relationColumns();
             var parent = packetParent(tblMaster, candidate -> {
-                for (int i = 0; i < tbl.masterFields().size(); i++) {
-                    if (!Objects.equals(candidate.get(tbl.masterFields().get(i)), row.get(tbl.detailFields().get(i)))) {
+                for (int i = 0; i < relation.parent().size(); i++) {
+                    if (!Objects.equals(candidate.get(relation.parent().get(i)), row.get(relation.child().get(i)))) {
                         return false;
                     }
                 }

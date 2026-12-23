@@ -2,7 +2,7 @@
   "Name": "Items",
   "KeyField": "Id",
   "MasterField": "Id",
-  "DetailField": "Id",
+  "DetailField": "",
   "MasterTableName": "",
   "AutoGenerateGuidKeys": true,
   "IsOneToOne": false,
