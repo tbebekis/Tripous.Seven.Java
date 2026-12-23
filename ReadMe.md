@@ -2712,6 +2712,27 @@ user closure and stop at the first veto. Earlier closures remain effective.
 `workspace.closeForm("Tools")` requests programmatic closure even for a
 protected tab. The form can still veto the request.
 
+### Displaying a command sidebar
+
+Use a separate `AppFormPagerHandler` for the sidebar. Supply the definitions
+and two callbacks from the host. For example, with a registered `edit`
+command and the current `UserContext` in `user`, the host can open the tree as follows.
+
+```java
+var group = commands.createGroup("Sales", "Sales", CommandPlace.TreeView, user, edit);
+var request = CommandTreeViewForm.createFormContext(List.of(group),
+        name -> commands.canExecute(name, user),
+        name -> commands.executeAsync(name, user));
+sidebar.showAppForm(request);
+```
+
+The Commands tab stays open until the host closes it. Expand and Collapse
+apply to all folders. Double-click a command or select it and press Execute.
+Both actions check availability by name immediately before dispatch.
+The host supplies the visible hierarchy and handles execution. The tree
+does not wait for completion on the UI thread. Asynchronous failures reach
+the JavaFX application thread's uncaught exception handler.
+
 ### Desktop grid column definitions
 
 Use `GridColumnDef.from(col)` to describe a source column or
