@@ -435,6 +435,17 @@ or `addLookupListModuleWithCodeAndIsActive()`. Their `addOrUpdate` variants
 append missing fields and only rewrite the unchanged default query when
 the table name changes. These operations configure descriptors in memory.
 
+## Reading Boolean values from JSON
+
+Use JSON `true` and `false` for Java `boolean` properties. A boxed
+`Boolean` also accepts `null`. Both types reject numbers and quoted
+values, including `0`, `1` and `"true"`. The same rules apply when
+populating an existing object or reading array elements.
+
+Integer-backed database flags keep their integer representation.
+`Sys.toBoolean()` interprets null and zero as false and nonzero integers
+as true.
+
 ## Reading enum values from JSON
 
 An ordinary enum with a public instance method `int value()` accepts its

@@ -53,6 +53,11 @@ public final class JsonEngine {
                 .disable(EnumFeature.WRITE_ENUMS_USING_TO_STRING, EnumFeature.READ_ENUMS_USING_TO_STRING)
                 .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, DeserializationFeature.ACCEPT_FLOAT_AS_INT)
                 .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                .withCoercionConfig(LogicalType.Boolean, c -> c
+                        .setCoercion(CoercionInputShape.Integer, CoercionAction.Fail)
+                        .setCoercion(CoercionInputShape.Float, CoercionAction.Fail)
+                        .setCoercion(CoercionInputShape.String, CoercionAction.Fail)
+                        .setCoercion(CoercionInputShape.EmptyString, CoercionAction.Fail))
                 .configure(MapperFeature.ACCEPT_CASE_INSENSITIVE_PROPERTIES, options.caseInsensitiveProperties())
                 .configure(JsonReadFeature.ALLOW_JAVA_COMMENTS, options.allowComments())
                 .configure(JsonReadFeature.ALLOW_TRAILING_COMMA, options.allowTrailingCommas())
