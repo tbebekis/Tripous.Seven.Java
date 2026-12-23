@@ -23,7 +23,10 @@ public final class RemOp {
     /** Publishes the complete built-in set once. A failed attempt leaves the registry unchanged. */
     public static synchronized void initialize() {
         if (!initialized) {
-            RemoteOperations.registerAll(List.of(Ping.class));
+            RemoteOperations.registerAll(List.of(Ping.class, DataModuleInitialize.class,
+                    DataModuleInsert.class, DataModuleGetRowDefaults.class, DataModuleEdit.class,
+                    DataModuleGetFactBoxes.class, DataModuleDelete.class, DataModuleSelectList.class,
+                    DataModuleCommit.class));
             initialized = true;
         }
     }

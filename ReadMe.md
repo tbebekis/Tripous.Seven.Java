@@ -1211,6 +1211,33 @@ Each call validates the request GUID and runs a new instance synchronously.
 Reusing a GUID executes the operation again. Check `reply.isSuccess()` and
 handle technical errors in the host before exposing messages to clients.
 
+### Remote DataModule operations
+
+Each operation requires `ModuleName`. The dispatcher supplies the host context
+to a fresh module created through `DataRegistry`. The module is closed after
+the operation captures its results. Pass the current item tree in `DataModule`
+or its alias `Packet` when the operation needs a working copy.
+
+| Operation | Additional parameters | Named results on success |
+|---|---|---|
+| `DataModule.Initialize` | None | `DataModule` |
+| `DataModule.Insert` | None | `DataModule` |
+| `DataModule.Edit` | `Id` | `DataModule` |
+| `DataModule.GetRowDefaults` | `DataModule`, `TableName`, `ParentId` for details | `Table` |
+| `DataModule.GetFactBoxes` | `KeyValue` with fallback to `Id` | `FactBoxes`, `FactBoxCount` |
+| `DataModule.SelectList` | Optional `SelectName` and `Filters` | `Table`, `SelectName` |
+| `DataModule.Commit` | `DataModule` | `DataModule`, `Id` when available |
+| `DataModule.Delete` | `Id`, `ExpectedRowVersion` when required or requested | `Success` |
+
+Module handlers include `TableSetResultStatus`, which is null when no table set
+outcome is available. A failed operation can still return a saved `Id` with
+`Success` or `AfterCommitFailed` as its table set status. Verify the outcome
+before retrying a save.
+
+For versioned deletes send the version read with the selected row. Explicit
+null, blank and malformed versions are rejected. A stale version fails with
+`RowVersionConflict`. Deleting an already absent item succeeds with `NotFound`.
+
 ## Restoring rows from a JSON packet
 
 Prepare the destination schema first. The destination column order and types
