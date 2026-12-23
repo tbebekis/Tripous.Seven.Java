@@ -133,6 +133,44 @@ class CommandDefTest {
         assertEquals(EnumSet.of(UserLevel.Admin, UserLevel.Service), child.securityLevel());
         assertEquals(Json.deserialize(text, Map.class), Json.deserialize(Json.serialize(def), Map.class));
     }
+    /** Explicit null cannot remove an access requirement or placement, even on a child. */
+    @Test
+    void rejectsNullFlags() {
+        for (String name : List.of("SecurityLevel", "PlaceIn")) {
+            String text = "{\"Name\":\"Open\",\"" + name + "\":null}";
+            assertThrows(RuntimeException.class, () -> Json.deserialize(text, CommandDef.class));
+            String group = "{\"Name\":\"Sales\",\"Children\":[" + text + "]}";
+            assertThrows(RuntimeException.class, () -> Json.deserialize(group, CommandDef.class));
+        }
+    }
+    /** Rejects null before any existing values can be reset, including an omitted security level. */
+    @Test
+    void rejectsNullBeforePopulation() {
+        for (String name : List.of("SecurityLevel", "PlaceIn")) {
+            var def = new CommandDef().setSecurityLevel(UserLevel.Admin).setPlaceIn(CommandPlace.Menu);
+            def.setName("Original");
+            String text = "{\"Name\":\"Open\",\"DisplayMode\":\"Dialog\",\"" + name + "\":null}";
+            assertThrows(RuntimeException.class, () -> Json.populateObject(def, text));
+            assertEquals("Original", def.name());
+            assertEquals(EnumSet.of(UserLevel.Admin), def.securityLevel());
+            assertEquals(EnumSet.of(CommandPlace.Menu), def.placeIn());
+            assertEquals(CommandDisplayMode.TabPage, def.displayMode());
+        }
+    }
+    /** Omitted flags default to None on both creation and replacement. */
+    @Test
+    void omittedFlagsUseDefaults() {
+        String text = "{\"Name\":\"Open\"}";
+        var existing = new CommandDef().setDisplayMode(CommandDisplayMode.Dialog)
+                .setSecurityLevel(UserLevel.Admin).setPlaceIn(CommandPlace.Menu);
+        Json.populateObject(existing, text);
+        for (var def : List.of(existing, Json.deserialize(text, CommandDef.class))) {
+            def.checkDescriptor();
+            assertTrue(def.securityLevel().isEmpty());
+            assertTrue(def.placeIn().isEmpty());
+            assertEquals(CommandDisplayMode.TabPage, def.displayMode());
+        }
+    }
     /** Rejects unknown names without partially applying a flag list. */
     @Test
     void rejectsUnknownFlags() {

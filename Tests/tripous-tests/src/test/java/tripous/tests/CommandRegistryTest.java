@@ -173,6 +173,19 @@ class CommandRegistryTest {
     }
 
     //  ● Groups
+    /** An empty group needs no user context. Filtering any supplied definition still requires one. */
+    @Test
+    void emptyGroupWithoutContext() {
+        var registry = new CommandRegistry();
+        var group = registry.createGroup("Main", "Actions", CommandPlace.Menu, null);
+        assertEquals("Main", group.name());
+        assertEquals("Actions", group.titleKey());
+        assertEquals(EnumSet.of(CommandPlace.Menu), group.placeIn());
+        assertTrue(group.children().isEmpty());
+        assertNull(registry.find("Main"));
+        assertThrows(NullPointerException.class, () ->
+                registry.createGroup("Main", "Actions", CommandPlace.Menu, null, definition("Open")));
+    }
     /** Groups preserve caller order and include unavailable actions if the registered command grants access. */
     @Test
     void groupsByAccessOnly() {

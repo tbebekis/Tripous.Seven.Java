@@ -8,6 +8,8 @@
 
 package tripous;
 
+import tripous.internal.json.JsonDefaultText;
+
 import java.util.EnumSet;
 import java.util.Objects;
 import java.util.StringJoiner;
@@ -35,14 +37,15 @@ public class CommandDef extends BaseDef {
     }
     /** Resolves all names before replacing a flag set. */
     private static <T extends Enum<T>> EnumSet<T> parseFlags(Class<T> type, String value) {
+        if (value == null) {
+            throw new IllegalArgumentException(type.getSimpleName() + " flags cannot be null.");
+        }
         var flags = EnumSet.noneOf(type);
-        if (value != null) {
-            var known = EnumSet.allOf(type);
-            for (String part : value.split(",", -1)) {
-                String name = part.strip();
-                flags.add(known.stream().filter(flag -> flag.name().equalsIgnoreCase(name))
-                        .findFirst().orElseThrow(() -> new IllegalArgumentException("Unknown " + type.getSimpleName() + ": " + name)));
-            }
+        var known = EnumSet.allOf(type);
+        for (String part : value.split(",", -1)) {
+            String name = part.strip();
+            flags.add(known.stream().filter(flag -> flag.name().equalsIgnoreCase(name))
+                    .findFirst().orElseThrow(() -> new IllegalArgumentException("Unknown " + type.getSimpleName() + ": " + name)));
         }
         return flags;
     }
@@ -123,6 +126,7 @@ public class CommandDef extends BaseDef {
         return displayMode;
     }
     /** Sets how the target form opens. */
+    @JsonDefaultText("TabPage")
     public CommandDef setDisplayMode(CommandDisplayMode value) {
         Objects.requireNonNull(value, "displayMode");
         if (displayMode != value) {
@@ -202,6 +206,7 @@ public class CommandDef extends BaseDef {
         return flagNames(securityLevel);
     }
     /** Reads the required levels from C# flag names. */
+    @JsonDefaultText("None")
     public void setJsonSecurityLevel(String value) {
         setSecurityLevel(parseFlags(UserLevel.class, value));
     }
@@ -232,6 +237,7 @@ public class CommandDef extends BaseDef {
         return flagNames(placeIn);
     }
     /** Reads the placements from C# flag names. */
+    @JsonDefaultText("None")
     public void setJsonPlaceIn(String value) {
         setPlaceIn(parseFlags(CommandPlace.class, value));
     }

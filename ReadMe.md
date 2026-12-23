@@ -459,7 +459,10 @@ and availability when executing an action.
 
 The default display mode is `TabPage`. Use `CommandDisplayMode.Dialog`
 for a modal form. JSON stores placement and security flags as comma-separated
-names and uses `None` for an empty set.
+names and uses `None` for an empty set. Omitted `SecurityLevel` and
+`PlaceIn` default to `None`. An explicit null for either property is invalid.
+When populating an existing command, both null checks run before any
+updates are applied.
 
 ### Binding a command to a host
 

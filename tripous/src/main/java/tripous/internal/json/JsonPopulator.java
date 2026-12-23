@@ -14,6 +14,7 @@ import tripous.DefList;
 import tripous.IDef;
 
 import java.lang.reflect.Array;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
@@ -36,6 +37,21 @@ final class JsonPopulator {
             return type instanceof Class<?> c && c.isPrimitive() ? Array.get(Array.newInstance(c, 1), 0) : null;
         }
         return mapper.treeToValue(node, mapper.constructType(type));
+    }
+    /** Distinguishes omitted non-null properties from explicit null before applying any updates. */
+    private Object setterValue(String name, Method method) {
+        var type = method.getGenericParameterTypes()[0];
+        var defaultText = method.getAnnotation(JsonDefaultText.class);
+        if (defaultText != null) {
+            var node = values.get(name);
+            if (node == null) {
+                return mapper.convertValue(defaultText.value(), mapper.constructType(type));
+            }
+            if (node.isNull()) {
+                throw new IllegalArgumentException(name + " cannot be null.");
+            }
+        }
+        return convert(name, type);
     }
     /** Converts all elements before refilling the original list under its own duplicate policy. */
     private <T extends IDef> void stageDescriptors(DefList<T> target, JsonNode node) {
@@ -90,7 +106,7 @@ final class JsonPopulator {
                 continue;
             }
             if (TripousNames.isSetter(method)) {
-                Object value = convert(name, method.getGenericParameterTypes()[0]);
+                Object value = setterValue(name, method);
                 updates.add(() -> method.invoke(target, value));
             } else if (method.getParameterCount() == 0 && TripousNames.counterpart(method) == null) {
                 Class<?> result = method.getReturnType();

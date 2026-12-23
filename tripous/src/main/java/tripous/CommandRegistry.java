@@ -121,14 +121,14 @@ public class CommandRegistry {
     }
     /**
      * Includes supplied definitions in order when their registered commands grant access.
+     * A context is required only when definitions are supplied.
      * The group remains unregistered. Recreate it when the current user changes.
      */
     public CommandDef createGroup(String name, String title, EnumSet<CommandPlace> placeIn, UserContext context,
                                   CommandDef... definitions) {
-        var user = context.currentUser();
         var group = createDefinition(name, title, null, placeIn);
         for (var definition : definitions) {
-            if (canAccess(definition.name(), user)) {
+            if (canAccess(definition.name(), context.currentUser())) {
                 group.children().add(definition);
             }
         }
