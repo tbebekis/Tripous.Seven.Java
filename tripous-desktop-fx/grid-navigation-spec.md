@@ -1,5 +1,9 @@
 # Grid Navigation Specification
 
+This document specifies the agreed behavior for standalone and bound detail
+grids under D-0011. See the [Java implementation status](../ReadMe.md#editable-tableview-binding)
+for differences in the current release.
+
 A bound JavaFX `TableView` uses cell selection. Both manually configured and
 automatically generated columns participate in navigation. Hidden columns are
 skipped. Read-only cells can be selected and receive keyboard focus, and they
@@ -17,19 +21,45 @@ stay out of edit mode. Only `GridBinder.bindEditableGrid` generates writable col
 
 | Key | Outside edit mode | In the Tripous text editor |
 | --- | --- | --- |
-| `Tab` / `Shift+Tab` | Select the next or previous visible cell in the row, including read-only cells | Commit the draft, then move in the same direction |
+| `Tab` / `Shift+Tab` | Select the next or previous editable cell in display order | Attempt to commit, then follow the same traversal on success |
 | `Left` / `Right` | Move within the current row | Move the text caret |
 | `Home` / `End` | Select the first or last visible column | Use the editor's native handling |
 | `Up` / `Down` | Move between rows and keep the column | Use the editor's native handling |
 | `Enter` | Open the editor if allowed | Commit and keep the edited cell selected |
 | `Escape` | Use the grid's normal handling | Discard the draft and keep the edited cell selected |
 
-Arrow navigation establishes a current cell if none exists. Horizontal
-navigation stops at the first and last visible columns, and vertical navigation
-stops at the first and last rows. Tab stays in the grid at both ends of a row.
+Arrow navigation establishes a current cell if none exists. Left and Right
+stay in the current row. Up and Down stop at the first and last visible rows.
+
+## Tab traversal and focus
+
+- Skip hidden and read-only columns. From a read-only cell, search from
+  its actual position in the requested direction.
+- At the last editable cell of a row, Tab moves to the first editable cell
+  of the next visible data row. Shift+Tab from the first editable cell
+  moves to the last editable cell of the previous visible data row.
+- At the last editable cell of the entire grid, Tab moves focus to the
+  next control in the form's tab order. At the first editable cell,
+  Shift+Tab moves focus to the previous control. Neither direction wraps.
+- With an editor open at either outer boundary, the first outward keypress
+  commits a valid draft once, closes the editor and keeps that cell focused.
+  A second press in the same direction leaves the grid.
 
 When a commit reorders the view, selection follows the edited row by identity.
 If filtering removes that row, selection follows the data view's current row.
+
+## Failed conversion and rejected edits
+
+- If numeric conversion fails because of invalid syntax, overflow or a
+  disallowed blank, show an error and keep the draft focused in the same
+  cell. Tab, Shift+Tab and Enter leave the stored value unchanged, including
+  at the outer boundaries.
+- After conversion, run each applicable validation stage at most once per
+  attempt. Stop at the first rejection, mark the editor and display the
+  supplied error message. Preserve the draft, focus and stored value.
+  Block navigation, clicks on other cells or controls and focus transfers.
+- A successful retry clears the error and resumes normal navigation.
+  Escape restores the original display without another validation attempt.
 
 ## Responsibilities
 
@@ -64,7 +94,7 @@ in-place text field and the supplied application locale. Numeric input uses
 the locale's decimal separator. Dates use the locale's short date order
 and the same partial date completion as the form's date picker.
 
-Enter and Tab apply valid values. Blank input clears the value. Invalid
+Enter and Tab apply valid values. Blank input clears a value only when allowed. Invalid
 input keeps the editor open with its text selected for correction. A red
 border and a message below the cell explain the expected input. The feedback
 clears when the draft changes or the edit ends. Escape discards the draft.
@@ -77,9 +107,10 @@ a blank cell. A primary click or Space toggles the value directly when
 the grid and column are editable. A null value toggles to true. The cell
 stays out of edit mode and takes part in normal grid navigation.
 
-Text-based cell editors commit valid input when they lose focus. Clicking
-another cell posts the edit before moving the selection. Manual editors discard
-invalid input on focus loss. Generated editors retain it for correction.
+## Focus changes
+
+Text-based editors attempt to commit before focus moves to another cell
+or control. The conversion and validation rules above apply to this attempt.
 
 ## Pending edits in generated grids
 

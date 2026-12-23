@@ -2712,9 +2712,16 @@ Before saving, call `binder.applyPendingEdits()` and stop if it returns
 not save the row to the database. Call `binder.cancelPendingEdits()` to
 discard only the active draft. Earlier changes remain in the row.
 
-Tab and Shift+Tab move within the row, including visible read-only cells.
 Home and End select the first and last visible columns outside edit mode.
-See the [grid navigation specification](tripous-desktop-fx/grid-navigation-spec.md).
+
+**Java implementation status.** Tab and Shift+Tab currently stay in the
+row, include visible read-only cells and stop at the outer columns.
+The [grid navigation specification](tripous-desktop-fx/grid-navigation-spec.md)
+requires traversal across visible rows between editable cells and focus
+transfer at the grid boundaries. These changes are pending in Java.
+Focus protection on rejection is also pending. Generated text editors can
+retain a draft while focus moves elsewhere, and manual text editors can
+discard invalid input on focus loss.
 
 ## JavaFX field bindings
 
