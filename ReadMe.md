@@ -579,6 +579,24 @@ Rebuild the group when the user changes. Use `canExecute()` separately
 to update the enabled state. Removing a binding leaves an invocation
 already inside its handler free to finish.
 
+## Opening common icons
+
+`TripousImages.open(fileName)` opens a fresh `InputStream` for a PNG in
+the core JAR. Use the exact file name, including case and the `.png`
+extension. Missing files and names containing path separators return
+null. The caller closes the stream.
+
+```java
+try (var icon = TripousImages.open("accept.png")) {
+    if (icon != null) {
+        icon.transferTo(output);
+    }
+}
+```
+
+The [shared icons](tripous/src/main/resources/tripous/images/) are
+available to desktop and web applications without a UI toolkit dependency.
+
 ## Broadcasting application events
 
 Use `Broadcaster` to notify interested objects without keeping direct
