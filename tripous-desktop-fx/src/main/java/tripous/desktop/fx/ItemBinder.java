@@ -1,0 +1,136 @@
+/*
+ * Tripous.Seven
+ * Copyright (c) 2026 Theodoros Bebekis
+ *
+ * SPDX-License-Identifier: MIT
+ * See LICENSE for details.
+ */
+
+package tripous.desktop.fx;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.function.Supplier;
+
+import javafx.scene.control.CheckBox;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.DatePicker;
+import javafx.scene.control.ListView;
+import javafx.scene.control.TextArea;
+import javafx.scene.control.TextField;
+import tripous.data.DataColumn;
+import tripous.data.DataRow;
+import tripous.data.DataView;
+
+/** Owns the field bindings for one item view on the JavaFX application thread. */
+public final class ItemBinder implements AutoCloseable {
+    private final DataView DS;
+    private final List<FieldBinding<?>> fields = new ArrayList<>();
+    private final List<Binding> bindings = Collections.unmodifiableList(fields);
+    private boolean closed;
+
+    //  ● Private methods
+    /** Rejects operations after the form has released this binder. */
+    private void checkOpen() {
+        if (closed) {
+            throw new IllegalStateException("ItemBinder is closed.");
+        }
+    }
+    /** Checks the lifetime before the factory installs any listeners. */
+    private Binding bindField(Supplier<Binding> factory) {
+        checkOpen();
+        FieldBinding<?> field = (FieldBinding<?>) factory.get();
+        field.onClose(() -> fields.remove(field));
+        fields.add(field);
+        return field;
+    }
+
+    //  ● Construction
+    /** Uses the supplied view for the lifetime of this binder. */
+    public ItemBinder(DataView ds) {
+        DS = Objects.requireNonNull(ds, "data source");
+    }
+
+    //  ● Properties
+    /** Returns the shared view without transferring ownership. */
+    public DataView dataSource() {
+        return DS;
+    }
+    /** Returns the current row or null when the view has no current row. */
+    public DataRow currentRow() {
+        return DS.current();
+    }
+    /** Returns a live, read-only view of the open field bindings in registration order. */
+    public List<Binding> bindings() {
+        return bindings;
+    }
+
+    //  ● Field binding
+    /** Binds a single-line text editor. */
+    public Binding bind(TextField edt, DataColumn<String> col) {
+        return bindField(() -> Binder.bind(edt, DS, col));
+    }
+    /** Binds a numeric editor using the application locale. */
+    public <T extends Number> Binding bindNumber(TextField edt, DataColumn<T> col, Locale locale) {
+        return bindField(() -> Binder.bindNumber(edt, DS, col, locale));
+    }
+    /** Binds a multiline text editor. */
+    public Binding bind(TextArea edt, DataColumn<String> col) {
+        return bindField(() -> Binder.bind(edt, DS, col));
+    }
+    /** Binds a boolean check box. */
+    public Binding bind(CheckBox ch, DataColumn<Boolean> col) {
+        return bindField(() -> Binder.bind(ch, DS, col));
+    }
+    /** Binds a date picker. */
+    public Binding bind(DatePicker picker, DataColumn<LocalDate> col) {
+        return bindField(() -> Binder.bind(picker, DS, col));
+    }
+    /** Binds a combo box that stores the selected lookup key. */
+    public <T> Binding bind(ComboBox<DataRow> cbo, DataColumn<T> col, DataView dsChoices,
+                            DataColumn<T> colValue, DataColumn<String> colDisplay) {
+        return bindField(() -> Binder.bind(cbo, DS, col, dsChoices, colValue, colDisplay));
+    }
+    /** Binds a list that stores the selected lookup key. */
+    public <T> Binding bind(ListView<DataRow> lbo, DataColumn<T> col, DataView dsChoices,
+                            DataColumn<T> colValue, DataColumn<String> colDisplay) {
+        return bindField(() -> Binder.bind(lbo, DS, col, dsChoices, colValue, colDisplay));
+    }
+
+    //  ● Synchronization
+    /** Reloads every editor from the current row, discarding unposted input. */
+    public void refresh() {
+        checkOpen();
+        for (var field : List.copyOf(fields)) {
+            field.refresh();
+        }
+    }
+    /** Stops at the first invalid editor, preserving its input and any earlier successful edits. */
+    public boolean applyPendingEdits() {
+        checkOpen();
+        for (var field : List.copyOf(fields)) {
+            if (!field.postBeforeNavigation()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    //  ● Lifecycle
+    /** Disconnects all fields without posting edits. The binder can be reused while open. */
+    public void clear() {
+        for (var field : List.copyOf(fields)) {
+            field.close();
+        }
+    }
+    /** Permanently releases the bindings and leaves the view open. */
+    @Override
+    public void close() {
+        closed = true;
+        clear();
+    }
+}

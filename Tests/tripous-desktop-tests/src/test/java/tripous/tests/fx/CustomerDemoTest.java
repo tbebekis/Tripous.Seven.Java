@@ -10,14 +10,6 @@ package tripous.tests.fx;
 
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.Callable;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.FutureTask;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
-import java.util.function.BooleanSupplier;
-import javafx.animation.AnimationTimer;
-import javafx.application.Platform;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
@@ -25,8 +17,6 @@ import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import tripous.data.DataColumn;
 import tripous.data.DataRow;
@@ -41,39 +31,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Exercises the customer and contact grids through the live JavaFX demo. */
-class CustomerDemoTest {
+class CustomerDemoTest extends FxTest {
     //  ● Private methods
-    /** Runs a step on the JavaFX application thread and propagates its result. */
-    private static <T> T onFx(Callable<T> action) throws Exception {
-        var task = new FutureTask<>(action);
-        Platform.runLater(task);
-        return task.get(10, TimeUnit.SECONDS);
-    }
-    /** Waits for a UI condition on a JavaFX pulse. */
-    private static void awaitFx(BooleanSupplier condition, String description) throws Exception {
-        var ready = new CountDownLatch(1);
-        var timer = onFx(() -> {
-            var pulse = new AnimationTimer() {
-                /** Signals when the requested state is visible. */
-                @Override
-                public void handle(long now) {
-                    if (condition.getAsBoolean()) {
-                        stop();
-                        ready.countDown();
-                    }
-                }
-            };
-            pulse.start();
-            return pulse;
-        });
-        if (!ready.await(10, TimeUnit.SECONDS)) {
-            onFx(() -> {
-                timer.stop();
-                return null;
-            });
-            throw new TimeoutException(description);
-        }
-    }
     /** Finds a node by its stable demo ID. */
     private static <T> T control(Parent root, String id, Class<T> type) {
         return type.cast(root.lookup("#" + id));
@@ -82,23 +41,6 @@ class CustomerDemoTest {
     @SuppressWarnings("unchecked")
     private static TableView<DataRow> grid(Parent root, String id) {
         return control(root, id, TableView.class);
-    }
-
-    //  ● JavaFX lifecycle
-    /** Keeps the toolkit running between windows regardless of test order. */
-    @BeforeAll
-    static void startToolkit() throws Exception {
-        var started = new CountDownLatch(1);
-        Platform.startup(() -> {
-            Platform.setImplicitExit(false);
-            started.countDown();
-        });
-        assertTrue(started.await(10, TimeUnit.SECONDS), "JavaFX did not start");
-    }
-    /** Shuts the toolkit down after all windows have closed. */
-    @AfterAll
-    static void stopToolkit() {
-        Platform.exit();
     }
 
     //  ● Calculated fields

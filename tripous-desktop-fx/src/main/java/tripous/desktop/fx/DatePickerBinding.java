@@ -28,6 +28,7 @@ final class DatePickerBinding extends FieldBinding<LocalDate> {
     private final StringConverter<LocalDate> originalConverter;
     private final ChangeListener<LocalDate> valueListener = (observable, previous, value) -> writeValue(value);
     private final EventHandler<KeyEvent> editorHandler = this::editorKeyPressed;
+    private boolean posting;
 
     //  ● Editor handling
     /** Discards pending date text on Escape when the calendar is closed. */
@@ -43,7 +44,7 @@ final class DatePickerBinding extends FieldBinding<LocalDate> {
 
     //  ● Date conversion
     /** Parses partial Tripous dates while retaining the control's display formatter. */
-    private static StringConverter<LocalDate> normalizingConverter(StringConverter<LocalDate> display) {
+    private StringConverter<LocalDate> normalizingConverter(StringConverter<LocalDate> display) {
         return new StringConverter<>() {
             /** Formats the date with the original control converter. */
             @Override
@@ -53,7 +54,15 @@ final class DatePickerBinding extends FieldBinding<LocalDate> {
             /** Completes partial text using the current locale and date. */
             @Override
             public LocalDate fromString(String text) {
-                return DateInput.parse(text, Locale.getDefault(Locale.Category.FORMAT));
+                try {
+                    return DateInput.parse(text, Locale.getDefault(Locale.Category.FORMAT));
+                } catch (DateTimeException exception) {
+                    // DatePicker cancels invalid edits on focus loss before the Save action runs.
+                    if (isManaged() && !posting && !picker.isFocused()) {
+                        return picker.getValue();
+                    }
+                    throw exception;
+                }
             }
         };
     }
@@ -74,23 +83,25 @@ final class DatePickerBinding extends FieldBinding<LocalDate> {
     /** Applies typed date text before a form accepts its result. */
     @Override
     public void applyPendingEdit() {
-        if (picker.isEditable() && !picker.isDisabled()) {
-            try {
-                picker.commitValue();
-            } catch (DateTimeException exception) {
-                picker.cancelEdit();
-            }
+        if (!postBeforeNavigation() && !isManaged()) {
+            picker.cancelEdit();
         }
     }
-
-    /** Posts valid date text and vetoes navigation if validation fails. */
+    /** Validates typed text independently of the automatic focus-loss commit. */
     @Override
     boolean postBeforeNavigation() {
         if (picker.isEditable() && !picker.isDisabled()) {
+            if (isManaged() && Objects.equals(picker.getEditor().getText(),
+                    picker.getConverter().toString(picker.getValue()))) {
+                return true;
+            }
             try {
+                posting = true;
                 picker.commitValue();
             } catch (DateTimeException | IllegalArgumentException exception) {
                 return false;
+            } finally {
+                posting = false;
             }
         }
         return true;

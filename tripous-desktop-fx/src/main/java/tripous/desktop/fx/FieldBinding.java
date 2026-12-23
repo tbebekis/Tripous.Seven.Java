@@ -31,6 +31,7 @@ abstract class FieldBinding<T> extends Binding {
     private T displayedValue;
     private boolean updating;
     private boolean closed;
+    private Runnable onClose;
 
     //  ● Private methods
     /** Updates the control when the current row changes. */
@@ -97,6 +98,15 @@ abstract class FieldBinding<T> extends Binding {
         DS.addDataListener(dataListener);
     }
 
+    /** Registers removal from the owning item binder. */
+    final void onClose(Runnable action) {
+        onClose = action;
+    }
+    /** Reports whether a form will validate pending input before saving. */
+    final boolean isManaged() {
+        return onClose != null;
+    }
+
     //  ● Event handling
     /** Writes a user edit to the current row. */
     final void writeValue(T value) {
@@ -114,6 +124,12 @@ abstract class FieldBinding<T> extends Binding {
     }
 
     //  ● Display
+    /** Reloads the current value even if only the editor contents have changed. */
+    final void refresh() {
+        if (!closed) {
+            refresh(true);
+        }
+    }
     /** Re-renders the current value after a change to the control's choices. */
     final void refreshChoices(Runnable replaceChoices) {
         updateControl(() -> {
@@ -133,6 +149,10 @@ abstract class FieldBinding<T> extends Binding {
             DS.removePositionChangingListener(positionChangingListener);
             DS.removePositionListener(positionListener);
             DS.removeDataListener(dataListener);
+            if (onClose != null) {
+                onClose.run();
+                onClose = null;
+            }
             detachControl();
             control.setDisable(initiallyDisabled);
         }

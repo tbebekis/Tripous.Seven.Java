@@ -2651,13 +2651,29 @@ Click **Delete selected customer** to remove the current customer from the in-me
 
 Click **Revert changes** to undo edits and deletions since the last baseline. Click **Accept changes** to make the current contents the new baseline for this session. Both actions operate in memory.
 
+### Grouping fields with ItemBinder
+
+Create one `ItemBinder` per `DataView` on the JavaFX application thread. The field overloads use the same controls and columns as `Binder`, with the edited view supplied once to the constructor. Keep the binder for the lifetime of the form.
+
+```java
+var binder = new ItemBinder(dsCustomers);
+binder.bind(edtName, colName);
+binder.bindNumber(edtLimit, colLimit, locale);
+binder.bind(picker, colDate);
+```
+
+Before saving, stop if `binder.applyPendingEdits()` returns false. Invalid numbers and dates remain visible for correction even after focus moves to Save. Earlier valid edits remain in the row. Calling `refresh()` explicitly discards pending text and reloads the controls from `currentRow()`. Ordinary row changes and field updates are automatic.
+
+Closing an individual binding removes it from the read-only `bindings()` view. Use `clear()` to disconnect all fields for reuse with the same view. Call `close()` when the form closes and create a new binder when switching views. The form retains ownership of the data source.
+
 ## JavaFX integration tests
 
 From a graphical desktop session, run `mvn -Pjavafx-integration verify` to run
-the standard tests and two JavaFX workflows. The Customer Demo test checks
+the standard tests and JavaFX workflows. The Customer Demo test checks
 customer and contact insertion, posting on focus loss, and reverting changes.
 A second window checks that editing a quantity and reverting the edit update
 the calculated total in both a bound text field and a visible grid cell.
+The ItemBinder tests cover grouped edits, focus changes before Save and listener cleanup.
 The standard `mvn verify` does not require a display.
 
 ## Data module and select view integration tests

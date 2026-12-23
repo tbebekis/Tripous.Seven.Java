@@ -46,6 +46,7 @@ final class TextBinding<T> extends FieldBinding<T> {
             }
         }
     }
+
     //  ● Construction
     /** Installs focus and keyboard handlers for applying edits. */
     TextBinding(TextInputControl edt, DataView ds, DataColumn<T> col,
@@ -63,7 +64,7 @@ final class TextBinding<T> extends FieldBinding<T> {
     /** Writes the editor contents to the bound row when editable. */
     @Override
     public void applyPendingEdit() {
-        if (!postBeforeNavigation()) {
+        if (!postBeforeNavigation() && !isManaged()) {
             edt.setText(displayedText);
         }
     }
