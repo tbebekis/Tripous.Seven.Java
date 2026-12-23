@@ -2610,6 +2610,22 @@ security level are captured when the command is created. The host supplies
 the action. The read-only setting controls presentation. Module permissions
 still apply to data operations.
 
+### Desktop grid column definitions
+
+Use `GridColumnDef.from(col)` to describe a source column or
+`GridColumnDef.from(col, field)` to include the field title, display and
+edit formats, lookup source and read-only flag. Either the column or
+the field can make the result read-only.
+
+An empty display format uses `Types.getDefaultFormat`. Integer columns
+use `0`. Date and date-time columns also use their default format for
+editing. The descriptor stores alignment, sorting, grouping and aggregate
+settings independently of JavaFX controls.
+
+The JSON representation excludes the Java runtime type. After loading a
+definition, use `setDataType(col.type())` to restore type information from
+the source schema. The source null policy is available before that step.
+
 ## JavaFX field bindings
 
 Use the `Binder.bind` overload for the control. Text fields and text areas apply edits when they lose focus. In a bound text area, Shift+Enter inserts a newline. Check boxes update boolean columns when toggled.

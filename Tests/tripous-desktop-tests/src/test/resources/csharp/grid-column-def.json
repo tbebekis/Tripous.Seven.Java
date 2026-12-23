@@ -1,0 +1,16 @@
+{
+  "FieldName": "Amount",
+  "SourceAllowsNull": true,
+  "IsReadOnly": true,
+  "Alignment": "Right",
+  "DisplayFormat": "N3",
+  "EditFormat": "0.000",
+  "VisibleIndex": 2,
+  "GroupIndex": 1,
+  "SortIndex": 0,
+  "SortDirection": "Descending",
+  "Aggregate": "Sum",
+  "LookupSource": "Amounts",
+  "Name": "Amount",
+  "TitleKey": "Net Amount"
+}
