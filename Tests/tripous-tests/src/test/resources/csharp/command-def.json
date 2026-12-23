@@ -1,0 +1,27 @@
+{
+  "Page": "Main",
+  "DisplayMode": "TabPage",
+  "IsSync": false,
+  "IsAsync": false,
+  "IsToggle": false,
+  "SecurityLevel": "None",
+  "Children": [
+    {
+      "ImageFileName": "order.png",
+      "Form": "SalesOrder",
+      "Group": "Orders",
+      "DisplayMode": "Dialog",
+      "IsSync": true,
+      "IsAsync": true,
+      "IsToggle": true,
+      "SecurityLevel": "Admin, Service",
+      "Children": [],
+      "PlaceIn": "None",
+      "Name": "Sales.Order.Open",
+      "TitleKey": "Sales.Order.Open"
+    }
+  ],
+  "PlaceIn": "Menu, TreeView",
+  "Name": "Sales",
+  "TitleKey": "Sales"
+}

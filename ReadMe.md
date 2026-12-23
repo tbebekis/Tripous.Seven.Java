@@ -435,6 +435,32 @@ or `addLookupListModuleWithCodeAndIsActive()`. Their `addOrUpdate` variants
 append missing fields and only rewrite the unchanged default query when
 the table name changes. These operations configure descriptors in memory.
 
+## Declaring application commands
+
+A `CommandDef` describes an action or a group of actions. A host can use
+the same definition in several places. The following group appears in
+both the menu and the navigation tree.
+
+```java
+var sales = new CommandDef();
+sales.setName("Sales");
+sales.setPlaceIn(EnumSet.of(CommandPlace.Menu, CommandPlace.TreeView));
+sales.children().findOrAdd("Sales.Order.Open")
+        .setForm("SalesOrder")
+        .setSecurityLevel(UserLevel.User)
+        .setSync(true);
+sales.checkDescriptor();
+```
+
+`checkDescriptor()` validates the whole tree. `canExecute()` reports whether
+the definition declares synchronous or asynchronous execution. Both modes
+can be enabled. A group can leave both disabled. The host checks access
+and availability when executing an action.
+
+The default display mode is `TabPage`. Use `CommandDisplayMode.Dialog`
+for a modal form. JSON stores placement and security flags as comma-separated
+names and uses `None` for an empty set.
+
 ## Exchanging configuration dialog settings
 
 `ConfigDialogPacket.scopes()` groups editable settings by `ConfigScope`.
