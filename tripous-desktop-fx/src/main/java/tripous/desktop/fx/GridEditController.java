@@ -11,6 +11,7 @@ package tripous.desktop.fx;
 import java.util.List;
 
 import javafx.event.EventHandler;
+import javafx.scene.TraversalDirection;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TablePosition;
@@ -36,7 +37,11 @@ final class GridEditController {
         int col = grid.getVisibleLeafIndex(cell.getTableColumn());
         int direction = event.isShiftDown() ? -1 : 1;
         switch (event.getCode()) {
-            case TAB -> select(grid, row, col < 0 ? 0 : col + direction);
+            case TAB -> {
+                if (!moveTab(grid, row, col, direction)) {
+                    grid.requestFocusTraversal(direction > 0 ? TraversalDirection.NEXT : TraversalDirection.PREVIOUS);
+                }
+            }
             case HOME -> select(grid, row, 0);
             case END -> select(grid, row, grid.getVisibleLeafColumns().size() - 1);
             case LEFT -> select(grid, row, col < 0 ? 0 : col - 1);
@@ -74,6 +79,34 @@ final class GridEditController {
                 && grid.isEditable() && col.isEditable()) {
             grid.edit(cell.getRow(), col);
         }
+    }
+
+    /** Searches visible columns from the actual origin, crossing at most one row boundary. */
+    private static boolean moveTab(TableView<DataRow> grid, int row, int col, int direction) {
+        var columns = grid.getVisibleLeafColumns();
+        int count = grid.getItems().size();
+        if (!grid.isEditable() || count == 0 || columns.isEmpty()) {
+            return false;
+        }
+        if (row < 0 || col < 0) {
+            row = direction > 0 ? 0 : count - 1;
+            col = direction > 0 ? -1 : columns.size();
+        }
+        for (int step = 0; step < columns.size(); step++) {
+            col += direction;
+            if (col < 0 || col >= columns.size()) {
+                row += direction;
+                if (row < 0 || row >= count) {
+                    return false;
+                }
+                col = direction > 0 ? 0 : columns.size() - 1;
+            }
+            if (columns.get(col).isEditable()) {
+                select(grid, row, col);
+                return true;
+            }
+        }
+        return false;
     }
 
     //  ● Construction
@@ -128,7 +161,9 @@ final class GridEditController {
         int columnIndex = grid.getVisibleLeafIndex(col);
         grid.requestFocus();
         if (index >= 0 && columnIndex >= 0) {
-            select(grid, index, columnIndex + direction);
+            if (direction == 0 || !moveTab(grid, index, columnIndex, direction)) {
+                select(grid, index, columnIndex);
+            }
         }
     }
 

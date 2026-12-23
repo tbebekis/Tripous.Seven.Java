@@ -22,6 +22,7 @@ import javafx.beans.value.ChangeListener;
 import javafx.collections.FXCollections;
 import javafx.event.EventHandler;
 import javafx.scene.Node;
+import javafx.scene.Scene;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
@@ -41,7 +42,9 @@ final class GridBinding extends Binding {
     private final GridBinder binder;
     private final Callback<TableView<DataRow>, Boolean> previousSortPolicy;
     private final Callback<TableView<DataRow>, Boolean> sortPolicy = this::sort;
-    private final EventHandler<MouseEvent> mousePressed = this::focusBeforeSelection;
+    private final EventHandler<MouseEvent> mouseHandler = this::guardEdit;
+    private final EventHandler<MouseEvent> gridPressed = this::focusBeforeSelection;
+    private final ChangeListener<Scene> sceneListener = (sender, previous, current) -> changeScene(previous, current);
     private final Predicate<DataView.PositionChangedArgs> positionChangingListener = args -> postActiveEditor();
     private final Predicate<Comparator<DataRow>> sortChangingListener = order -> postActiveEditor();
     private final Runnable dataListener = this::refresh;
@@ -51,34 +54,75 @@ final class GridBinding extends Binding {
     private boolean refreshing;
     private boolean closed;
     private boolean transferringFocus;
+    private boolean blockedClick;
 
     //  ● Private methods
-    /** Lets the previous editor post before the pressed cell changes the selection. */
-    private void focusBeforeSelection(MouseEvent event) {
-        if (event.getButton() != MouseButton.PRIMARY || (grid.isFocused() && grid.getEditingCell() == null)
-                || !(event.getTarget() instanceof Node target)) {
+    /** Watches outside clicks only while the grid belongs to this scene. */
+    private void changeScene(Scene previous, Scene current) {
+        blockedClick = false;
+        if (previous != null) {
+            previous.removeEventFilter(MouseEvent.MOUSE_PRESSED, mouseHandler);
+            previous.removeEventFilter(MouseEvent.MOUSE_RELEASED, mouseHandler);
+            previous.removeEventFilter(MouseEvent.MOUSE_CLICKED, mouseHandler);
+        }
+        if (current != null) {
+            current.addEventFilter(MouseEvent.MOUSE_PRESSED, mouseHandler);
+            current.addEventFilter(MouseEvent.MOUSE_RELEASED, mouseHandler);
+            current.addEventFilter(MouseEvent.MOUSE_CLICKED, mouseHandler);
+        }
+    }
+    /** Identifies presses on a data cell, including presses on a child of its editor. */
+    private TableCell<?, ?> targetCell(MouseEvent event) {
+        if (event.getTarget() instanceof Node target) {
+            for (Node node = target; node != null && node != grid; node = node.getParent()) {
+                if (node instanceof TableCell<?, ?> cell && cell.getTableView() == grid
+                        && cell.getIndex() >= 0 && cell.getIndex() < grid.getItems().size()) {
+                    return cell;
+                }
+            }
+        }
+        return null;
+    }
+    /** Validates once before a click changes selection or activates another control. */
+    private void guardEdit(MouseEvent event) {
+        if (event.getButton() != MouseButton.PRIMARY) {
             return;
         }
-        for (Node node = target; node != null && node != grid; node = node.getParent()) {
-            if (node instanceof TableCell<?, ?> cell && cell.getTableView() == grid
-                    && cell.getIndex() >= 0 && cell.getIndex() < grid.getItems().size()) {
-                if (grid.getEditingCell() != null) {
-                    var editing = grid.getEditingCell();
-                    if (cell.getIndex() == editing.getRow() && cell.getTableColumn() == editing.getTableColumn()) {
-                        return;
-                    }
-                }
-                transferringFocus = true;
-                try {
-                    if (binder != null && !postActiveEditor()) {
-                        event.consume();
-                        return;
-                    }
-                    grid.requestFocus();
-                } finally {
-                    transferringFocus = false;
-                }
-                return;
+        if (event.getEventType() != MouseEvent.MOUSE_PRESSED) {
+            if (blockedClick) {
+                event.consume();
+            }
+            return;
+        }
+        blockedClick = false;
+        var editing = grid.getEditingCell();
+        if (editing == null) {
+            return;
+        }
+        var cell = targetCell(event);
+        if (cell != null && cell.getIndex() == editing.getRow()
+                && cell.getTableColumn() == editing.getTableColumn()) {
+            return;
+        }
+        transferringFocus = cell != null;
+        try {
+            if (!postActiveEditor()) {
+                blockedClick = true;
+                event.consume();
+            }
+        } finally {
+            transferringFocus = false;
+        }
+    }
+    /** Lets the previous control post before JavaFX changes the selected row. */
+    private void focusBeforeSelection(MouseEvent event) {
+        if (event.getButton() == MouseButton.PRIMARY && grid.getEditingCell() == null
+                && !grid.isFocused() && targetCell(event) != null) {
+            transferringFocus = true;
+            try {
+                grid.requestFocus();
+            } finally {
+                transferringFocus = false;
             }
         }
     }
@@ -105,7 +149,7 @@ final class GridBinding extends Binding {
     private void selectionChanged(DataRow row) {
         if (!refreshing && (row == null || DS.rows().contains(row))) {
             DS.select(row);
-            if (binder != null && DS.current() != row) {
+            if (DS.current() != row) {
                 // Refreshing virtualized cells here would destroy the rejected draft.
                 refreshing = true;
                 try {
@@ -219,7 +263,9 @@ final class GridBinding extends Binding {
         DS.addPositionChangingListener(positionChangingListener);
         DS.addSortChangingListener(sortChangingListener);
         DS.addChangeListener(dataListener);
-        grid.addEventFilter(MouseEvent.MOUSE_PRESSED, mousePressed);
+        grid.addEventFilter(MouseEvent.MOUSE_PRESSED, gridPressed);
+        grid.sceneProperty().addListener(sceneListener);
+        changeScene(null, grid.getScene());
     }
 
     //  ● Lifecycle
@@ -231,7 +277,9 @@ final class GridBinding extends Binding {
             DS.removePositionChangingListener(positionChangingListener);
             DS.removeSortChangingListener(sortChangingListener);
             DS.removeChangeListener(dataListener);
-            grid.removeEventFilter(MouseEvent.MOUSE_PRESSED, mousePressed);
+            grid.removeEventFilter(MouseEvent.MOUSE_PRESSED, gridPressed);
+            grid.sceneProperty().removeListener(sceneListener);
+            changeScene(grid.getScene(), null);
             grid.getSelectionModel().selectedItemProperty().removeListener(selectionListener);
             controller.close();
             if (grid.getSortPolicy() == sortPolicy) {

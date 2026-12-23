@@ -1,8 +1,8 @@
 # Grid Navigation Specification
 
 This document specifies the agreed behavior for standalone and bound detail
-grids under D-0011. See the [Java implementation status](../ReadMe.md#editable-tableview-binding)
-for differences in the current release.
+grids under D-0011. See [editable TableView binding](../ReadMe.md#editable-tableview-binding)
+for a validation example.
 
 A bound JavaFX `TableView` uses cell selection. Both manually configured and
 automatically generated columns participate in navigation. Hidden columns are
@@ -60,6 +60,11 @@ If filtering removes that row, selection follows the data view's current row.
   Block navigation, clicks on other cells or controls and focus transfers.
 - A successful retry clears the error and resumes normal navigation.
   Escape restores the original display without another validation attempt.
+
+Tripous editors fire `GridCellEditEvent.VALIDATING` and then
+`GridCellEditEvent.COMMITTING` on the grid. Each event exposes the original
+row, the column and the converted value. A handler can call `reject(message)`
+to stop the attempt before the column receives the JavaFX edit commit.
 
 ## Responsibilities
 

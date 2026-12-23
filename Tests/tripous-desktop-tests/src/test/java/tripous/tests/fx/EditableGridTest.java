@@ -15,14 +15,19 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import javafx.beans.property.ReadOnlyObjectWrapper;
+import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.TableCell;
+import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
+import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 import org.junit.jupiter.api.Test;
@@ -36,7 +41,9 @@ import tripous.data.FieldFlags;
 import tripous.data.MemTable;
 import tripous.data.SelectDef;
 import tripous.data.TableDef;
+import tripous.desktop.fx.Binder;
 import tripous.desktop.fx.GridBinder;
+import tripous.desktop.fx.GridCellEditEvent;
 import tripous.desktop.fx.GridColumnDef;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -78,8 +85,19 @@ class EditableGridTest extends FxTest {
         throw new AssertionError("Missing editor for " + column.getId());
     }
     /** Sends one keyboard command through the actual editor or grid event filters. */
-    private static void press(javafx.scene.Node node, KeyCode key) {
+    private static void press(Node node, KeyCode key) {
         node.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", key, false, false, false, false));
+    }
+    /** Sends Tab in the requested direction to the focused control. */
+    private static void tab(Node node, boolean reverse) {
+        node.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.TAB, reverse, false, false, false));
+    }
+    /** Sends the complete primary button sequence to a control in the same scene. */
+    private static void click(Node node) {
+        for (var type : List.of(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED)) {
+            node.fireEvent(new MouseEvent(type, 1, 1, 1, 1, MouseButton.PRIMARY, 1, false, false, false,
+                    false, type == MouseEvent.MOUSE_PRESSED, false, false, false, false, true, null));
+        }
     }
 
     //  ● Metadata
@@ -419,7 +437,9 @@ class EditableGridTest extends FxTest {
             return null;
         });
     }
-    /** Tab includes read-only columns, skips hidden columns and respects the row boundaries. */
+
+    //  ● Keyboard navigation
+    /** Tab skips locked and hidden columns, while arrows can still reach a locked column. */
     @Test
     void navigatesVisibleCells() throws Exception {
         onFx(() -> {
@@ -441,18 +461,28 @@ class EditableGridTest extends FxTest {
                     edt.setText("19");
                     press(edt, KeyCode.TAB);
                     assertEquals(19, tbl.currentRow().get("Qty"));
+                    assertEquals("Price", focus.getFocusedCell().getTableColumn().getId());
+                    press(grid, KeyCode.LEFT);
                     assertEquals("Locked", focus.getFocusedCell().getTableColumn().getId());
                     press(grid, KeyCode.F2);
                     assertNull(grid.getEditingCell());
-                    press(grid, KeyCode.END);
-                    press(grid, KeyCode.TAB);
+                    tab(grid, false);
                     assertEquals("Price", focus.getFocusedCell().getTableColumn().getId());
                     assertEquals(0, focus.getFocusedIndex());
                     edt = edit(grid, 2);
                     edt.setText("12");
-                    edt.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.TAB, true, false, false, false));
-                    assertEquals(12, tbl.currentRow().get("Price"));
-                    assertEquals("Locked", focus.getFocusedCell().getTableColumn().getId());
+                    tab(edt, false);
+                    assertEquals(12, grid.getItems().getFirst().get("Price"));
+                    assertEquals(1, focus.getFocusedIndex());
+                    assertEquals("Qty", focus.getFocusedCell().getTableColumn().getId());
+                    press(grid, KeyCode.RIGHT);
+                    tab(grid, true);
+                    assertEquals(1, focus.getFocusedIndex());
+                    assertEquals("Qty", focus.getFocusedCell().getTableColumn().getId());
+                    tab(grid, true);
+                    assertEquals(0, focus.getFocusedIndex());
+                    assertEquals("Price", focus.getFocusedCell().getTableColumn().getId());
+                    press(grid, KeyCode.LEFT);
                     press(grid, KeyCode.DOWN);
                     assertEquals(1, focus.getFocusedIndex());
                     assertEquals("Locked", focus.getFocusedCell().getTableColumn().getId());
@@ -460,6 +490,226 @@ class EditableGridTest extends FxTest {
                     press(grid, KeyCode.LEFT);
                     assertSame(grid.getColumns().getFirst(), focus.getFocusedCell().getTableColumn());
                     assertEquals(5, tbl.currentRow().get("Qty"));
+                } finally {
+                    stage.close();
+                }
+            }
+            return null;
+        });
+    }
+    /** An outward Tab commits once, then a second press leaves in normal form order. */
+    @Test
+    void traversesFormBoundaries() throws Exception {
+        onFx(() -> {
+            var tbl = new MemTable("Items");
+            tbl.addColumn(new DataColumn<>("Qty", Integer.class));
+            tbl.loadRow(1);
+            tbl.loadRow(2);
+            var grid = new TableView<DataRow>();
+            int[] commits = {0};
+            grid.addEventHandler(GridCellEditEvent.COMMITTING, event -> commits[0]++);
+            try (var binder = GridBinder.bindEditableGrid(grid, tbl.dataView())) {
+                var before = new Button("Before");
+                var after = new Button("After");
+                var stage = show(grid, after);
+                var scene = stage.getScene();
+                ((VBox) scene.getRoot()).getChildren().addFirst(before);
+                try {
+                    for (boolean reverse : List.of(false, true)) {
+                        int row = reverse ? 0 : 1;
+                        grid.requestFocus();
+                        grid.getSelectionModel().clearAndSelect(row, grid.getColumns().getFirst());
+                        var edt = edit(grid, 0);
+                        int previous = commits[0];
+                        edt.setText("not a number");
+                        tab(edt, reverse);
+                        assertSame(edt, scene.getFocusOwner());
+                        assertEquals("not a number", edt.getText());
+                        assertEquals(previous, commits[0]);
+                        edt.setText("7");
+                        tab(edt, reverse);
+                        assertNull(grid.getEditingCell());
+                        assertSame(grid, scene.getFocusOwner());
+                        assertEquals(row, grid.getFocusModel().getFocusedIndex());
+                        assertEquals(7, grid.getItems().get(row).get("Qty"));
+                        tab(grid, reverse);
+                        assertSame(reverse ? before : after, scene.getFocusOwner());
+                        assertEquals(previous + 1, commits[0]);
+                    }
+                } finally {
+                    stage.close();
+                }
+            }
+            return null;
+        });
+    }
+    /** Conversion precedes both vetoes and a blocked click cannot activate the target. */
+    @Test
+    void rejectsOncePerAttempt() throws Exception {
+        onFx(() -> {
+            var tbl = new MemTable("Items");
+            tbl.addColumn(new DataColumn<>("Qty", Integer.class));
+            tbl.loadRow(1);
+            tbl.loadRow(2);
+            var grid = new TableView<DataRow>();
+            var btnSave = new Button("Save");
+            int[] counts = new int[3];
+            btnSave.setOnAction(event -> counts[2]++);
+            grid.addEventHandler(GridCellEditEvent.VALIDATING, event -> {
+                counts[0]++;
+                assertSame(tbl.currentRow(), event.row());
+                assertEquals("Qty", event.column().getId());
+                if (event.value().equals(3)) {
+                    event.reject("Rejected quantity");
+                }
+            });
+            grid.addEventHandler(GridCellEditEvent.COMMITTING, event -> {
+                counts[1]++;
+                if (event.value().equals(4)) {
+                    event.reject("Unavailable quantity");
+                }
+            });
+            try (var binder = GridBinder.bindEditableGrid(grid, tbl.dataView())) {
+                var stage = show(grid, btnSave);
+                try {
+                    var edt = edit(grid, 0);
+                    edt.setText("2147483648");
+                    tab(edt, true);
+                    assertNotNull(edt.getAccessibleHelp());
+                    assertArrayEquals(new int[] {0, 0, 0}, counts);
+                    edt.setText("3");
+                    press(edt, KeyCode.ENTER);
+                    assertEquals("Rejected quantity", edt.getAccessibleHelp());
+                    assertArrayEquals(new int[] {1, 0, 0}, counts);
+                    edt.setText("4");
+                    tab(edt, false);
+                    assertEquals("Unavailable quantity", edt.getAccessibleHelp());
+                    assertArrayEquals(new int[] {2, 1, 0}, counts);
+                    btnSave.requestFocus();
+                    assertSame(edt, stage.getScene().getFocusOwner());
+                    assertArrayEquals(new int[] {3, 2, 0}, counts);
+                    click(btnSave);
+                    assertArrayEquals(new int[] {4, 3, 0}, counts);
+                    var other = grid.lookupAll(".table-cell").stream().filter(node ->
+                            node instanceof TableCell<?, ?> cell && cell.getIndex() == 1).findFirst().orElseThrow();
+                    click(other);
+                    assertEquals(0, grid.getSelectionModel().getSelectedIndex());
+                    assertArrayEquals(new int[] {5, 4, 0}, counts);
+                    assertSame(edt, stage.getScene().getFocusOwner());
+                    assertEquals("4", edt.getText());
+                    assertEquals(1, tbl.currentRow().get("Qty"));
+                    press(edt, KeyCode.ESCAPE);
+                    assertNull(grid.getEditingCell());
+                    assertNull(edt.getAccessibleHelp());
+                    assertArrayEquals(new int[] {5, 4, 0}, counts);
+                    edt = edit(grid, 0);
+                    edt.setText("3");
+                    tab(edt, false);
+                    edt.setText("5");
+                    tab(edt, false);
+                    assertEquals(5, grid.getItems().getFirst().get("Qty"));
+                    assertEquals(2, tbl.currentRow().get("Qty"));
+                    assertArrayEquals(new int[] {7, 5, 0}, counts);
+                    click(btnSave);
+                    assertArrayEquals(new int[] {7, 5, 1}, counts);
+                } finally {
+                    stage.close();
+                }
+            }
+            return null;
+        });
+    }
+
+    //  ● Manual and lookup navigation
+    /** Manual columns follow the same rules in both directions across a filtered view. */
+    @Test
+    void navigatesManualNumberCells() throws Exception {
+        onFx(() -> {
+            var tbl = new MemTable("Items");
+            var col = new DataColumn<>("Qty", Integer.class);
+            tbl.addColumn(col);
+            tbl.loadRow(1);
+            tbl.loadRow(2);
+            tbl.loadRow(3);
+            tbl.dataView().setRowFilter("Qty <> 2");
+            var grid = new TableView<DataRow>();
+            grid.setEditable(true);
+            var qty = new TableColumn<DataRow, Integer>("Qty");
+            qty.setCellValueFactory(cell -> new ReadOnlyObjectWrapper<>(cell.getValue().get(col)));
+            qty.setCellFactory(Binder.numberCell(Integer.class, Locale.US));
+            qty.setOnEditCommit(event -> event.getRowValue().set(col, event.getNewValue()));
+            grid.getColumns().add(qty);
+            var btnSave = new Button();
+            try (var binding = Binder.bind(grid, tbl.dataView(), false)) {
+                var stage = show(grid, btnSave);
+                try {
+                    grid.getSelectionModel().clearAndSelect(0, qty);
+                    var edt = edit(grid, 0);
+                    edt.setText("bad");
+                    tab(edt, false);
+                    assertEquals("bad", edt.getText());
+                    assertNotNull(edt.getAccessibleHelp());
+                    click(btnSave);
+                    assertSame(edt, stage.getScene().getFocusOwner());
+                    assertEquals(1, tbl.currentRow().get(col));
+                    edt.setText("8");
+                    tab(edt, false);
+                    assertEquals(3, tbl.currentRow().get(col));
+                    edt = edit(grid, 0);
+                    edt.setText("9");
+                    tab(edt, true);
+                    assertEquals(8, tbl.currentRow().get(col));
+                    assertEquals(9, grid.getItems().getLast().get(col));
+                } finally {
+                    stage.close();
+                }
+            }
+            return null;
+        });
+    }
+    /** A rejected lookup retains its selection without writing either the key or its snapshot. */
+    @Test
+    void rejectsLookupBeforeTab() throws Exception {
+        onFx(() -> {
+            var tbl = new MemTable("Customers");
+            tbl.addColumn(new DataColumn<>("CountryId", Integer.class));
+            tbl.addColumn(new DataColumn<>("Code", String.class));
+            tbl.loadRow(10, "Old");
+            tbl.loadRow(20, "Other");
+            var table = new TableDef();
+            table.addInteger("CountryId").setLookupSource("Countries");
+            table.addString("Code").setSnapshotOf("Country.Code");
+            var grid = new TableView<DataRow>();
+            var sources = Map.of("Countries", LookupSourceBindingTest.countries("Country"));
+            int[] attempts = {0};
+            grid.addEventHandler(GridCellEditEvent.COMMITTING, event -> {
+                if (++attempts[0] <= 2) {
+                    event.reject("Check country");
+                }
+            });
+            try (var binder = GridBinder.bindEditableGrid(grid, tbl.dataView(), null, table, List.of(),
+                    Locale.US, true, sources)) {
+                var btnSave = new Button();
+                var stage = show(grid, btnSave);
+                try {
+                    var first = tbl.currentRow();
+                    ComboBox<?> cbo = editor(grid, 0, ComboBox.class);
+                    cbo.getSelectionModel().select(2);
+                    tab(cbo, false);
+                    assertEquals(1, attempts[0]);
+                    assertSame(cbo, stage.getScene().getFocusOwner());
+                    assertEquals("Check country", cbo.getAccessibleHelp());
+                    assertEquals("Italy", cbo.getValue().toString());
+                    assertEquals(10, first.get("CountryId"));
+                    assertEquals("Old", first.get("Code"));
+                    btnSave.requestFocus();
+                    assertEquals(2, attempts[0]);
+                    assertSame(cbo, stage.getScene().getFocusOwner());
+                    tab(cbo, false);
+                    assertEquals(3, attempts[0]);
+                    assertEquals(20, first.get("CountryId"));
+                    assertEquals("IT", first.get("Code"));
+                    assertEquals("Other", tbl.currentRow().get("Code"));
                 } finally {
                     stage.close();
                 }
@@ -489,7 +739,7 @@ class EditableGridTest extends FxTest {
             onFx(() -> {
                 edt.setText("bad");
                 btnSave.requestFocus();
-                assertTrue(btnSave.isFocused());
+                assertSame(edt, stage.getScene().getFocusOwner());
                 assertFalse(binder.applyPendingEdits());
                 assertNotNull(grid.getEditingCell());
                 assertEquals("bad", edt.getText());
@@ -604,7 +854,6 @@ class EditableGridTest extends FxTest {
             return null;
         });
     }
-
     /** Resolves a registered lookup and allows correction after a duplicate key is rejected. */
     @Test
     void editsRegisteredLookup() throws Exception {

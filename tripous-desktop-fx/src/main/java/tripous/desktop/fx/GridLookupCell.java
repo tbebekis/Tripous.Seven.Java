@@ -36,6 +36,8 @@ final class GridLookupCell<T, U> extends TableCell<DataRow, T> {
     private final boolean managed;
     private ComboBox<U> cbo;
     private U original;
+    private GridEditorError error;
+    private boolean posting;
     private DataRow editingRow;
 
     //  ● Display and editing helpers
@@ -55,8 +57,14 @@ final class GridLookupCell<T, U> extends TableCell<DataRow, T> {
                 widthProperty(), insetsProperty()));
         cbo.setCellFactory(view -> new DisplayCell());
         cbo.setButtonCell(new DisplayCell());
+        error = new GridEditorError(this, cbo);
+        cbo.valueProperty().addListener((sender, previous, value) -> error.clear());
+        cbo.focusedProperty().addListener((sender, previous, focused) -> {
+            if (!focused && isEditing()) {
+                postBeforeNavigation();
+            }
+        });
         if (managed) {
-            cbo.valueProperty().addListener((sender, previous, value) -> clearValidation());
             cbo.setOnHidden(event -> {
                 if (isEditing() && cbo.getValue() != original) {
                     postBeforeNavigation();
@@ -71,12 +79,10 @@ final class GridLookupCell<T, U> extends TableCell<DataRow, T> {
             }
         });
     }
-    /** Clears feedback when a rejected choice is replaced or discarded. */
-    private void clearValidation() {
-        if (managed && cbo != null && cbo.getAccessibleHelp() != null) {
-            cbo.setStyle("");
-            cbo.setAccessibleHelp(null);
-        }
+    /** Displays a form rejection or a generic constraint error on the active choice. */
+    private void reject(String message) {
+        String fallback = Texts.L("Enter a valid value for") + " " + getTableColumn().getText() + ".";
+        error.show(message.isBlank() ? fallback : message);
     }
     /** Handles commit and cancel while leaving list navigation to the dropdown. */
     private void editorKeyPressed(KeyEvent event) {
@@ -90,15 +96,14 @@ final class GridLookupCell<T, U> extends TableCell<DataRow, T> {
             default -> { return; }
         }
         event.consume();
-        if (managed && event.getCode() != KeyCode.ESCAPE) {
+        if (event.getCode() != KeyCode.ESCAPE) {
             var row = editingRow;
             if (postBeforeNavigation()) {
                 GridEditController.resume(getTableView(), getTableColumn(), row, direction);
             }
             return;
         }
-        Runnable finish = event.getCode() == KeyCode.ESCAPE ? this::cancelEdit : this::postBeforeNavigation;
-        GridEditController.finishEdit(this, direction, finish);
+        GridEditController.finishEdit(this, direction, this::cancelEdit);
     }
     /** Finds the lookup row for a stored key in the underlying table. */
     private static <T> DataRow findChoice(DataView dsChoices, DataColumn<T> colValue, T key) {
@@ -146,32 +151,41 @@ final class GridLookupCell<T, U> extends TableCell<DataRow, T> {
     //  ● Pending edits
     /** Posts the current lookup choice before the view changes rows. */
     boolean postBeforeNavigation() {
-        if (isEditing()) {
-            U choice = cbo.getValue();
-            if (managed && (choice == null || choice == original || getTableRow().getItem() != editingRow)) {
-                cancelEdit();
-                return true;
+        if (!isEditing()) {
+            return true;
+        }
+        if (posting || getTableRow().getItem() != editingRow) {
+            return false;
+        }
+        U choice = cbo.getValue();
+        if (managed && (choice == null || choice == original)) {
+            cancelEdit();
+            return true;
+        }
+        posting = true;
+        try {
+            T value = choice == null ? getItem() : key.apply(choice);
+            String rejection = GridCellEditEvent.check(this, value);
+            if (rejection != null) {
+                reject(rejection);
+                return false;
             }
-            try {
-                commitEdit(choice == null ? getItem() : key.apply(choice));
-                editingRow = null;
-            } catch (IllegalArgumentException exception) {
-                if (!managed) {
-                    throw exception;
-                }
-                // Restore the editor when a column constraint rejects the selected key.
+            error.clear();
+            commitEdit(value);
+            editingRow = null;
+            cbo.hide();
+            return true;
+        } catch (IllegalArgumentException exception) {
+            if (!isEditing()) {
                 super.startEdit();
                 setText(null);
                 setGraphic(cbo);
-                cbo.setStyle("-fx-border-color: #c62828; -fx-border-radius: 3;");
-                cbo.setAccessibleHelp(Texts.L("Enter a valid value for") + " " + getTableColumn().getText() + ".");
-                cbo.requestFocus();
-                cbo.show();
-                return false;
             }
-            cbo.hide();
+            reject("");
+            return false;
+        } finally {
+            posting = false;
         }
-        return true;
     }
 
     //  ● Editing
@@ -198,13 +212,13 @@ final class GridLookupCell<T, U> extends TableCell<DataRow, T> {
     /** Discards the pending selection and displays the stored value. */
     @Override
     public void cancelEdit() {
-        if (managed && GridEditController.restoreVetoedFocus(this, editingRow)) {
+        if (GridEditController.restoreVetoedFocus(this, editingRow)) {
             return;
         }
         super.cancelEdit();
-        clearValidation();
         editingRow = null;
         if (cbo != null) {
+            error.clear();
             cbo.hide();
         }
         showValue();

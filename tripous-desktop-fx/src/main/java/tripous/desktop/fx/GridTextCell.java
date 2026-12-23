@@ -12,10 +12,8 @@ import java.time.DateTimeException;
 import java.util.function.Function;
 
 import javafx.application.Platform;
-import javafx.geometry.Bounds;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TextField;
-import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import tripous.data.DataRow;
@@ -29,7 +27,8 @@ final class GridTextCell<T> extends TableCell<DataRow, T> {
     private String initialText;
     private DataRow editingRow;
     private TextField edt;
-    private Tooltip validationMessage;
+    private GridEditorError error;
+    private boolean posting;
 
     //  ● Editor keyboard handling
     /** Commits or cancels an active edit and restores focus to the grid. */
@@ -48,67 +47,17 @@ final class GridTextCell<T> extends TableCell<DataRow, T> {
             GridEditController.finishEdit(this, direction, this::cancelEdit);
             return;
         }
-        if (editFormat != null) {
-            var grid = getTableView();
-            var column = getTableColumn();
-            var row = editingRow;
-            if (postBeforeNavigation()) {
-                GridEditController.resume(grid, column, row, direction);
-            }
-            return;
-        }
-        T value;
-        try {
-            value = parse.apply(edt.getText());
-        } catch (IllegalArgumentException | ArithmeticException | DateTimeException exception) {
-            showValidation();
-            return;
-        }
-        GridEditController.finishEdit(this, direction, () -> commitEdit(value));
-    }
-    /** Keeps invalid drafts in generated grids while retaining the manual editor policy. */
-    private void editorFocusLost() {
-        if (!isEditing()) {
-            return;
-        }
-        if (editFormat != null) {
-            postBeforeNavigation();
-            return;
-        }
-        T value;
-        try {
-            value = parse.apply(edt.getText());
-        } catch (IllegalArgumentException | ArithmeticException | DateTimeException exception) {
-            cancelEdit();
-            return;
-        }
-        commitEdit(value);
-    }
-
-    //  ● Validation feedback
-    /** Shows a nearby validation message while keeping keyboard focus in the editor. */
-    private void showValidation() {
-        edt.setStyle("-fx-border-color: #c62828; -fx-border-radius: 3;");
-        edt.setAccessibleHelp(invalidInputMessage);
-        edt.selectAll();
-        Bounds bounds = edt.localToScreen(edt.getBoundsInLocal());
-        if (bounds != null && edt.getScene().getWindow().isShowing()) {
-            if (validationMessage == null) {
-                validationMessage = new Tooltip(invalidInputMessage);
-                validationMessage.setStyle("-fx-background-color: #b71c1c; -fx-text-fill: white;");
-                validationMessage.setHideOnEscape(false);
-            }
-            validationMessage.show(edt, bounds.getMinX(), bounds.getMaxY() + 4);
+        var grid = getTableView();
+        var column = getTableColumn();
+        var row = editingRow;
+        if (postBeforeNavigation()) {
+            GridEditController.resume(grid, column, row, direction);
         }
     }
-    /** Clears feedback when input changes or the cell leaves edit mode. */
+    /** Removes feedback on correction or when a virtualized cell is reused. */
     private void clearValidation() {
-        if (edt != null && edt.getAccessibleHelp() != null) {
-            edt.setAccessibleHelp(null);
-            edt.setStyle("");
-        }
-        if (validationMessage != null) {
-            validationMessage.hide();
+        if (error != null) {
+            error.clear();
         }
     }
 
@@ -132,18 +81,24 @@ final class GridTextCell<T> extends TableCell<DataRow, T> {
         if (!isEditing()) {
             return true;
         }
+        if (posting || getTableRow().getItem() != editingRow) {
+            return false;
+        }
+        posting = true;
         String draft = edt.getText();
         try {
-            if (editFormat != null) {
-                if (getTableRow().getItem() != editingRow) {
-                    return false;
-                }
-                if (!draft.isBlank() && draft.equals(initialText)) {
-                    cancelEdit();
-                    return true;
-                }
+            if (editFormat != null && !draft.isBlank() && draft.equals(initialText)) {
+                cancelEdit();
+                return true;
             }
-            commitEdit(parse.apply(draft));
+            T value = parse.apply(draft);
+            String rejection = GridCellEditEvent.check(this, value);
+            if (rejection != null) {
+                error.show(rejection.isBlank() ? invalidInputMessage : rejection);
+                return false;
+            }
+            clearValidation();
+            commitEdit(value);
             editingRow = null;
             return true;
         } catch (IllegalArgumentException | ArithmeticException | DateTimeException exception) {
@@ -155,8 +110,11 @@ final class GridTextCell<T> extends TableCell<DataRow, T> {
                 edt.setText(draft);
                 edt.requestFocus();
             }
-            showValidation();
+            error.show(invalidInputMessage);
+            edt.selectAll();
             return false;
+        } finally {
+            posting = false;
         }
     }
 
@@ -170,16 +128,17 @@ final class GridTextCell<T> extends TableCell<DataRow, T> {
         }
         if (edt == null) {
             edt = new TextField();
+            error = new GridEditorError(this, edt);
             edt.addEventFilter(KeyEvent.KEY_PRESSED, this::editorKeyPressed);
             edt.focusedProperty().addListener((observable, previous, focused) -> {
                 if (!focused) {
-                    editorFocusLost();
+                    postBeforeNavigation();
                 }
             });
             edt.textProperty().addListener((observable, previous, text) -> clearValidation());
         }
         clearValidation();
-        editingRow = editFormat == null ? null : getTableRow().getItem();
+        editingRow = getTableRow().getItem();
         initialText = (editFormat == null ? format : editFormat).apply(getItem());
         edt.setText(initialText);
         setText(null);
@@ -195,7 +154,7 @@ final class GridTextCell<T> extends TableCell<DataRow, T> {
     /** Restores the displayed value when editing is cancelled. */
     @Override
     public void cancelEdit() {
-        if (editFormat != null && GridEditController.restoreVetoedFocus(this, editingRow)) {
+        if (GridEditController.restoreVetoedFocus(this, editingRow)) {
             return;
         }
         clearValidation();

@@ -2698,13 +2698,13 @@ For `LocalDateTime`, the default editor uses the combined edit pattern.
 part preserves the other, using the same defaults when starting from
 null. Clearing either part clears the whole nullable timestamp.
 
-Press F2 or Enter to edit. Enter accepts the draft, Tab accepts it and
-moves horizontally, and Escape discards it. A click or Space toggles a
+Press F2 or Enter to edit. Enter accepts the draft and keeps the cell
+selected. Escape discards it. A click or Space toggles a
 Boolean marker. Integral flags write zero or one in the original type.
 Text-based editors use `editFormat` independently of `displayFormat`.
 Leaving unchanged text preserves the exact stored value. Blank input
 clears a nullable field. Required fields reject blank input. Invalid
-drafts stay available for correction on focus loss. Closing the binder
+drafts keep the editor focused for correction. Closing the binder
 discards an open editor and restores the grid's previous editable state.
 
 Before saving, call `binder.applyPendingEdits()` and stop if it returns
@@ -2714,14 +2714,28 @@ discard only the active draft. Earlier changes remain in the row.
 
 Home and End select the first and last visible columns outside edit mode.
 
-**Java implementation status.** Tab and Shift+Tab currently stay in the
-row, include visible read-only cells and stop at the outer columns.
-The [grid navigation specification](tripous-desktop-fx/grid-navigation-spec.md)
-requires traversal across visible rows between editable cells and focus
-transfer at the grid boundaries. These changes are pending in Java.
-Focus protection on rejection is also pending. Generated text editors can
-retain a draft while focus moves elsewhere, and manual text editors can
-discard invalid input on focus loss.
+Tab and Shift+Tab move between editable cells across visible rows.
+The search starts at the current cell, even when it is read-only. At
+the outer boundaries, focus passes to the next or previous form control.
+With an editor open, the first outward press commits a valid value and
+stays on the cell. The next press leaves the grid.
+
+Tripous in-place editors publish `GridCellEditEvent.VALIDATING` after
+conversion and `GridCellEditEvent.COMMITTING` before the JavaFX column
+writes the value. Register handlers on the grid. Call `reject(message)`
+to stop the attempt and show a message. The editor keeps focus and the
+draft until correction or Escape. This example checks an integer column.
+
+```java
+grid.addEventHandler(GridCellEditEvent.VALIDATING, event -> {
+    if ("Qty".equals(event.column().getId()) && event.value() instanceof Integer qty && qty < 0) {
+        event.reject(Texts.L("Quantity cannot be negative."));
+    }
+});
+```
+
+See the [grid navigation specification](tripous-desktop-fx/grid-navigation-spec.md)
+for focus, selection and error handling.
 
 ## JavaFX field bindings
 
