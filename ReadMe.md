@@ -488,6 +488,34 @@ prefers a declared asynchronous handler and otherwise runs the synchronous
 operation on the caller's thread. It returns a `CompletionStage<Object>`
 that reports the result or failure.
 
+### Registering commands for one host
+
+Each host owns a `CommandRegistry`. Hosts can share definitions and bind
+different handlers. Register a full command for actions that return results.
+For simple actions, supply a `Runnable` or a function that accepts the
+current context and returns a `CompletionStage<Void>`.
+
+```java
+var commands = new CommandRegistry();
+commands.register(openOrder);
+var refresh = commands.register("Sales.Refresh", "Refresh", "refresh.png",
+        CommandPlace.ToolBar, () -> refreshOrders());
+var menu = commands.createGroup("Sales", "Sales", CommandPlace.Menu,
+        context, openOrder.definition(), refresh);
+```
+
+Registration checks the whole definition tree and requires the declared
+execution modes to match the supplied handlers. Keep the name and modes
+stable while registered. Names are unique ignoring case. `find()` returns
+null for a missing command. `get()`, `execute()` and `executeAsync()` throw
+`NoSuchElementException` immediately if the name is missing.
+
+`createGroup()` returns an unregistered group in the supplied order. It
+includes only commands registered and accessible to the current user.
+Rebuild the group when the user changes. Use `canExecute()` separately
+to update the enabled state. Removing a binding leaves an invocation
+already inside its handler free to finish.
+
 ## Exchanging configuration dialog settings
 
 `ConfigDialogPacket.scopes()` groups editable settings by `ConfigScope`.
