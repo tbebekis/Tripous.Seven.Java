@@ -232,6 +232,23 @@ public class RemoteReferenceTest {
         request.setParam("KeyValue", 123);
         assertEquals("NoResult", send(request).findResult("Status"));
     }
+    /** Accepts signed ASCII integers and rejects non-ASCII digits before a locator query. */
+    @Test
+    void checksIntegerKeyDigits() {
+        var request = request("Locator.Execute");
+        for (var type : List.of(DataFieldType.Integer, DataFieldType.Int64)) {
+            locator.fields().get("Id").setDataType(type);
+            for (String value : List.of("１２", "1٢", "-३")) {
+                request.setParam("KeyValue", value);
+                assertFalse(RemoteOperations.execute(request, admin).isSuccess(), value);
+                assertFalse(send(request).isSuccess(), value);
+            }
+            for (String value : List.of(" +12 ", "-12")) {
+                request.setParam("KeyValue", value);
+                assertEquals("NoResult", send(request).findResult("Status"));
+            }
+        }
+    }
     /** Rejects invalid key shapes and numbers outside the declared range. */
     @Test
     void rejectsInvalidKeys() {

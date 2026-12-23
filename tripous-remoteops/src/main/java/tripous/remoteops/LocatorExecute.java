@@ -15,11 +15,22 @@ import tripous.data.LocatorRequest;
 import tripous.data.Locators;
 
 import java.sql.SQLException;
+import java.util.regex.Pattern;
 
 /** Resolves a key or searches for candidates using the server's locator definition. */
 @RemoteOperationName("Locator.Execute")
 public class LocatorExecute extends LocatorRemoteOperation {
     //  ● Keys
+    private static final Pattern integerKey = Pattern.compile("[+-]?[0-9]+");
+
+    /** Restricts integer keys to the ASCII digits accepted by invariant .NET parsing. */
+    private static String integerText(Object value) {
+        String text = value.toString().strip();
+        if (!integerKey.matcher(text).matches()) {
+            throw new IllegalArgumentException("An integer locator key requires ASCII digits and an optional sign.");
+        }
+        return text;
+    }
     /** Converts integral keys directly from their text to preserve width and reject overflow. */
     private static Object getKey(RemoteRequest request, LocatorDef definition) {
         Object value = request.findParam("KeyValue");
@@ -30,8 +41,8 @@ public class LocatorExecute extends LocatorRemoteOperation {
             throw new IllegalArgumentException("A locator key must be a string or number.");
         }
         return switch (definition.fields().get(definition.keyField()).dataType()) {
-            case Integer -> Integer.valueOf(value.toString().strip());
-            case Int64 -> Long.valueOf(value.toString().strip());
+            case Integer -> Integer.valueOf(integerText(value));
+            case Int64 -> Long.valueOf(integerText(value));
             case String -> value.toString();
             default -> value;
         };
