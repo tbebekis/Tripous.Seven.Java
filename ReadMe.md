@@ -2688,6 +2688,38 @@ does not write the file. Pass null as the caller to use the default owner.
 `Ui.expandAll(tree, expanded)` handles every branch and keeps a hidden root
 expanded. The overload accepting a `TreeItem` changes only its descendants.
 
+### Desktop settings
+
+`Ui.settings()` returns the shared `UiGlobalSettings` instance. It raises
+property change notifications with Java property names. Loading updates the
+same object, so subscriptions survive a reload.
+
+```java
+var settings = Ui.settings();
+settings.load();
+settings.setFormMemoRowCount(4);
+settings.setFormImageStretch(ImageStretch.Uniform);
+settings.setShowDataFormLog(true);
+settings.save();
+```
+
+By default the file is `UiGlobalSettings.json` in the application folder.
+Use `Ui.setUiGlobalSettingsFileName()` to change the name or pass a `Path`
+to `load()` or `save()`. The JSON uses PascalCase keys, named image stretch
+modes and `#AARRGGBB` notification colors. A missing file leaves the current
+settings intact. In a partial file, omitted fields follow the C# population
+rules. For example, an omitted image stretch becomes `None` and omitted
+visibility flags become false. A fresh instance starts with `Uniform` and
+both the data form log and fact box pane enabled.
+
+Automatic sizing uses the visual width of the main window's screen in
+JavaFX logical pixels, with a fallback of 1024. It reserves 350 for the
+sidebar and chooses three columns when the remainder exceeds 1100, two
+otherwise. Automatic width uses that calculated count even when the form
+column count is set explicitly. Set the count or width to zero to restore
+automatic sizing. Read screen-dependent values on the JavaFX thread.
+Saving writes the effective dimensions, including calculated defaults.
+
 ### Opening a modal application form
 
 Call `AppFormDialog.showModal()` on the JavaFX application thread. Pass the

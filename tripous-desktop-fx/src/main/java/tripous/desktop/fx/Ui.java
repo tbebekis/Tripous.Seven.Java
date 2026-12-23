@@ -30,6 +30,8 @@ import javafx.stage.WindowEvent;
 
 /** Shared JavaFX services for desktop hosts, dialogs and controls. */
 public final class Ui {
+    private static final UiGlobalSettings settings = new UiGlobalSettings();
+    private static volatile String uiGlobalSettingsFileName = "UiGlobalSettings.json";
     private static Window mainWindow;
     private static PleaseWaitDialog waitDialog;
 
@@ -77,6 +79,20 @@ public final class Ui {
     //  ● Construction
     /** Prevents instantiation. */
     private Ui() {
+    }
+
+    //  ● Settings
+    /** Returns the shared desktop settings, including any existing subscriptions. */
+    public static UiGlobalSettings settings() {
+        return settings;
+    }
+    /** Returns the file name used by the parameterless settings operations. */
+    public static String uiGlobalSettingsFileName() {
+        return uiGlobalSettingsFileName;
+    }
+    /** Sets the settings file name relative to the application folder. */
+    public static void setUiGlobalSettingsFileName(String value) {
+        uiGlobalSettingsFileName = Objects.requireNonNull(value, "value");
     }
 
     //  ● Ownership
