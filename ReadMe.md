@@ -1184,6 +1184,33 @@ response.setResult("DataModule", packet);
 String responseJson = Json.serialize(response.toJsonObject());
 ```
 
+### Registering and executing operations
+
+Call `RemOp.initialize()` at host startup. It registers the built-in operations
+as one batch. A name conflict leaves the registry unchanged. Repeating a
+successful initialization is safe.
+
+```java
+RemOp.initialize();
+var ping = new RemoteRequest();
+ping.setId(UUID.randomUUID().toString());
+ping.setOperationName("Ping");
+RemoteResponse reply = RemoteOperations.execute(ping);
+```
+
+For application operations, extend `RemoteOperation` with a public no-argument
+constructor and implement `execute(RemoteRequest)`. Declare a name with
+`@RemoteOperationName("Sales.Summary")` and call
+`RemoteOperations.register(SalesSummary.class)`, or register an explicit name
+with `RemoteOperations.register("Sales.Summary", SalesSummary.class)`.
+Names are case-insensitive. Named modules must export the handler package
+to `tripous.remoteops`.
+
+The host passes its trusted `UserContext` to `RemoteOperations.execute(request, context)`.
+Each call validates the request GUID and runs a new instance synchronously.
+Reusing a GUID executes the operation again. Check `reply.isSuccess()` and
+handle technical errors in the host before exposing messages to clients.
+
 ## Restoring rows from a JSON packet
 
 Prepare the destination schema first. The destination column order and types

@@ -8,20 +8,41 @@
 
 package tripous.remoteops;
 
+import tripous.IJsonLoadable;
+
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
 /** Identifies a remote operation and supplies its named parameters. */
-public class RemoteRequest {
+public class RemoteRequest implements IJsonLoadable {
     private String id;
     private String operationName;
     private RemoteClientType clientType = RemoteClientType.Unknown;
     private Map<String, Object> params = new LinkedHashMap<>();
+    private final Map<String, String> paddedJsonStrings = new LinkedHashMap<>();
 
     //  ● Construction
     /** Creates a request with an empty parameter map and no assigned request ID. */
     public RemoteRequest() {
+    }
+
+    //  ● JSON
+    /** Tracks JSON strings whose whitespace the C# JsonElement path preserves. */
+    @Override
+    public void jsonLoaded() {
+        paddedJsonStrings.clear();
+        if (params != null) {
+            params.forEach((name, value) -> {
+                if (value instanceof String text && !text.equals(text.strip())) {
+                    paddedJsonStrings.put(name, text);
+                }
+            });
+        }
+    }
+    /** A replacement through the live map is a direct parameter, even when its text is equal. */
+    boolean preservesWhitespace(String name, String text) {
+        return paddedJsonStrings.get(name) == text;
     }
 
     //  ● Parameters
@@ -36,6 +57,7 @@ public class RemoteRequest {
             params = new LinkedHashMap<>();
         }
         params.put(name, value);
+        paddedJsonStrings.remove(name);
     }
 
     //  ● Properties
@@ -70,5 +92,6 @@ public class RemoteRequest {
     /** Replaces the parameter map, allowing an explicit null. */
     public void setParams(Map<String, Object> value) {
         params = value;
+        paddedJsonStrings.clear();
     }
 }
