@@ -2650,8 +2650,11 @@ opening releases its host and listener. Switching tabs preserves the
 form and its subscriptions. Notifications from other threads are dispatched
 on the JavaFX thread and ignored after closure.
 
-Use `closeForm()` to request closure. Each request checks `canCloseForm()`
-once. For a dialog, use `FormDisplayMode.Dialog` and an available `Stage`.
+Use `closeForm()` to request closure. All close requests pass through
+this overridable method. Delegate to `super.closeForm()` for the single
+`canCloseForm()` check and cleanup. Inside `canCloseForm()`, inspect
+`pendingModalResult()` to distinguish Ok, Cancel (including Escape) and
+None (direct close). A veto or an exception clears the pending request. For a dialog, use `FormDisplayMode.Dialog` and an available `Stage`.
 The caller configures ownership and modality before showing the stage.
 Calling `setModalResult(ModalResult.Ok)` or pressing Escape to cancel
 publishes the outcome and invokes `passResultBack()` only after approval.

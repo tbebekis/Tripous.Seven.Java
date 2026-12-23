@@ -175,6 +175,8 @@ public class AppFormTest extends FxTest {
                     }
                     assertTrue(stage.isShowing());
                     assertEquals(1, form.checks);
+                    assertEquals(List.of(result), form.requests);
+                    assertEquals(ModalResult.None, form.pendingResult());
                     assertEquals(ModalResult.None, form.modalResult());
                     assertEquals(ModalResult.None, context.modalResult());
                     assertEquals("Original", context.resultData());
@@ -187,6 +189,8 @@ public class AppFormTest extends FxTest {
                     }
                     assertFalse(stage.isShowing());
                     assertEquals(2, form.checks);
+                    assertEquals(List.of(result, result), form.requests);
+                    assertEquals(ModalResult.None, form.pendingResult());
                     assertEquals(result, form.modalResult());
                     assertEquals(result == ModalResult.Ok, context.result());
                     assertEquals(result.name(), context.resultData());
@@ -196,6 +200,65 @@ public class AppFormTest extends FxTest {
                     form.closeForm();
                     stage.close();
                 }
+            }
+            return null;
+        });
+    }
+    /** A vetoed OK cannot leak into a later direct close or cancellation. */
+    @Test
+    void distinguishesCancelAndDirectClose() throws Exception {
+        onFx(() -> {
+            for (var next : List.of(ModalResult.None, ModalResult.Cancel)) {
+                var context = FormContext.create(ProbeForm.class, FormDisplayMode.Dialog).setResultData("Old");
+                var form = open(context);
+                try {
+                    form.setModalResult(ModalResult.None);
+                    assertTrue(form.requests.isEmpty());
+                    form.setModalResult(ModalResult.Ok);
+                    assertEquals("Old", context.resultData());
+                    form.allow = true;
+                    if (next == ModalResult.None) {
+                        assertTrue(form.closeForm());
+                    } else {
+                        escape(form);
+                    }
+                    assertEquals(List.of(ModalResult.Ok, next), form.requests);
+                    assertEquals(2, form.checks);
+                    assertEquals(next, context.modalResult());
+                    assertEquals(next == ModalResult.None ? "Old" : "Cancel", context.resultData());
+                    assertEquals(ModalResult.None, form.pendingResult());
+                } finally {
+                    form.allow = true;
+                    form.closeForm();
+                }
+            }
+            return null;
+        });
+    }
+    /** A failed validation clears the pending value and permits an identical retry. */
+    @Test
+    void clearsPendingResultAfterException() throws Exception {
+        onFx(() -> {
+            var context = FormContext.create(ProbeForm.class, FormDisplayMode.Dialog).setResultData("Old");
+            var form = open(context);
+            try {
+                form.failCheck = true;
+                assertThrows(IllegalStateException.class, () -> form.setModalResult(ModalResult.Ok));
+                assertEquals(ModalResult.None, form.pendingResult());
+                assertEquals(ModalResult.None, context.modalResult());
+                assertEquals("Old", context.resultData());
+                assertFalse(form.isDisposed());
+                form.failCheck = false;
+                form.allow = true;
+                form.setModalResult(ModalResult.Ok);
+                assertEquals(List.of(ModalResult.Ok, ModalResult.Ok), form.requests);
+                assertEquals(2, form.checks);
+                assertTrue(context.result());
+                assertEquals("Ok", context.resultData());
+            } finally {
+                form.failCheck = false;
+                form.allow = true;
+                form.closeForm();
             }
             return null;
         });
@@ -215,6 +278,7 @@ public class AppFormTest extends FxTest {
                 form.allow = true;
                 stage.fireEvent(new WindowEvent(stage, WindowEvent.WINDOW_CLOSE_REQUEST));
                 assertEquals(ModalResult.Cancel, context.modalResult());
+                assertEquals(List.of(ModalResult.Cancel, ModalResult.Cancel), form.requests);
                 assertEquals(2, form.checks);
                 assertFalse(stage.isShowing());
             } finally {
@@ -331,6 +395,8 @@ public class AppFormTest extends FxTest {
     public static class ProbeForm extends AppForm {
         private final List<String> calls = new ArrayList<>();
         private CompletableFuture<Void> pending = CompletableFuture.completedFuture(null);
+        private final List<ModalResult> requests = new ArrayList<>();
+        private boolean failCheck;
         private boolean allow;
         private int checks;
 
@@ -381,15 +447,35 @@ public class AppFormTest extends FxTest {
         void setUserClose(boolean value) {
             setClosableByUser(value);
         }
-        /** Counts checks and simulates a veto. */
+        /** Exposes the pending result to the test after each request. */
+        ModalResult pendingResult() {
+            return pendingModalResult();
+        }
+        /** Records requests reaching the overridable close path, excluding the closing hook's nested call. */
+        @Override
+        public boolean closeForm() {
+            if (!isClosing() && !isDisposed()) {
+                requests.add(pendingModalResult());
+            }
+            return super.closeForm();
+        }
+        /** Confirms that validation can see only the pending outcome. */
         @Override
         public boolean canCloseForm() {
             checks++;
+            assertEquals(requests.getLast(), pendingModalResult());
+            assertEquals(ModalResult.None, modalResult());
+            assertEquals(ModalResult.None, context().modalResult());
+            if (failCheck) {
+                throw new IllegalStateException("Validation failed");
+            }
             return allow;
         }
         /** Supplies the outcome after permission is granted. */
         @Override
         protected void passResultBack() {
+            assertEquals(pendingModalResult(), modalResult());
+            assertEquals(pendingModalResult(), context().modalResult());
             calls.add("pass");
             context().setResultData(modalResult().name());
         }

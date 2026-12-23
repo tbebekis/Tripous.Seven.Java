@@ -40,6 +40,7 @@ public class AppForm extends BorderPane implements IBroadcasterListener {
     private boolean setupDone;
     private boolean initialized;
     private boolean closableByUser = true;
+    private ModalResult pendingModalResult = ModalResult.None;
     private boolean checkingClose;
     private boolean closing;
     private volatile boolean disposed;
@@ -78,7 +79,11 @@ public class AppForm extends BorderPane implements IBroadcasterListener {
     private void handleCloseRequest(Event event) {
         event.consume();
         if (closableByUser) {
-            requestClose(isModal() ? ModalResult.Cancel : ModalResult.None);
+            if (isModal()) {
+                setModalResult(ModalResult.Cancel);
+            } else {
+                closeForm();
+            }
         }
     }
     /** Ends subscriptions even when a subclass does not override its cleanup hook. */
@@ -151,43 +156,6 @@ public class AppForm extends BorderPane implements IBroadcasterListener {
             startup.completeExceptionally(failure);
         }
     }
-    /** Checks permission once and publishes a dialog result only for an accepted close. */
-    private boolean requestClose(ModalResult result) {
-        checkFxThread();
-        if (context == null || disposed || checkingClose || closing) {
-            return false;
-        }
-        checkingClose = true;
-        try {
-            if (!canCloseForm()) {
-                return false;
-            }
-        } finally {
-            checkingClose = false;
-        }
-        closing = true;
-        Object previous = context.resultData();
-        try {
-            if (result != ModalResult.None) {
-                context.setModalResult(result);
-                passResultBack();
-            }
-            closing();
-            release();
-        } catch (RuntimeException | Error failure) {
-            if (!disposed) {
-                context.setModalResult(ModalResult.None);
-                context.setResultData(previous);
-            }
-            throw failure;
-        } finally {
-            closing = false;
-        }
-        startup.cancel(false);
-        closed();
-        return true;
-    }
-
     //  ● Construction
     /** Creates an unregistered form. Setup begins after construction. */
     public AppForm() {
@@ -284,13 +252,49 @@ public class AppForm extends BorderPane implements IBroadcasterListener {
     }
 
     //  ● Closing
-    /** Allows the form to veto a close request. */
+    /** Returns the requested outcome during a modal close attempt, or None for a direct close. */
+    protected final ModalResult pendingModalResult() {
+        return pendingModalResult;
+    }
+    /** Checks the pending request before publishing its result or returning any data. */
     public boolean canCloseForm() {
         return true;
     }
-    /** Attempts to close the form and reports whether it closed. */
-    public final boolean closeForm() {
-        return requestClose(ModalResult.None);
+    /** Attempts to close the form. Overrides delegate to this method for validation and cleanup. */
+    public boolean closeForm() {
+        checkFxThread();
+        if (context == null || disposed || checkingClose || closing) {
+            return false;
+        }
+        checkingClose = true;
+        try {
+            if (!canCloseForm()) {
+                return false;
+            }
+        } finally {
+            checkingClose = false;
+        }
+        closing = true;
+        Object previous = context.resultData();
+        try {
+            if (pendingModalResult != ModalResult.None) {
+                context.setModalResult(pendingModalResult);
+                passResultBack();
+            }
+            closing();
+            release();
+        } catch (RuntimeException | Error failure) {
+            if (!disposed) {
+                context.setModalResult(ModalResult.None);
+                context.setResultData(previous);
+            }
+            throw failure;
+        } finally {
+            closing = false;
+        }
+        startup.cancel(false);
+        closed();
+        return true;
     }
     /** Supplies result data to the caller for an accepted dialog outcome. */
     protected void passResultBack() {
@@ -317,8 +321,16 @@ public class AppForm extends BorderPane implements IBroadcasterListener {
     /** Attempts to close a dialog with the specified outcome. */
     public void setModalResult(ModalResult value) {
         Objects.requireNonNull(value, "modal result");
-        if (isModal() && value != ModalResult.None) {
-            requestClose(value);
+        checkFxThread();
+        if (!isModal() || disposed || checkingClose || closing || value == ModalResult.None
+                || pendingModalResult != ModalResult.None) {
+            return;
+        }
+        pendingModalResult = value;
+        try {
+            closeForm();
+        } finally {
+            pendingModalResult = ModalResult.None;
         }
     }
 
