@@ -28,7 +28,7 @@ public class AppFormDialog extends Stage {
         context = value;
         context.setDisplayMode(FormDisplayMode.Dialog);
         context.setParentControl(this);
-        var owner = DialogOwner.findOwner(context.caller());
+        var owner = Ui.getOwnerWindow(context.caller());
         initOwner(owner);
         initModality(owner == null ? Modality.APPLICATION_MODAL : Modality.WINDOW_MODAL);
         setTitle(context.title());
@@ -36,7 +36,7 @@ public class AppFormDialog extends Stage {
         setHeight(640);
         setMinWidth(800);
         setMinHeight(500);
-        DialogOwner.center(this);
+        Ui.center(this);
     }
     /** Opens the stage only if setup has neither failed nor closed the form. */
     private CompletionStage<FormContext> open() {

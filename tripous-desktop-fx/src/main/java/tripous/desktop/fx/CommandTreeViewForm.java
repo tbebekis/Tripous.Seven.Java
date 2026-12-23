@@ -15,7 +15,6 @@ import java.util.concurrent.CompletionStage;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
-import javafx.application.Platform;
 import javafx.scene.control.Button;
 import javafx.scene.control.ToolBar;
 import javafx.scene.control.Tooltip;
@@ -85,22 +84,6 @@ public class CommandTreeViewForm extends AppForm {
         });
         return cell;
     }
-    /** Changes all folder states while keeping the invisible root expanded. */
-    private void expandFolders(TreeItem<CommandDef> parent, boolean expanded) {
-        for (var child : parent.getChildren()) {
-            if (!child.isLeaf()) {
-                child.setExpanded(expanded);
-                expandFolders(child, expanded);
-            }
-        }
-    }
-    /** Reports asynchronous dispatch failures to the application's JavaFX exception handler. */
-    private static void reportFailure(Throwable failure) {
-        Platform.runLater(() -> {
-            var thread = Thread.currentThread();
-            thread.getUncaughtExceptionHandler().uncaughtException(thread, failure);
-        });
-    }
     /** Checks availability at invocation time and dispatches by name without blocking the UI. */
     private void executeCommand(TreeItem<CommandDef> node) {
         if (isDisposed() || node == null || !node.isLeaf() || node.getValue() == null
@@ -111,7 +94,7 @@ public class CommandTreeViewForm extends AppForm {
         if (source.canExecute().test(name)) {
             source.execute().apply(name).whenComplete((result, failure) -> {
                 if (failure != null) {
-                    reportFailure(failure);
+                    Ui.reportFailure(failure);
                 }
             });
         }
@@ -138,8 +121,8 @@ public class CommandTreeViewForm extends AppForm {
             }
         }
         setTop(new ToolBar(
-                createButton("arrow_out.png", "Expand", () -> expandFolders(tree.getRoot(), true)),
-                createButton("arrow_in.png", "Collapse", () -> expandFolders(tree.getRoot(), false)),
+                createButton("arrow_out.png", "Expand", () -> Ui.expandAll(tree, true)),
+                createButton("arrow_in.png", "Collapse", () -> Ui.expandAll(tree, false)),
                 createButton("lightning.png", "Execute", () -> executeCommand(tree.getSelectionModel().getSelectedItem()))));
     }
     /** Leaves keyboard handling to the tree and its host. */

@@ -63,7 +63,7 @@ public class InputBox extends DialogWindow {
         var content = new VBox(10, scroll, edtValue, buttons);
         content.setPadding(new Insets(10));
         setScene(new Scene(content));
-        addEventHandler(WindowEvent.WINDOW_SHOWN, event -> DialogOwner.center(this));
+        addEventHandler(WindowEvent.WINDOW_SHOWN, event -> Ui.center(this));
     }
 
     //  ● Initialization and transfer

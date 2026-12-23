@@ -46,7 +46,7 @@ public class PleaseWaitDialog extends Stage {
         setScene(new Scene(content));
         setMessage(message);
         addEventFilter(WindowEvent.WINDOW_CLOSE_REQUEST, event -> event.consume());
-        addEventHandler(WindowEvent.WINDOW_SHOWN, event -> DialogOwner.center(this));
+        addEventHandler(WindowEvent.WINDOW_SHOWN, event -> Ui.center(this));
     }
 
     //  ● Lifetime
@@ -74,7 +74,7 @@ public class PleaseWaitDialog extends Stage {
         lblMessage.setManaged(lblMessage.isVisible());
         if (isShowing()) {
             sizeToScene();
-            DialogOwner.center(this);
+            Ui.center(this);
         }
     }
 }

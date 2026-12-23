@@ -56,8 +56,8 @@ public class DialogInfo {
         }
         try {
             dialog = type.getConstructor().newInstance();
-            this.caller = caller;
-            parent = DialogOwner.findOwner(caller);
+            this.caller = caller == null ? Ui.mainWindow() : caller;
+            parent = Ui.getOwnerWindow(this.caller);
             this.inputData = inputData == null ? this : inputData;
             modalResult = ModalResult.None;
             resultData = null;

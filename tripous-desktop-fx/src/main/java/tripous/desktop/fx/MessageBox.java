@@ -76,7 +76,7 @@ public class MessageBox extends Stage {
     private static CompletionStage<Boolean> showDialog(MessageBoxMode mode, String message, EventTarget caller) {
         AppForm.checkFxThread();
         var dialog = new MessageBox();
-        var owner = DialogOwner.findOwner(caller);
+        var owner = Ui.getOwnerWindow(caller);
         dialog.initOwner(owner);
         dialog.initModality(owner == null ? Modality.APPLICATION_MODAL : Modality.WINDOW_MODAL);
         dialog.setTitle(switch (mode) {
@@ -109,7 +109,7 @@ public class MessageBox extends Stage {
         dialog.setScene(new Scene(content));
         var result = new CompletableFuture<Boolean>();
         dialog.addEventHandler(WindowEvent.WINDOW_SHOWN, event -> {
-            DialogOwner.center(dialog);
+            Ui.center(dialog);
             btnDefault.requestFocus();
         });
         dialog.addEventHandler(WindowEvent.WINDOW_HIDDEN, event -> result.complete(dialog.dialogResultValue()));

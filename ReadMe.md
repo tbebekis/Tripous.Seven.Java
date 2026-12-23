@@ -2656,6 +2656,38 @@ this overridable method. Delegate to `super.closeForm()` for the single
 `pendingModalResult()` to distinguish Ok, Cancel (including Escape) and
 None (direct close). A veto or an exception clears the pending request.
 
+### Shared JavaFX services
+
+Set `Ui.setMainWindow(stage)` when the host creates its main window. Clear it
+with `Ui.setMainWindow(null)` when the host releases the window.
+`Ui.getParentWindow(caller)` returns only the caller's actual window.
+`Ui.getOwnerWindow(caller)` falls back to the main window and then the
+focused stage. Call UI operations on the JavaFX application thread.
+
+Use `Ui.post()` from any thread to queue a `Runnable` or a supplier of a
+`CompletionStage`. Both start on JavaFX, even when posted from JavaFX.
+Asynchronous failures reach the JavaFX thread's uncaught exception handler.
+`Ui.showWaitCursor(action, caller)` executes a synchronous action and restores
+the previous scene cursor in a finally block. It still runs the action when
+there is no scene or the cursor is bound. Keep long operations off JavaFX.
+
+```java
+Ui.openFileDialog(btnOpen, "csv", ".txt").thenAccept(path -> {
+    if (path != null) {
+        openDocument(path);
+    }
+});
+```
+
+`Ui.openFileDialog()` and `Ui.saveFileDialog()` schedule a native JavaFX
+file chooser and return a `CompletionStage<String>`. The result is the
+selected absolute path, or null on cancellation or when no owner exists.
+The save dialog suggests `file` with the first usable extension. The picker
+does not write the file. Pass null as the caller to use the default owner.
+
+`Ui.expandAll(tree, expanded)` handles every branch and keeps a hidden root
+expanded. The overload accepting a `TreeItem` changes only its descendants.
+
 ### Opening a modal application form
 
 Call `AppFormDialog.showModal()` on the JavaFX application thread. Pass the
@@ -2670,8 +2702,8 @@ CompletionStage<FormContext> result = AppFormDialog.showModal(request);
 The dialog opens without blocking the JavaFX thread. The stage returned by
 `showModal()` completes with the same context after the form's `closed()` hook.
 Opening and startup failures complete it exceptionally. The dialog uses the
-caller's window or the focused stage as owner and centers over it. Without
-either, it uses application modality. The initial size is 960 by 640 and the
+owner returned by `Ui.getOwnerWindow()` and centers over it. Without an
+owner, it uses application modality. The initial size is 960 by 640 and the
 minimum is 800 by 500.
 
 For manual hosting, supply a JavaFX `Stage` as the context's parent and
@@ -2746,6 +2778,10 @@ optional message, call `initOwner()` if needed and then `show()`. Keep long
 operations off the JavaFX thread. Update the message with `setMessage()`
 and call `closeDialog()` on the JavaFX thread on both success and failure.
 Normal window close requests, `close()` and `hide()` leave it open.
+
+`Ui.inputBox()` delegates to `InputBox.showModal()`. Use `Ui.pleaseWait()`
+to share one progress window. Repeated calls update the message and retain
+the original owner. After `closeDialog()` the next call opens a new window.
 
 ### Managing form tabs
 
