@@ -55,11 +55,11 @@ public final class Binder {
     }
     /** Binds a check box to a boolean column. */
     public static Binding bind(CheckBox ch, DataView ds, DataColumn<Boolean> col) {
-        return new CheckBoxBinding(ch, ds, col);
+        return new CheckBoxBinding<>(ch, ds, col, null);
     }
     /** Binds a date picker to a date column and normalizes partial date input. */
     public static Binding bind(DatePicker picker, DataView ds, DataColumn<LocalDate> col) {
-        return new DatePickerBinding(picker, ds, col);
+        return new DatePickerBinding(picker, ds, col, null);
     }
     /** Shows lookup labels in a combo box and stores the selected lookup key. */
     public static <T> Binding bind(ComboBox<DataRow> cbo, DataView ds, DataColumn<T> col,

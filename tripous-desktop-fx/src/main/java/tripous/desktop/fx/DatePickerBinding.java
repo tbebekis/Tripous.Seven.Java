@@ -8,8 +8,10 @@
 
 package tripous.desktop.fx;
 
-import java.time.LocalDate;
 import java.time.DateTimeException;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.Locale;
 import java.util.Objects;
 
@@ -21,6 +23,7 @@ import javafx.scene.input.KeyEvent;
 import javafx.util.StringConverter;
 import tripous.data.DataColumn;
 import tripous.data.DataView;
+import tripous.data.FieldDef;
 
 /** Binds a date picker to a LocalDate column. */
 final class DatePickerBinding extends FieldBinding<LocalDate> {
@@ -28,9 +31,22 @@ final class DatePickerBinding extends FieldBinding<LocalDate> {
     private final StringConverter<LocalDate> originalConverter;
     private final ChangeListener<LocalDate> valueListener = (observable, previous, value) -> writeValue(value);
     private final EventHandler<KeyEvent> editorHandler = this::editorKeyPressed;
+    private final DateTimeFormatter displayFormat;
+    private final DateTimeFormatter editFormat;
+    private final ChangeListener<Boolean> focusListener = (observable, previous, focused) -> changeFormat(focused);
+    private boolean editing;
     private boolean posting;
 
     //  ● Editor handling
+    /** Changes representation without discarding invalid or pending text. */
+    private void changeFormat(boolean focused) {
+        String text = picker.getEditor().getText();
+        boolean clean = Objects.equals(text, picker.getConverter().toString(picker.getValue()));
+        editing = focused;
+        if (clean) {
+            picker.cancelEdit();
+        }
+    }
     /** Discards pending date text on Escape when the calendar is closed. */
     private void editorKeyPressed(KeyEvent event) {
         if (event.getCode() == KeyCode.ESCAPE && !picker.isShowing() && picker.isEditable()) {
@@ -43,19 +59,41 @@ final class DatePickerBinding extends FieldBinding<LocalDate> {
     }
 
     //  ● Date conversion
+    /** Tries the configured editor pattern before normalizing partial dates. */
+    private LocalDate parseDate(String text) {
+        if (text == null || text.isBlank()) {
+            if (!isNullable()) {
+                throw new DateTimeException("A date is required.");
+            }
+            return null;
+        }
+        DateTimeFormatter pattern = editFormat != null ? editFormat : displayFormat;
+        if (pattern != null) {
+            try {
+                return LocalDate.parse(text.strip(), pattern);
+            } catch (DateTimeParseException ignored) {
+                // Partial dates still follow the Tripous date-entry rules.
+            }
+        }
+        return DateInput.parse(text, Locale.getDefault(Locale.Category.FORMAT));
+    }
     /** Parses partial Tripous dates while retaining the control's display formatter. */
     private StringConverter<LocalDate> normalizingConverter(StringConverter<LocalDate> display) {
         return new StringConverter<>() {
             /** Formats the date with the original control converter. */
             @Override
             public String toString(LocalDate date) {
-                return display.toString(date);
+                DateTimeFormatter pattern = editing && editFormat != null ? editFormat : displayFormat;
+                return pattern == null || date == null ? display.toString(date) : pattern.format(date);
             }
             /** Completes partial text using the current locale and date. */
             @Override
             public LocalDate fromString(String text) {
                 try {
-                    return DateInput.parse(text, Locale.getDefault(Locale.Category.FORMAT));
+                    if (isManaged() && Objects.equals(text, toString(picker.getValue()))) {
+                        return picker.getValue();
+                    }
+                    return parseDate(text);
                 } catch (DateTimeException exception) {
                     // DatePicker cancels invalid edits on focus loss before the Save action runs.
                     if (isManaged() && !posting && !picker.isFocused()) {
@@ -69,13 +107,19 @@ final class DatePickerBinding extends FieldBinding<LocalDate> {
 
     //  ● Construction
     /** Initializes the date picker and listens for selected and typed values. */
-    DatePickerBinding(DatePicker picker, DataView ds, DataColumn<LocalDate> col) {
+    DatePickerBinding(DatePicker picker, DataView ds, DataColumn<LocalDate> col, FieldDef field) {
         super(picker, ds, col);
         this.picker = picker;
+        displayFormat = field == null ? null : FieldFormats.date(field.displayFormat());
+        editFormat = field == null ? null : FieldFormats.date(field.editFormat());
+        editing = picker.isFocused();
         originalConverter = picker.converterProperty().get();
         picker.setConverter(normalizingConverter(picker.getConverter()));
         initialize();
         picker.valueProperty().addListener(valueListener);
+        if (editFormat != null) {
+            picker.focusedProperty().addListener(focusListener);
+        }
         picker.getEditor().addEventFilter(KeyEvent.KEY_PRESSED, editorHandler);
     }
 
@@ -120,6 +164,7 @@ final class DatePickerBinding extends FieldBinding<LocalDate> {
     @Override
     void detachControl() {
         picker.valueProperty().removeListener(valueListener);
+        picker.focusedProperty().removeListener(focusListener);
         picker.getEditor().removeEventFilter(KeyEvent.KEY_PRESSED, editorHandler);
         picker.setConverter(originalConverter);
     }

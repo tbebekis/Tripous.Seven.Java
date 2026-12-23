@@ -25,6 +25,7 @@ import javafx.scene.control.TextField;
 import tripous.data.DataColumn;
 import tripous.data.DataRow;
 import tripous.data.DataView;
+import tripous.data.FieldDef;
 
 /** Owns the field bindings for one item view on the JavaFX application thread. */
 public final class ItemBinder implements AutoCloseable {
@@ -41,10 +42,10 @@ public final class ItemBinder implements AutoCloseable {
         }
     }
     /** Checks the lifetime before the factory installs any listeners. */
-    private Binding bindField(Supplier<Binding> factory) {
+    private Binding bindField(FieldDef definition, Supplier<Binding> factory) {
         checkOpen();
         FieldBinding<?> field = (FieldBinding<?>) factory.get();
-        field.onClose(() -> fields.remove(field));
+        field.manage(definition, () -> fields.remove(field));
         fields.add(field);
         return field;
     }
@@ -72,33 +73,65 @@ public final class ItemBinder implements AutoCloseable {
     //  ● Field binding
     /** Binds a single-line text editor. */
     public Binding bind(TextField edt, DataColumn<String> col) {
-        return bindField(() -> Binder.bind(edt, DS, col));
+        return bind(edt, col, null);
+    }
+    /** Binds the TextField with optional field metadata. */
+    public Binding bind(TextField edt, DataColumn<String> col, FieldDef field) {
+        return bindField(field, () -> new TextBinding<>(edt, DS, col,
+                text -> field != null && text.isBlank() ? null : text, value -> value));
     }
     /** Binds a numeric editor using the application locale. */
     public <T extends Number> Binding bindNumber(TextField edt, DataColumn<T> col, Locale locale) {
-        return bindField(() -> Binder.bindNumber(edt, DS, col, locale));
+        return bindNumber(edt, col, locale, null);
+    }
+    /** Binds the TextField with optional field metadata. */
+    public <T extends Number> Binding bindNumber(TextField edt, DataColumn<T> col, Locale locale, FieldDef field) {
+        return bindField(field, () -> FieldFormats.bindNumber(edt, DS, col, locale, field));
     }
     /** Binds a multiline text editor. */
     public Binding bind(TextArea edt, DataColumn<String> col) {
-        return bindField(() -> Binder.bind(edt, DS, col));
+        return bind(edt, col, null);
+    }
+    /** Binds the TextArea with optional field metadata. */
+    public Binding bind(TextArea edt, DataColumn<String> col, FieldDef field) {
+        return bindField(field, () -> new TextBinding<>(edt, DS, col,
+                text -> field != null && text.isBlank() ? null : text, value -> value));
     }
     /** Binds a boolean check box. */
     public Binding bind(CheckBox ch, DataColumn<Boolean> col) {
-        return bindField(() -> Binder.bind(ch, DS, col));
+        return bind(ch, col, null);
+    }
+    /** Binds the CheckBox with optional field metadata. */
+    public <T> Binding bind(CheckBox ch, DataColumn<T> col, FieldDef field) {
+        return bindField(field, () -> new CheckBoxBinding<>(ch, DS, col, field));
     }
     /** Binds a date picker. */
     public Binding bind(DatePicker picker, DataColumn<LocalDate> col) {
-        return bindField(() -> Binder.bind(picker, DS, col));
+        return bind(picker, col, null);
+    }
+    /** Binds the DatePicker with optional field metadata. */
+    public Binding bind(DatePicker picker, DataColumn<LocalDate> col, FieldDef field) {
+        return bindField(field, () -> new DatePickerBinding(picker, DS, col, field));
     }
     /** Binds a combo box that stores the selected lookup key. */
     public <T> Binding bind(ComboBox<DataRow> cbo, DataColumn<T> col, DataView dsChoices,
                             DataColumn<T> colValue, DataColumn<String> colDisplay) {
-        return bindField(() -> Binder.bind(cbo, DS, col, dsChoices, colValue, colDisplay));
+        return bind(cbo, col, dsChoices, colValue, colDisplay, null);
+    }
+    /** Binds the ComboBox with optional field metadata. */
+    public <T> Binding bind(ComboBox<DataRow> cbo, DataColumn<T> col, DataView dsChoices,
+                            DataColumn<T> colValue, DataColumn<String> colDisplay, FieldDef field) {
+        return bindField(field, () -> Binder.bind(cbo, DS, col, dsChoices, colValue, colDisplay));
     }
     /** Binds a list that stores the selected lookup key. */
     public <T> Binding bind(ListView<DataRow> lbo, DataColumn<T> col, DataView dsChoices,
                             DataColumn<T> colValue, DataColumn<String> colDisplay) {
-        return bindField(() -> Binder.bind(lbo, DS, col, dsChoices, colValue, colDisplay));
+        return bind(lbo, col, dsChoices, colValue, colDisplay, null);
+    }
+    /** Binds the ListView with optional field metadata. */
+    public <T> Binding bind(ListView<DataRow> lbo, DataColumn<T> col, DataView dsChoices,
+                            DataColumn<T> colValue, DataColumn<String> colDisplay, FieldDef field) {
+        return bindField(field, () -> Binder.bind(lbo, DS, col, dsChoices, colValue, colDisplay));
     }
 
     //  ● Synchronization
@@ -113,7 +146,7 @@ public final class ItemBinder implements AutoCloseable {
     public boolean applyPendingEdits() {
         checkOpen();
         for (var field : List.copyOf(fields)) {
-            if (!field.postBeforeNavigation()) {
+            if (!field.applyItemEdit()) {
                 return false;
             }
         }

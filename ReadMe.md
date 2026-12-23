@@ -2666,6 +2666,21 @@ Before saving, stop if `binder.applyPendingEdits()` returns false. Invalid numbe
 
 Closing an individual binding removes it from the read-only `bindings()` view. Use `clear()` to disconnect all fields for reuse with the same view. Call `close()` when the form closes and create a new binder when switching views. The form retains ownership of the data source.
 
+### Applying field definitions
+
+Pass a `FieldDef` as the last argument to any `ItemBinder` field overload. The binder reads the metadata at binding time. Rebind the field after changing its definition.
+
+```java
+binder.bind(edtName, colName, fieldName);
+binder.bindNumber(edtLimit, colLimit, locale, fieldLimit);
+binder.bind(chActive, colActive, fieldActive);
+```
+
+- A read-only or computed column, `ReadOnly`, or `ReadOnlyUI` prevents edits. Text controls remain selectable. Other editors are disabled. The form controls the editing mode for `ReadOnlyEdit`.
+- Both the column and the field must allow null. With a definition, blank text becomes null. A required editor rejects blank input and a required lookup restores its selection. Save checks required values even if the editor was initially empty.
+- Integral check boxes require `field.isBoolean()` or `col.isCheckBox()`. Null and zero display as unchecked. All other integers display as checked. Toggling writes zero or one in the column's type.
+- Numeric and date editors switch between `displayFormat` and `editFormat` on focus changes. Formatting alone never writes the rounded value back. Numbers support Java decimal patterns and the standard N, F and D forms (for example `N2`, `F3` and `D4`). Dates use Java date patterns such as `dd.MM.yyyy` and retain Tripous partial date input. Without an explicit numeric edit pattern, the editor shows the full precision without grouping.
+
 ## JavaFX integration tests
 
 From a graphical desktop session, run `mvn -Pjavafx-integration verify` to run

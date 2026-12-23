@@ -13,9 +13,11 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 import javafx.scene.control.Control;
+import javafx.scene.control.TextInputControl;
 import tripous.data.DataColumn;
 import tripous.data.DataRow;
 import tripous.data.DataView;
+import tripous.data.FieldDef;
 import tripous.data.DataTableEvent;
 
 /** Shares current-row synchronization and listener lifetime across field bindings. */
@@ -32,6 +34,9 @@ abstract class FieldBinding<T> extends Binding {
     private boolean updating;
     private boolean closed;
     private Runnable onClose;
+    private boolean readOnly;
+    private boolean restoreEditable;
+    private boolean nullable = true;
 
     //  ● Private methods
     /** Updates the control when the current row changes. */
@@ -65,7 +70,7 @@ abstract class FieldBinding<T> extends Binding {
             displayedValue = value;
             updateControl(() -> {
                 showValue(value);
-                control.setDisable(initiallyDisabled || row == null);
+                control.setDisable(initiallyDisabled || row == null || (readOnly && !(control instanceof TextInputControl)));
             });
         }
     }
@@ -97,10 +102,40 @@ abstract class FieldBinding<T> extends Binding {
         DS.addPositionListener(positionListener);
         DS.addDataListener(dataListener);
     }
-
-    /** Registers removal from the owning item binder. */
-    final void onClose(Runnable action) {
+    /** Applies the field constraints once when the item binder takes ownership. */
+    final void manage(FieldDef field, Runnable action) {
         onClose = action;
+        readOnly = col.readOnly() || col.isComputed() || (field != null && (field.isReadOnly() || field.isReadOnlyUI()));
+        nullable = col.allowDbNull() && (field == null || field.isNullable());
+        if (readOnly) {
+            if (control instanceof TextInputControl edt) {
+                restoreEditable = edt.isEditable();
+                if (restoreEditable) {
+                    edt.setEditable(false);
+                    if (edt.isFocused()) {
+                        refresh(true);
+                    }
+                }
+            } else {
+                control.setDisable(true);
+            }
+        }
+    }
+    /** Returns whether both the column and the field permit null edits. */
+    final boolean isNullable() {
+        return nullable;
+    }
+    /** Validates required fields even when their initial value was null. */
+    final boolean applyItemEdit() {
+        if (closed || readOnly || control.isDisabled()
+                || (control instanceof TextInputControl edt && !edt.isEditable())) {
+            return true;
+        }
+        if (!postBeforeNavigation()) {
+            return false;
+        }
+        DataRow row = boundRow();
+        return nullable || row == null || !row.isNullOrEmpty(col);
     }
     /** Reports whether a form will validate pending input before saving. */
     final boolean isManaged() {
@@ -110,14 +145,17 @@ abstract class FieldBinding<T> extends Binding {
     //  ● Event handling
     /** Writes a user edit to the current row. */
     final void writeValue(T value) {
-        if (!updating && !closed && !control.isDisabled()) {
+        if (!updating && !closed && !readOnly && !control.isDisabled()) {
+            if (value == null && !nullable) {
+                refresh(true);
+                return;
+            }
             DataRow row = boundRow();
             if (row != null) {
                 row.set(col, value);
             }
         }
     }
-
     /** Posts any pending edit and reports whether navigation may continue. */
     boolean postBeforeNavigation() {
         return true;
@@ -154,6 +192,9 @@ abstract class FieldBinding<T> extends Binding {
                 onClose = null;
             }
             detachControl();
+            if (restoreEditable && control instanceof TextInputControl edt) {
+                edt.setEditable(true);
+            }
             control.setDisable(initiallyDisabled);
         }
     }

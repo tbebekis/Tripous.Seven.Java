@@ -25,15 +25,22 @@ final class TextBinding<T> extends FieldBinding<T> {
     private final TextInputControl edt;
     private final Function<String, T> parse;
     private final Function<T, String> format;
+    private final Function<T, String> editFormat;
+    private T displayedValue;
     private final EventHandler<KeyEvent> keyHandler = this::keyPressed;
-    private final ChangeListener<Boolean> focusListener = (observable, previous, focused) -> {
-        if (!focused) {
-            applyPendingEdit();
-        }
-    };
+    private final ChangeListener<Boolean> focusListener = (observable, previous, focused) -> focusChanged(focused);
     private String displayedText;
 
     //  ● Private methods
+    /** Switches patterns only when the editor contains no unposted input. */
+    private void focusChanged(boolean focused) {
+        if (!focused) {
+            applyPendingEdit();
+        }
+        if (format != editFormat && edt.isEditable() && Objects.equals(displayedText, edt.getText())) {
+            showValue(displayedValue);
+        }
+    }
     /** Discards an uncommitted edit on Escape or inserts a multiline break. */
     private void keyPressed(KeyEvent event) {
         if (event.getCode() == KeyCode.ESCAPE && !Objects.equals(displayedText, edt.getText())) {
@@ -51,7 +58,13 @@ final class TextBinding<T> extends FieldBinding<T> {
     /** Installs focus and keyboard handlers for applying edits. */
     TextBinding(TextInputControl edt, DataView ds, DataColumn<T> col,
                 Function<String, T> parse, Function<T, String> format) {
+        this(edt, ds, col, parse, format, format);
+    }
+    /** Uses a separate pattern while the editor has focus. */
+    TextBinding(TextInputControl edt, DataView ds, DataColumn<T> col, Function<String, T> parse,
+                Function<T, String> format, Function<T, String> editFormat) {
         super(edt, ds, col);
+        this.editFormat = editFormat;
         this.edt = edt;
         this.parse = parse;
         this.format = format;
@@ -75,7 +88,11 @@ final class TextBinding<T> extends FieldBinding<T> {
             return true;
         }
         try {
-            writeValue(parse.apply(edt.getText()));
+            T value = parse.apply(edt.getText());
+            if (!isNullable() && (value == null || value instanceof String text && text.isBlank())) {
+                return false;
+            }
+            writeValue(value);
         } catch (IllegalArgumentException | ArithmeticException exception) {
             return false;
         }
@@ -87,7 +104,9 @@ final class TextBinding<T> extends FieldBinding<T> {
     /** Displays the formatted value, using empty text for null. */
     @Override
     void showValue(T value) {
-        displayedText = Objects.requireNonNullElse(format.apply(value), "");
+        displayedValue = value;
+        var formatter = edt.isEditable() && edt.isFocused() ? editFormat : format;
+        displayedText = Objects.requireNonNullElse(formatter.apply(value), "");
         edt.setText(displayedText);
     }
 
