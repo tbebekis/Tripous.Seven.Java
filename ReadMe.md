@@ -688,6 +688,25 @@ validation to the caller. A mismatched password returns false. Malformed
 Base64 or a nonpositive iteration count raises an exception.
 `SecTest` includes fixed C# fixtures so the Java tests run without .NET.
 
+## Encrypting text for exchange with C#
+
+`Sec.encrypt()` and `Sec.decrypt()` use the Tripous.Seven AES-256-GCM
+format. Generate a separate salt for encryption and keep it and the
+iteration count with the encrypted message. Do not reuse the account
+password hash as an encryption key.
+
+```java
+String salt = Sec.createSalt();
+int iterations = 600_000;
+String encoded = Sec.encrypt(message, password, salt, iterations);
+String restored = Sec.decrypt(encoded, password, salt, iterations);
+```
+
+The Base64 payload contains a fresh 12-byte nonce, a 16-byte authentication
+tag and the encrypted UTF-8 bytes, in that order. Empty text is valid.
+Malformed Base64 and incomplete headers raise `IllegalArgumentException`.
+Authentication failure raises `SecurityException` without returning plaintext.
+
 ## Application accounts
 
 Create an `AppUserAccounts` with the connection that owns the installed

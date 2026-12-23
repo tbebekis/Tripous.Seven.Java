@@ -11,11 +11,14 @@ package tripous.tests;
 import org.junit.jupiter.api.Test;
 import tripous.Sec;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Verifies the password format shared with Tripous.Seven for C#. */
+/** Verifies the password and encryption formats shared with Tripous.Seven for C#. */
 class SecTest {
     private static final String salt = "AAECAwQFBgcICQoLDA0ODw==";
 
@@ -65,5 +68,72 @@ class SecTest {
         assertThrows(IllegalArgumentException.class, () -> Sec.deriveKey("sample", salt, -1));
         assertThrows(IllegalArgumentException.class, () -> Sec.deriveKey("sample", "!!!!", 1));
         assertThrows(IllegalArgumentException.class, () -> Sec.verifyPassword("sample", "AA", salt, 1));
+    }
+
+    //  ● Authenticated encryption
+    /** Decrypts fixed Tripous.Seven .NET messages, including one with no ciphertext bytes. */
+    @Test
+    void decryptsCSharpMessages() {
+        String password = "δοκιμή🌍";
+        assertEquals("", Sec.decrypt("LDuk09keTASPrSvw0jsDSpaDa3EVS68eqWFBoA==", password, salt, 1_000));
+        assertEquals("Λεκτικό για δοκιμή", Sec.decrypt(
+                "QDopkjnyb3gv8egYS3fefd+PJzZ94biBLikAWoaXfxal+qwxpW0lx9Q13RnKS9XyGyNCbSBwCoBrEcMVjpY=", password, salt, 1_000));
+        assertEquals("漢字\0🌍e\u0301\n", Sec.decrypt(
+                "SNOM7gGtFBA69wA2SJ+ABfTdiAPjLKCIAJ1s7bVUMSYxV6cRSt4udL1Qyg==", password, salt, 1_000));
+    }
+    /** Each payload has a twelve-byte nonce and a sixteen-byte tag before the UTF-8 ciphertext. */
+    @Test
+    void roundTripsText() {
+        String password = "  Λέξη 🌍  ";
+        for (String message : List.of("", " ", "\t\r\n", "Ελληνικά", "漢字\0🌍e\u0301", "λ".repeat(65_537))) {
+            String encoded = Sec.encrypt(message, password, salt, 1_000);
+            byte[] payload = Base64.getDecoder().decode(encoded);
+            assertEquals(28 + message.getBytes(StandardCharsets.UTF_8).length, payload.length);
+            assertEquals(message, Sec.decrypt(" \t" + encoded + "\r\n", password, salt, 1_000));
+        }
+    }
+    /** Matches .NET replacement of unpaired surrogates in plaintext while preserving valid pairs. */
+    @Test
+    void replacesMalformedPlainText() {
+        String encoded = Sec.encrypt("\uD800x\uDC00🌍", "sample", salt, 1_000);
+        assertEquals("\uFFFDx\uFFFD🌍", Sec.decrypt(encoded, "sample", salt, 1_000));
+    }
+    /** Independent encryptions of the same text use different nonces. */
+    @Test
+    void freshNonce() {
+        byte[] first = Base64.getDecoder().decode(Sec.encrypt("message", "sample", salt, 1_000));
+        byte[] second = Base64.getDecoder().decode(Sec.encrypt("message", "sample", salt, 1_000));
+        assertFalse(Arrays.equals(first, 0, 12, second, 0, 12));
+    }
+    /** Authentication covers the nonce, tag and ciphertext, including the empty message. */
+    @Test
+    void rejectsModifiedMessages() {
+        for (String text : List.of("", "message")) {
+            String encoded = Sec.encrypt(text, "sample", salt, 1_000);
+            for (int index : new int[]{0, 11, 12, 27, Base64.getDecoder().decode(encoded).length - 1}) {
+                byte[] payload = Base64.getDecoder().decode(encoded);
+                payload[index] ^= 1;
+                String modified = Base64.getEncoder().encodeToString(payload);
+                assertThrows(SecurityException.class, () -> Sec.decrypt(modified, "sample", salt, 1_000));
+            }
+        }
+    }
+    /** No text is returned if any of the key derivation inputs differ. */
+    @Test
+    void authenticationRequiresMatchingInputs() {
+        String encoded = Sec.encrypt("message", "sample", salt, 1_000);
+        assertThrows(SecurityException.class, () -> Sec.decrypt(encoded, "different", salt, 1_000));
+        assertThrows(SecurityException.class, () -> Sec.decrypt(encoded, "sample", Sec.createSalt(), 1_000));
+        assertThrows(SecurityException.class, () -> Sec.decrypt(encoded, "sample", salt, 1_001));
+    }
+    /** Rejects invalid encodings, incomplete headers and invalid key derivation parameters. */
+    @Test
+    void rejectsInvalidEncryptionInputs() {
+        for (String text : List.of("", "!!!!", "AA", Base64.getEncoder().encodeToString(new byte[27]))) {
+            assertThrows(IllegalArgumentException.class, () -> Sec.decrypt(text, "sample", salt, 1_000));
+        }
+        assertThrows(NullPointerException.class, () -> Sec.encrypt(null, "sample", salt, 1_000));
+        assertThrows(IllegalArgumentException.class, () -> Sec.encrypt("text", "sample", salt, 0));
+        assertThrows(IllegalArgumentException.class, () -> Sec.encrypt("text", "sample", "!!!!", 1_000));
     }
 }
