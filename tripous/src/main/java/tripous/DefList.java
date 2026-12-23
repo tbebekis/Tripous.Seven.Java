@@ -8,10 +8,12 @@
 
 package tripous;
 
+import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 
@@ -112,9 +114,10 @@ public class DefList<T extends IDef> extends TripousList<T> implements IJsonLoad
         add(index + 1, item);
         return true;
     }
-    /** Sorts by effective title key, preserving the order of equal keys. */
+    /** Sorts by title key using the current formatting locale, preserving the order of equal keys. */
     public void sort() {
-        sort(Comparator.comparing(IDef::titleKey, Comparator.nullsFirst(Comparator.naturalOrder())));
+        Collator collator = Collator.getInstance(Locale.getDefault(Locale.Category.FORMAT));
+        sort(Comparator.comparing(IDef::titleKey, Comparator.nullsFirst(collator)));
     }
 
     //  ● Descriptors

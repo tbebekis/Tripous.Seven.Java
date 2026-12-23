@@ -13,6 +13,7 @@ import tripous.*;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.NoSuchElementException;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -104,7 +105,52 @@ public class DefListTest {
         assertEquals(List.of(second, first), list);
         assertFalse(list.allowDuplicateNames());
     }
-    /** Inserts relative to anchors and sorts by title using reset and individual adds. */
+    /** Orders Greek keys linguistically, ignoring display titles and preserving ties. */
+    @Test
+    void sortsGreekTitleKeys() {
+        Locale original = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag("el-GR"));
+            var list = new Samples();
+            var beta = new SampleDef() {
+                /** Supplies a display title that would put this descriptor first. */
+                @Override
+                public String title() {
+                    return "Αθήνα";
+                }
+            };
+            beta.setName("First");
+            beta.setTitleKey("Βήτα");
+            list.add(beta);
+            var alpha = list.findOrAdd("Second");
+            var anotherAlpha = list.findOrAdd("Third");
+            alpha.setTitleKey("άλφα");
+            anotherAlpha.setTitleKey("άλφα");
+            list.sort();
+            assertEquals(List.of(alpha, anotherAlpha, beta), list);
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, original);
+        }
+    }
+    /** Re-evaluates the formatting locale on each sort of the same list. */
+    @Test
+    void followsFormattingLocale() {
+        Locale original = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            var list = new Samples();
+            var z = list.findOrAdd("Z");
+            var umlaut = list.findOrAdd("Ä");
+            Locale.setDefault(Locale.Category.FORMAT, Locale.GERMANY);
+            list.sort();
+            assertEquals(List.of(umlaut, z), list);
+            Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag("sv-SE"));
+            list.sort();
+            assertEquals(List.of(z, umlaut), list);
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, original);
+        }
+    }
+    /** Inserts relative to anchors and sorts by title key using reset and individual adds. */
     @Test
     void ordersAndChecksDescriptors() {
         var list = new Samples();
