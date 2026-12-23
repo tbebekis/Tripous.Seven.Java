@@ -8,6 +8,9 @@
 
 package tripous.desktop.fx;
 
+import java.sql.SQLException;
+import java.util.EnumSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -20,6 +23,7 @@ import javafx.event.EventTarget;
 import javafx.scene.Cursor;
 import javafx.scene.Node;
 import javafx.scene.Scene;
+import javafx.scene.control.ComboBox;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TreeItem;
 import javafx.scene.control.TreeView;
@@ -27,9 +31,24 @@ import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 import javafx.stage.WindowEvent;
+import tripous.UserContext;
+import tripous.data.Config;
+import tripous.data.ConfigScope;
+import tripous.data.ConfigValueKind;
+import tripous.data.DataRegistry;
 
 /** Shared JavaFX services for desktop hosts, dialogs and controls. */
 public final class Ui {
+    public static final String THEME = "Ui.Theme";
+    public static final String DEFAULT_THEME = "Default";
+    public static final String LIGHT_THEME = "Light";
+    public static final String DARK_THEME = "Dark";
+    public static final String SLATE_THEME = "Slate";
+    public static final String FOREST_THEME = "Forest";
+    public static final String COFFEE_THEME = "Coffee";
+    private static final List<String> standardThemes = List.of(DEFAULT_THEME, LIGHT_THEME, DARK_THEME,
+            SLATE_THEME, FOREST_THEME, COFFEE_THEME);
+    private static volatile List<String> supportedThemes = List.of(DEFAULT_THEME);
     private static final UiGlobalSettings settings = new UiGlobalSettings();
     private static volatile String uiGlobalSettingsFileName = "UiGlobalSettings.json";
     private static Window mainWindow;
@@ -93,6 +112,84 @@ public final class Ui {
     /** Sets the settings file name relative to the application folder. */
     public static void setUiGlobalSettingsFileName(String value) {
         uiGlobalSettingsFileName = Objects.requireNonNull(value, "value");
+    }
+
+    //  ● Themes
+    /** Returns the six standard names in selector order. */
+    public static List<String> standardThemes() {
+        return standardThemes;
+    }
+    /** Returns the immutable set of names enabled by this host, initially Default only. */
+    public static List<String> supportedThemes() {
+        return supportedThemes;
+    }
+    /** Replaces the host's supported names, falling back to Default for an empty list. */
+    public static void setSupportedThemes(List<String> value) {
+        supportedThemes = value == null || value.isEmpty() ? List.of(DEFAULT_THEME) : List.copyOf(value);
+    }
+    /** Resolves a supported name without regard to case, falling back to Default. */
+    public static String normalizeThemeName(String name) {
+        for (String theme : supportedThemes) {
+            if (theme.equalsIgnoreCase(name) && !theme.isBlank()) {
+                return theme;
+            }
+        }
+        return DEFAULT_THEME;
+    }
+    /** Applies a theme to open windows and future scenes on the JavaFX thread. */
+    public static void applyTheme(String name) {
+        AppForm.checkFxThread();
+        UiThemes.apply(normalizeThemeName(name));
+    }
+    /** Registers the desktop appearance preference before the host reads configuration. */
+    public static void registerThemeSetting(EnumSet<ConfigScope> scopes) {
+        var definition = DataRegistry.addConfigProperty(THEME);
+        definition.setTitleKey("Theme");
+        definition.setGroupName("Appearance");
+        definition.setKind(ConfigValueKind.String);
+        definition.setScopes(scopes);
+        definition.setDefaultValue(DARK_THEME);
+    }
+    /** Reads the application theme. */
+    public static String getConfiguredTheme() throws SQLException {
+        return getConfiguredTheme(null);
+    }
+    /** Returns a canonical standard name or Dark for unknown stored values. */
+    public static String getConfiguredTheme(UserContext context) throws SQLException {
+        String value = Config.getValue(THEME, context);
+        for (String theme : standardThemes) {
+            if (theme.equalsIgnoreCase(value)) {
+                return theme;
+            }
+        }
+        return DARK_THEME;
+    }
+    /** Persists and applies the application theme. */
+    public static void saveConfiguredTheme(String theme) throws SQLException {
+        saveConfiguredTheme(theme, null);
+    }
+    /** Persists the application or user preference before changing the display. */
+    public static void saveConfiguredTheme(String theme, UserContext context) throws SQLException {
+        AppForm.checkFxThread();
+        if (context == null) {
+            Config.setApplicationValue(THEME, theme);
+        } else {
+            Config.setValue(THEME, theme, ConfigScope.User, context);
+        }
+        applyTheme(theme);
+    }
+    /** Connects a selector to the application preference. */
+    public static void initializeConfiguredThemeSelector(ComboBox<String> selector) throws SQLException {
+        initializeConfiguredThemeSelector(selector, null);
+    }
+    /** Enables standard themes and binds the selector to this configuration context. */
+    public static void initializeConfiguredThemeSelector(ComboBox<String> selector, UserContext context)
+            throws SQLException {
+        AppForm.checkFxThread();
+        Objects.requireNonNull(selector, "selector");
+        String theme = getConfiguredTheme(context);
+        setSupportedThemes(standardThemes);
+        UiThemes.initializeSelector(selector, context, theme);
     }
 
     //  ● Ownership

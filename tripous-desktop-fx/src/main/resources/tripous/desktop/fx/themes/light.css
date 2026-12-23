@@ -1,0 +1,15 @@
+/* Tripous.Seven | Copyright (c) 2026 Theodoros Bebekis | SPDX-License-Identifier: MIT */
+
+.root {
+    -tp-window: #F6F8FB;
+    -tp-surface: #E7EDF5;
+    -tp-form: #FFFFFF;
+    -tp-hover: #DCE8F7;
+    -tp-accent: #195CAD;
+    -tp-accent-hover: #104787;
+    -tp-log-text: #526780;
+    -tp-selection: #CFE4FF;
+    -tp-grid-line: #C5D1DF;
+    -tp-text: #182B40;
+    -tp-on-accent: #FFFFFF;
+}

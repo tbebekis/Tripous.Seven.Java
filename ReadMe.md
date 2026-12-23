@@ -2582,6 +2582,10 @@ mvn -pl Demos/tripous-desktop-demo javafx:run
 
 In IntelliJ IDEA, open the root `pom.xml` as a Maven project and select **Customer Demo** from the Run/Debug configurations. This configuration starts `CustomerDemoLauncher` and enables native access for the `javafx.graphics` module.
 
+Use the **Theme** selector next to the Customers heading to preview all
+six desktop themes. The demo starts in Dark and keeps the choice for the
+current session. It runs without a configuration database.
+
 Select a customer, edit the name in the text field, and leave the field. You can also edit the name by double-clicking its cell in the grid. Click the **Name** column header to sort. If editing a name changes its position in the sorted grid, the same record remains selected.
 
 The **Filter by name** field filters the grid as you type. The current record stays selected while it remains visible. If the filter hides it, the first visible row becomes selected. When there are no matches, the fields are cleared.
@@ -2687,6 +2691,47 @@ does not write the file. Pass null as the caller to use the default owner.
 
 `Ui.expandAll(tree, expanded)` handles every branch and keeps a hidden root
 expanded. The overload accepting a `TreeItem` changes only its descendants.
+
+### Desktop themes
+
+The standard names are Default, Light, Dark, Slate, Forest and Coffee.
+Default follows the color scheme reported by JavaFX and responds to
+system appearance changes. Slate, Forest and Coffee use the nine palette
+colors from the corresponding Avalonia themes.
+
+Initially only Default is enabled. To enable the standard set and switch
+the application appearance without a database, run this on the JavaFX thread.
+
+```java
+Ui.setSupportedThemes(Ui.standardThemes());
+Ui.applyTheme("Forest");
+```
+
+`Ui.normalizeThemeName()` matches the enabled names ignoring case and falls
+back to Default. The first call to `applyTheme()` starts observing JavaFX
+windows. Each scene receives a palette and the shared control stylesheet.
+Switching themes updates open windows, including dialogs and popups. New
+windows and replacement scenes inherit the current theme. Application
+stylesheets keep their order and can override the shared rules.
+
+For persistent preferences, register the setting once when building the
+registry. Use the configured selector after setting up the default database
+connection and system schema.
+
+```java
+Ui.registerThemeSetting(EnumSet.of(ConfigScope.System, ConfigScope.User));
+Ui.initializeConfiguredThemeSelector(cboTheme, userContext);
+```
+
+The selector enables all standard names, applies the stored preference and
+saves subsequent changes through `Config`. Omit the context to write the
+application preference. A user context writes a user override. Reinitializing
+the same selector replaces its old context. A failed write restores the
+previous choice and reports the failure on the JavaFX thread.
+
+`Ui.getConfiguredTheme()` resolves the `Ui.Theme` setting and returns Dark
+for an unknown stored name. `Ui.saveConfiguredTheme()` saves before applying
+the selected theme. Both methods have overloads accepting a user context.
 
 ### Desktop settings
 

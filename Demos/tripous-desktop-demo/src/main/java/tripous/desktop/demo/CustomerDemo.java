@@ -22,6 +22,7 @@ import javafx.beans.property.SimpleLongProperty;
 import javafx.beans.property.SimpleObjectProperty;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.geometry.Insets;
+import javafx.geometry.Pos;
 import javafx.event.ActionEvent;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
@@ -41,6 +42,7 @@ import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 import javafx.util.Callback;
@@ -53,6 +55,7 @@ import tripous.data.DataTableEvent;
 import tripous.data.MemTable;
 import tripous.desktop.fx.Binder;
 import tripous.desktop.fx.Binding;
+import tripous.desktop.fx.Ui;
 
 /** Demonstrates browsing and editing customers. */
 public class CustomerDemo extends Application {
@@ -86,6 +89,27 @@ public class CustomerDemo extends Application {
     private final DataColumn<String> colCountryName = new DataColumn<>("Name", String.class);
     private long nextCustomerId;
     private final List<Binding> bindings = new ArrayList<>();
+
+    //  ● Appearance
+    /** Previews the standard themes without requiring a configuration database. */
+    private HBox createHeader() {
+        Ui.setSupportedThemes(Ui.standardThemes());
+        var cboTheme = new ComboBox<String>();
+        cboTheme.setId("cboTheme");
+        cboTheme.getItems().setAll(Ui.standardThemes());
+        cboTheme.setPrefWidth(145);
+        cboTheme.valueProperty().addListener((source, previous, theme) -> Ui.applyTheme(theme));
+        cboTheme.setValue(Ui.DARK_THEME);
+        var lblTheme = new Label("Theme");
+        lblTheme.setLabelFor(cboTheme);
+        var lblTitle = new Label("Customers");
+        lblTitle.getStyleClass().add("page-title");
+        var space = new Region();
+        HBox.setHgrow(space, Priority.ALWAYS);
+        var header = new HBox(12, lblTitle, space, lblTheme, cboTheme);
+        header.setAlignment(Pos.CENTER_LEFT);
+        return header;
+    }
 
     //  ● Startup
     /** Creates and shows the customer form with sample data. */
@@ -159,19 +183,40 @@ public class CustomerDemo extends Application {
         lblId.setLabelFor(edtId);
         Label lblName = new Label(colName.caption());
         lblName.setLabelFor(edtName);
+        btnNew.getStyleClass().add("accent");
         HBox actions = new HBox(8, btnNew, btnEdit, btnDelete, btnAccept, btnRevert);
         HBox navigation = new HBox(8, btnFirst, btnPrevious, btnNext, btnLast);
         Label lblContactName = new Label("Contact name");
         lblContactName.setLabelFor(edtContact);
         HBox contactEntry = new HBox(8, lblContactName, edtContact, btnAddContact);
-        VBox content = new VBox(8, lblFilter, edtFilter, gridCustomers, navigation, lblId, edtId,
-                lblName, edtName, actions, new Label("Contacts"), gridContacts, contactEntry);
+        contactEntry.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(edtContact, Priority.ALWAYS);
+        var name = new VBox(5, lblName, edtName);
+        HBox.setHgrow(name, Priority.ALWAYS);
+        edtId.setPrefColumnCount(6);
+        var customer = new HBox(12, new VBox(5, lblId, edtId), name);
+        var lblContacts = new Label("Contacts");
+        lblContacts.getStyleClass().add("section-title");
+        VBox content = new VBox(10, lblFilter, edtFilter, gridCustomers, navigation, customer,
+                actions, lblContacts, gridContacts, contactEntry);
+        gridCustomers.setPrefHeight(170);
+        VBox.setVgrow(gridCustomers, Priority.ALWAYS);
+        VBox.setVgrow(gridContacts, Priority.ALWAYS);
         VBox fields = createBoundFields();
+        var lblDetails = new Label("Customer details");
+        lblDetails.getStyleClass().add("section-title");
+        fields.getChildren().addFirst(lblDetails);
+        fields.getStyleClass().add("details");
         HBox layout = new HBox(20, content, fields);
-        layout.setPadding(new Insets(16));
         HBox.setHgrow(content, Priority.ALWAYS);
+        var root = new VBox(16, createHeader(), layout);
+        root.setPadding(new Insets(20));
+        root.getStyleClass().add("customer-demo");
+        VBox.setVgrow(layout, Priority.ALWAYS);
         stage.setTitle("Tripous.Seven — Customers");
-        stage.setScene(new Scene(layout, 1000, 680));
+        var scene = new Scene(root, 1120, 750);
+        scene.getStylesheets().add(CustomerDemo.class.getResource("customers.css").toExternalForm());
+        stage.setScene(scene);
         stage.show();
     }
 
@@ -274,7 +319,10 @@ public class CustomerDemo extends Application {
                 new VBox(4, lblPaymentDays, edtPaymentDays));
         VBox fields = new VBox(8, chActive, lblNotes, edtNotes, lblCountry, cboCountry, lblCountries, lboCountries,
                 lblSince, edtSince, numbers);
-        fields.setPrefWidth(270);
+        fields.setPrefWidth(295);
+        cboCountry.setMaxWidth(Double.MAX_VALUE);
+        edtSince.setMaxWidth(Double.MAX_VALUE);
+        VBox.setVgrow(lboCountries, Priority.ALWAYS);
         return fields;
     }
 
@@ -308,6 +356,7 @@ public class CustomerDemo extends Application {
         edtContact.setOnAction(event -> btnAddContact.fire());
 
         gridContacts.setPrefHeight(160);
+        gridContacts.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
         bindings.add(Binder.bind(gridContacts, dsContacts, true));
     }
 
@@ -348,6 +397,7 @@ public class CustomerDemo extends Application {
     //  ● Grid binding
     /** Connects grid columns, sorting, editing, and selection to the data source. */
     private void configureGrid() {
+        gridCustomers.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
         Locale applicationLocale = Locale.getDefault(Locale.Category.FORMAT);
         TableColumn<DataRow, Number> colGridId = new TableColumn<>(colId.caption());
         colGridId.setCellValueFactory(cell -> new SimpleLongProperty(cell.getValue().get(colId)));
@@ -388,7 +438,7 @@ public class CustomerDemo extends Application {
         gridColumn.setCellValueFactory(cell -> new SimpleObjectProperty<>(cell.getValue().get(col)));
         gridColumn.setCellFactory(editor);
         gridColumn.setOnEditCommit(event -> event.getRowValue().set(col, event.getNewValue()));
-        gridColumn.setPrefWidth(105);
+        gridColumn.setPrefWidth(col == colSince ? 144 : col == colPaymentDays ? 128 : 105);
         gridCustomers.getColumns().add(gridColumn);
     }
     /** Updates the current customer ID and the form's navigation controls. */

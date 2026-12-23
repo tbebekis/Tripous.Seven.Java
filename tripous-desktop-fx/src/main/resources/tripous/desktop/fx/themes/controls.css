@@ -1,0 +1,110 @@
+/* Tripous.Seven | Copyright (c) 2026 Theodoros Bebekis | SPDX-License-Identifier: MIT */
+
+/* Map the application palette to the JavaFX control skin's looked-up colors. */
+.root {
+    -fx-base: -tp-surface;
+    -fx-background: -tp-window;
+    -fx-control-inner-background: -tp-form;
+    -fx-control-inner-background-alt: -tp-form;
+    -fx-accent: -tp-accent;
+    -fx-focus-color: -tp-accent;
+    -fx-faint-focus-color: transparent;
+    -fx-selection-bar: -tp-selection;
+    -fx-selection-bar-non-focused: -tp-selection;
+    -fx-selection-bar-text: -tp-text;
+    -fx-text-background-color: -tp-text;
+    -fx-text-base-color: -tp-text;
+    -fx-box-border: -tp-grid-line;
+    -fx-text-box-border: -tp-grid-line;
+    -fx-mark-color: -tp-text;
+    -fx-mark-highlight-color: transparent;
+}
+.app-form, .modal-dialog, .dialog-pane { -fx-background-color: -tp-form; }
+.tool-bar, .tab-pane > .tab-header-area > .tab-header-background,
+.titled-pane > .title { -fx-background-color: -tp-surface; }
+.tab-pane > .tab-header-area .tab { -fx-background-color: -tp-surface; }
+.tab-pane > .tab-header-area .tab:hover { -fx-background-color: -tp-hover; }
+.tab-pane > .tab-header-area .tab:selected {
+    -fx-background-color: -tp-form;
+    -fx-border-color: -tp-accent transparent transparent transparent;
+    -fx-border-width: 2 0 0 0;
+}
+.tab-label, .label, .check-box, .radio-button, .titled-pane { -fx-text-fill: -tp-text; }
+.button, .toggle-button, .combo-box-base, .check-box > .box {
+    -fx-background-color: -tp-grid-line, -tp-surface;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 5, 4;
+    -fx-text-fill: -tp-text;
+}
+.button:hover, .toggle-button:hover, .combo-box-base:hover, .check-box:hover > .box {
+    -fx-background-color: -tp-grid-line, -tp-hover;
+}
+.button:disabled, .toggle-button:disabled { -fx-opacity: 0.58; }
+.button:focused, .toggle-button:focused, .combo-box-base:focused, .check-box:focused > .box {
+    -fx-background-color: -tp-accent, -tp-hover;
+}
+.button:default, .button.accent, .toggle-button:selected, .check-box:selected > .box {
+    -fx-background-color: -tp-accent;
+    -fx-text-fill: -tp-on-accent;
+}
+.button:default:hover, .button.accent:hover, .check-box:selected:hover > .box {
+    -fx-background-color: -tp-accent-hover;
+}
+.button:default:focused, .button.accent:focused, .check-box:selected:focused > .box {
+    -fx-background-color: -tp-text, -tp-accent;
+}
+.check-box:selected > .box > .mark { -fx-background-color: -tp-on-accent; }
+.text-input {
+    -fx-background-color: -tp-grid-line, -tp-window;
+    -fx-background-insets: 0, 1;
+    -fx-background-radius: 5, 4;
+    -fx-text-fill: -tp-text;
+    -fx-prompt-text-fill: -tp-log-text;
+    -fx-highlight-fill: -tp-selection;
+    -fx-highlight-text-fill: -tp-text;
+}
+.text-input:focused { -fx-background-color: -tp-accent, -tp-window; }
+.text-area .content { -fx-background-color: -tp-window; }
+.combo-box-base > .arrow-button, .date-picker > .arrow-button { -fx-background-color: transparent; }
+.combo-box > .list-cell { -fx-background-color: transparent; -fx-text-fill: -tp-text; }
+.context-menu, .combo-box-popup > .list-view, .date-picker-popup { -fx-background-color: -tp-surface; }
+.menu-item:focused, .date-picker-popup .day-cell:hover { -fx-background-color: -tp-hover; }
+.menu-item:focused .label { -fx-text-fill: -tp-text; }
+.table-view, .tree-table-view, .tree-view, .list-view {
+    -fx-background-color: -tp-grid-line, -tp-form;
+    -fx-background-insets: 0, 1;
+    -fx-table-cell-border-color: -tp-grid-line;
+}
+.table-view:focused, .tree-table-view:focused, .tree-view:focused, .list-view:focused {
+    -fx-background-color: -tp-accent, -tp-form;
+}
+.column-header-background, .column-header, .column-header-background .filler {
+    -fx-background-color: -tp-surface;
+}
+.column-header {
+    -fx-border-color: transparent -tp-grid-line -tp-grid-line transparent;
+}
+.table-row-cell, .tree-table-row-cell, .list-cell, .tree-cell {
+    -fx-background-color: -tp-form;
+    -fx-text-fill: -tp-text;
+}
+.table-cell, .tree-table-cell {
+    -fx-text-fill: -tp-text;
+    -fx-border-color: transparent -tp-grid-line -tp-grid-line transparent;
+}
+.table-row-cell:filled:hover, .tree-table-row-cell:filled:hover,
+.list-cell:filled:hover, .tree-cell:filled:hover {
+    -fx-background-color: -tp-hover;
+}
+.table-row-cell:filled:selected, .tree-table-row-cell:filled:selected,
+.table-view:cell-selection .table-cell:selected, .tree-table-view:cell-selection .tree-table-cell:selected,
+.list-cell:filled:selected, .tree-cell:filled:selected {
+    -fx-background-color: -tp-selection;
+    -fx-text-fill: -tp-text;
+}
+.table-view:focused .table-cell:focused, .tree-table-view:focused .tree-table-cell:focused {
+    -fx-border-color: -tp-accent;
+}
+.scroll-bar, .scroll-bar .track, .virtual-flow .corner { -fx-background-color: -tp-form; }
+.scroll-bar .thumb { -fx-background-color: -tp-grid-line; -fx-background-radius: 6; }
+.scroll-bar .thumb:hover { -fx-background-color: -tp-log-text; }

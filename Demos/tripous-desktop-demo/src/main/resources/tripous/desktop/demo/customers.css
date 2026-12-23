@@ -1,0 +1,20 @@
+/* Tripous.Seven | Copyright (c) 2026 Theodoros Bebekis | SPDX-License-Identifier: MIT */
+
+.customer-demo { -fx-font-size: 13px; }
+.customer-demo .page-title { -fx-font-size: 24px; -fx-font-weight: bold; }
+.customer-demo .section-title { -fx-font-size: 16px; -fx-font-weight: bold; }
+.customer-demo .details {
+    -fx-background-color: -tp-form;
+    -fx-border-color: -tp-grid-line;
+    -fx-background-radius: 8;
+    -fx-border-radius: 8;
+    -fx-padding: 16;
+}
+.customer-demo .button { -fx-padding: 6 12; }
+.customer-demo .table-row-cell { -fx-cell-size: 30; }
+.customer-demo .table-cell { -fx-padding: 3 8; }
+.customer-demo .table-row-cell:empty .table-cell { -fx-border-color: transparent; }
+.customer-demo .column-header { -fx-pref-height: 31; }
+.customer-demo .list-cell { -fx-padding: 6 9; }
+.customer-demo .check-box { -fx-padding: 3 0; }
+.customer-demo .column-header .label { -fx-alignment: center-left; -fx-padding: 0 0 0 6; }
