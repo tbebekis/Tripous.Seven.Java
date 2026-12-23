@@ -34,6 +34,7 @@ import tripous.IBroadcasterListener;
 /** Base of a workspace or dialog form with an explicit, single-use lifecycle. */
 public class AppForm extends BorderPane implements IBroadcasterListener {
     private final CompletableFuture<Void> startup = new CompletableFuture<>();
+    private final CompletableFuture<Void> closure = new CompletableFuture<>();
     private final EventHandler<Event> closeRequest = this::handleCloseRequest;
     private FormContext context;
     private String titleText;
@@ -147,15 +148,10 @@ public class AppForm extends BorderPane implements IBroadcasterListener {
         if (failure == null) {
             startup.complete(null);
         } else {
-            try {
-                release();
-                closed();
-            } catch (RuntimeException cleanup) {
-                failure.addSuppressed(cleanup);
-            }
-            startup.completeExceptionally(failure);
+            endOpening(failure);
         }
     }
+
     //  ● Construction
     /** Creates an unregistered form. Setup begins after construction. */
     public AppForm() {
@@ -252,6 +248,43 @@ public class AppForm extends BorderPane implements IBroadcasterListener {
     }
 
     //  ● Closing
+    /** Lets the host observe completion after the form's final cleanup hook. */
+    final CompletionStage<Void> closure() {
+        return closure.minimalCompletionStage();
+    }
+    /** Lets an in-progress close finish before handling a forced window hide. */
+    final void hostHidden() {
+        if (!disposed) {
+            if (checkingClose || closing) {
+                Platform.runLater(() -> endOpening(null));
+            } else {
+                endOpening(null);
+            }
+        }
+    }
+    /** Releases a failed opening or a form whose host has already disappeared. */
+    final void endOpening(Throwable failure) {
+        if (disposed) {
+            return;
+        }
+        try {
+            release();
+            closed();
+        } catch (RuntimeException | Error cleanup) {
+            if (failure == null) {
+                failure = cleanup;
+            } else if (cleanup != failure) {
+                failure.addSuppressed(cleanup);
+            }
+        }
+        if (failure == null) {
+            startup.cancel(false);
+            closure.complete(null);
+        } else {
+            startup.completeExceptionally(failure);
+            closure.completeExceptionally(failure);
+        }
+    }
     /** Returns the requested outcome during a modal close attempt, or None for a direct close. */
     protected final ModalResult pendingModalResult() {
         return pendingModalResult;
@@ -287,13 +320,22 @@ public class AppForm extends BorderPane implements IBroadcasterListener {
             if (!disposed) {
                 context.setModalResult(ModalResult.None);
                 context.setResultData(previous);
+            } else {
+                startup.completeExceptionally(failure);
+                closure.completeExceptionally(failure);
             }
             throw failure;
         } finally {
             closing = false;
         }
         startup.cancel(false);
-        closed();
+        try {
+            closed();
+            closure.complete(null);
+        } catch (RuntimeException | Error failure) {
+            closure.completeExceptionally(failure);
+            throw failure;
+        }
         return true;
     }
     /** Supplies result data to the caller for an accepted dialog outcome. */

@@ -2654,12 +2654,34 @@ Use `closeForm()` to request closure. All close requests pass through
 this overridable method. Delegate to `super.closeForm()` for the single
 `canCloseForm()` check and cleanup. Inside `canCloseForm()`, inspect
 `pendingModalResult()` to distinguish Ok, Cancel (including Escape) and
-None (direct close). A veto or an exception clears the pending request. For a dialog, use `FormDisplayMode.Dialog` and an available `Stage`.
-The caller configures ownership and modality before showing the stage.
+None (direct close). A veto or an exception clears the pending request.
+
+### Opening a modal application form
+
+Call `AppFormDialog.showModal()` on the JavaFX application thread. Pass the
+calling control or window to identify the owner.
+
+```java
+var request = FormContext.create(CustomerForm.class, FormDisplayMode.Dialog, btnEdit)
+        .setTitle("Customer");
+CompletionStage<FormContext> result = AppFormDialog.showModal(request);
+```
+
+The dialog opens without blocking the JavaFX thread. The stage returned by
+`showModal()` completes with the same context after the form's `closed()` hook.
+Opening and startup failures complete it exceptionally. The dialog uses the
+caller's window or the focused stage as owner and centers over it. Without
+either, it uses application modality. The initial size is 960 by 640 and the
+minimum is 800 by 500.
+
+For manual hosting, supply a JavaFX `Stage` as the context's parent and
+configure its ownership and modality before showing it.
 Calling `setModalResult(ModalResult.Ok)` or pressing Escape to cancel
 publishes the outcome and invokes `passResultBack()` only after approval.
 A veto leaves the outcome and payload untouched. The same request can be
 retried. Read `context.result()` and `context.resultData()` after closure.
+Use the form's close API for programmatic requests. Forcibly hiding the
+window bypasses validation and releases the form without a modal result.
 
 ### Managing form tabs
 
