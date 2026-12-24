@@ -75,6 +75,7 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
     private DataView dsMaster;
     private boolean readOnly;
     private FormDef formDef;
+    private DataForm dataForm;
     private final Map<Tab, ItemFactBoxDef> factBoxes = new LinkedHashMap<>();
     private SplitPane split;
     private TabPane tabs;
@@ -145,6 +146,7 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
             dsMaster.removePositionListener(afterChange);
             dsMaster = null;
         }
+        dataForm = null;
         changing.clear();
         changed.clear();
         if (tabs != null) {
@@ -572,6 +574,9 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
     protected boolean canShowDataFactBox() {
         var session = context.dataSource() instanceof DataModule module ? module.userContext() : null;
         var user = session == null ? null : session.currentUser();
+        if (user == null && dataForm != null && dataForm.dataFormContext().userContext() != null) {
+            user = dataForm.dataFormContext().userContext().currentUser();
+        }
         return user != null && (user.isAdmin() || user.isGod());
     }
     /** Includes the entire item tree, even tables without a generated detail grid. */
@@ -651,11 +656,31 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
         return text.toString().stripTrailing();
     }
 
+    //  ● Form hosting
+    /** Connects this page once to the opening's definitions and borrowed data source. */
+    public void setDataForm(DataForm value) {
+        if (closed || binding || isBindingDone() || dataForm != null) {
+            throw new IllegalStateException("The page is closed or already connected.");
+        }
+        var opening = Objects.requireNonNull(value.dataFormContext(), "data form context");
+        if (opening.module() != null) {
+            context.setModule(opening.module(), opening.registryFinder());
+        } else {
+            context.bindDataSource(opening.moduleDef(), opening.dataSource(), opening.registryFinder());
+        }
+        formDef = opening.formDef();
+        dataForm = value;
+    }
+    /** Returns the hosting data form, or null for a standalone page. */
+    public DataForm dataForm() {
+        return dataForm;
+    }
+
     //  ● Reference commands
     /** Supplies the menu factory before the page generates its editors. */
     public void setFormDef(FormDef value) {
-        if (closed || binding || isBindingDone()) {
-            throw new IllegalStateException("Set the form definition before binding.");
+        if (closed || binding || isBindingDone() || dataForm != null) {
+            throw new IllegalStateException("Set the standalone form definition before binding.");
         }
         formDef = value;
     }

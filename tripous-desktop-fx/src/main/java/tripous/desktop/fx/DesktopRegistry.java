@@ -28,6 +28,12 @@ public final class DesktopRegistry {
     private DesktopRegistry() {
     }
 
+    //  ● Form creation
+    /** Creates an unbound data form from a registration name. */
+    public static DataForm createDataForm(String name) {
+        return forms.get(name).create();
+    }
+
     //  ● Registration
     /** Returns the live collection of registered forms. */
     public static DefList<FormDef> forms() {

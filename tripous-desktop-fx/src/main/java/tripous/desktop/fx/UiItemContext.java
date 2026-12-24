@@ -65,7 +65,11 @@ public class UiItemContext implements AutoCloseable {
     //  ● Data binding
     /** Connects a local module using its own definition. */
     public void setModule(DataModule value) {
-        bindDataSource(value.moduleDef(), value);
+        setModule(value, StaticRegistryItemFinder.INSTANCE);
+    }
+    /** Keeps a local session and its opening-specific reference definitions together. */
+    void setModule(DataModule value, IRegistryItemFinder finder) {
+        bindDataSource(value.moduleDef(), value, finder);
         module = value;
     }
     /** Uses the application registries for an ordinary desktop opening. */

@@ -25,10 +25,6 @@ import tripous.data.ModuleDef;
 
 /** Resolves the definitions and working data for a single data form opening. */
 public class DataFormContext extends FormContext {
-    static {
-        TypeStore.register(DataForm.class);
-    }
-
     private final String registryName;
     private final FormDef formDef;
     private final ModuleDef moduleDef;

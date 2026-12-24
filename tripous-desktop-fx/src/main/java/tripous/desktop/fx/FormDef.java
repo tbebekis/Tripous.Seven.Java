@@ -33,6 +33,8 @@ public class FormDef extends BaseDef {
     private final DefList<ItemFactBoxDef> factBoxes = new DefList<>(ItemFactBoxDef.class);
 
     static {
+        TypeStore.register(DataForm.class);
+        TypeStore.register(ItemPage.class);
         TypeStore.register(ReferenceContextMenu.class);
         TypeStore.register(ItemInfoFactBoxControl.class);
         TypeStore.register(ItemStructureFactBoxControl.class);
@@ -50,6 +52,11 @@ public class FormDef extends BaseDef {
     }
 
     //  ● Descriptor operations
+    /** Creates an unbound instance of the registered data form on the JavaFX thread. */
+    public DataForm create() {
+        AppForm.checkFxThread();
+        return TypeStore.createInstance(className(), DataForm.class);
+    }
     /** Creates an independent reference menu of the registered desktop type. */
     public ReferenceContextMenu createReferenceContextMenu() {
         return TypeStore.createInstance(referenceMenuClassName(), ReferenceContextMenu.class);

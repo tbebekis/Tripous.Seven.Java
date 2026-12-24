@@ -2668,6 +2668,12 @@ and an `EnumSet<DataFormAction>` of excluded actions before opening.
 `showFormModal` returns the context after closure. Release a locally created
 module after consuming its result. Supplied sources remain caller-owned.
 
+Use `FormDef.create()` or `DesktopRegistry.createDataForm(name)` to construct
+an unbound form. During setup, `DataForm` creates both toolbars, the list
+and filter panels and the registered `ItemPage`. Override `createToolBar()`,
+`createSelectListToolBar()` or `createItemPanel()` to customize the layout.
+Closing the form releases its bindings and work table listeners.
+
 ### Opening an application form
 
 An `AppForm` is a JavaFX `BorderPane`. Create one `FormContext` per opening.

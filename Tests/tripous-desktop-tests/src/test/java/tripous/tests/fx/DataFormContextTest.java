@@ -179,6 +179,32 @@ public class DataFormContextTest extends FxTest {
             });
         }
     }
+    /** Uses the effective local module definition and leaves the caller's module open. */
+    @Test
+    void initializesLocalPage(@TempDir Path directory) throws Exception {
+        prepareDatabase(directory);
+        var opening = DataFormContext.create(name);
+        try (var module = opening.module()) {
+            onFx(() -> {
+                var created = DesktopRegistry.createDataForm(name.toLowerCase(java.util.Locale.ROOT));
+                assertNotSame(created, form.create());
+                created.setup(opening).toCompletableFuture().join();
+                try {
+                    assertSame(module, created.module());
+                    assertSame(module, created.itemPage().context().module());
+                    assertSame(module.itemTable(), created.itemPage().context().topTableUiInfo().table());
+                    assertTrue(created.itemPage().isBindingDone());
+                    assertSame(created, created.itemPage().dataForm());
+                    assertSame(opening.registryFinder(), created.itemPage().context().registryFinder());
+                } finally {
+                    created.closeForm();
+                }
+                assertNotNull(module.itemTable());
+                assertFalse(created.itemPage().isBindingDone());
+                return null;
+            });
+        }
+    }
     /** Rejects missing declarations and incompatible local modules before form construction. */
     @Test
     void rejectsWrongModule(@TempDir Path directory) throws Exception {
