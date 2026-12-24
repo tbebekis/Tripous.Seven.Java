@@ -145,6 +145,14 @@ public class UiItemContext implements AutoCloseable {
     }
 
     //  ● Lifetime
+    /** Detaches generated grids in reverse order, keeping the underlying work views open. */
+    void releaseDetailGrids() {
+        if (topTableUiInfo != null) {
+            for (var info : topTableUiInfo.detailList().reversed()) {
+                info.setGrid(null);
+            }
+        }
+    }
     /** Releases all binders and UI references. The caller retains the module and its views. */
     @Override
     public void close() {
@@ -155,6 +163,7 @@ public class UiItemContext implements AutoCloseable {
         source = null;
         module = null;
         moduleDef = null;
+        releaseDetailGrids();
         topTableUiInfo = null;
         parentControl = null;
         createEditorFunc = null;

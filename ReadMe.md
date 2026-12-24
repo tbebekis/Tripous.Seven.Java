@@ -3251,6 +3251,9 @@ appear in their own collapsed groups.
 Automatic one-to-one editors follow the master fields and cover only direct
 children of the top table. One-to-many sections nest recursively. A single
 detail has a caption. Siblings use tabs ordered by `ModuleDef.detailOrder()`.
+Each detail grid edits its table's existing work view. The generated columns
+follow field declaration order and omit the master link, hidden fields,
+memos and images. The item context releases the grid bindings on close.
 
 ### Applying field definitions
 

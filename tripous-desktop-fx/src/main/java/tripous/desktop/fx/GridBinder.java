@@ -45,6 +45,7 @@ public final class GridBinder extends Binding {
     private final SelectDef select;
     private final TableDef table;
     private final List<GridColumnDef> definitions;
+    private final List<String> projectedFields;
     private final Map<String, LookupSource> sources = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private final Locale locale;
     private final GridBinding binding;
@@ -205,21 +206,29 @@ public final class GridBinder extends Binding {
         }
         result.add(column);
     }
+    /** Resolves a declared field, allowing a deferred schema or a later column removal. */
+    private void addNamedColumns(List<GridDisplayColumn> result, String name, GridColumnDef explicit) {
+        var col = DS.table().findColumn(name);
+        if (col != null) {
+            addColumns(result, col, explicit);
+        } else if (schema == null && !DS.table().columns().isEmpty()) {
+            throw new IllegalArgumentException("Unknown grid field: " + name);
+        }
+    }
     /** Builds a stable projection in schema order or the supplied visible order. */
     private List<GridDisplayColumn> createColumns() {
         var result = new ArrayList<GridDisplayColumn>();
-        if (definitions.isEmpty()) {
+        if (projectedFields != null) {
+            for (var name : projectedFields) {
+                addNamedColumns(result, name, null);
+            }
+        } else if (definitions.isEmpty()) {
             for (var col : DS.table().columns()) {
                 addColumns(result, col, null);
             }
         } else {
             for (var def : definitions) {
-                var col = DS.table().findColumn(def.fieldName());
-                if (col != null) {
-                    addColumns(result, col, def);
-                } else if (schema == null && !DS.table().columns().isEmpty()) {
-                    throw new IllegalArgumentException("Unknown grid field: " + def.fieldName());
-                }
+                addNamedColumns(result, def.fieldName(), def);
             }
         }
         result.sort(Comparator.comparingInt(column -> column.isVisible()
@@ -263,7 +272,8 @@ public final class GridBinder extends Binding {
     /** Checks all column definitions before taking over the grid. */
     private GridBinder(TableView<DataRow> grid, DataView ds, SelectDef select, TableDef table,
                        List<GridColumnDef> definitions, Locale locale, boolean goToFirst, boolean editable,
-                       Map<String, LookupSource> sources) {
+                       Map<String, LookupSource> sources, List<String> projectedFields) {
+        this.projectedFields = projectedFields;
         this.grid = Objects.requireNonNull(grid, "grid");
         DS = Objects.requireNonNull(ds, "data source");
         this.select = select;
@@ -303,7 +313,7 @@ public final class GridBinder extends Binding {
     /** Binds a grid-local layout, optionally preserving the data view's current row. */
     public static GridBinder bindGrid(TableView<DataRow> grid, DataView ds, SelectDef select, TableDef table,
                                       List<GridColumnDef> definitions, Locale locale, boolean goToFirst) {
-        return new GridBinder(grid, ds, select, table, definitions, locale, goToFirst, false, Map.of());
+        return new GridBinder(grid, ds, select, table, definitions, locale, goToFirst, false, Map.of(), null);
     }
 
     //  ● Editable grids
@@ -336,7 +346,12 @@ public final class GridBinder extends Binding {
     public static GridBinder bindEditableGrid(TableView<DataRow> grid, DataView ds, SelectDef select, TableDef table,
                                               List<GridColumnDef> definitions, Locale locale, boolean goToFirst,
                                               Map<String, LookupSource> sources) {
-        return new GridBinder(grid, ds, select, table, definitions, locale, goToFirst, true, sources);
+        return new GridBinder(grid, ds, select, table, definitions, locale, goToFirst, true, sources, null);
+    }
+    /** Uses only the requested fields, even when none qualify. Preserves an existing selection. */
+    static GridBinder bindProjectedGrid(TableView<DataRow> grid, DataView ds, TableDef table, List<String> fields) {
+        return new GridBinder(grid, ds, null, table, List.of(), Locale.getDefault(Locale.Category.FORMAT),
+                ds.current() == null, true, Map.of(), List.copyOf(fields));
     }
 
     //  ● Synchronization

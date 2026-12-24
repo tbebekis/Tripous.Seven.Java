@@ -70,7 +70,7 @@ class EditableGridTest extends FxTest {
         return editor(grid, index, TextField.class);
     }
     /** Finds the requested control in the actual editing cell. */
-    private static <T> T editor(TableView<DataRow> grid, int index, Class<T> type) {
+    static <T> T editor(TableView<DataRow> grid, int index, Class<T> type) {
         grid.applyCss();
         grid.layout();
         var column = grid.getVisibleLeafColumn(index);

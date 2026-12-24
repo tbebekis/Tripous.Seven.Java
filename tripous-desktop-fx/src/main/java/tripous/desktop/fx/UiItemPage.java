@@ -125,8 +125,13 @@ public final class UiItemPage {
         var panel = UiFactory.createStackPanel();
         panel.setMinWidth(0);
         scroll.setContent(panel);
-        createTopGroups(context, panel);
         var details = UiItemDetails.createFirstLevelDetails(context);
+        try {
+            createTopGroups(context, panel);
+        } catch (SQLException | RuntimeException ex) {
+            context.releaseDetailGrids();
+            throw ex;
+        }
         if (details == null) {
             return scroll;
         }

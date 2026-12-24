@@ -14,6 +14,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
@@ -129,7 +130,12 @@ public final class UiItemDetails {
     /** Returns the visible grid hierarchy or null for a page with only field groups. */
     public static Region createFirstLevelDetails(UiItemContext context) {
         var details = children(context, context.topTableUiInfo().tableDef());
-        return details.isEmpty() ? null : createSections(context, details, true);
+        try {
+            return details.isEmpty() ? null : createSections(context, details, true);
+        } catch (RuntimeException ex) {
+            context.releaseDetailGrids();
+            throw ex;
+        }
     }
     /** Creates a tab containing the entire detail branch. */
     public static Tab createDetailTabItem(UiItemContext context, UiDetailTableInfo info, boolean applyMinimumHeight) {
@@ -139,9 +145,26 @@ public final class UiItemDetails {
     public static BorderPane createDetail(UiDetailTableInfo info, boolean applyMinimumHeight) {
         var grid = new TableView<DataRow>();
         grid.setMinHeight(applyMinimumHeight ? Ui.settings().detailGridMinHeight() : 0);
-        info.setGrid(grid);
         var panel = new BorderPane(grid);
         panel.setPadding(new Insets(8, 0, 8, 0));
+        bindDetailGrid(grid, info);
         return panel;
+    }
+    /** Projects editable detail columns in declaration order, independently of the physical schema. */
+    public static void bindDetailGrid(TableView<DataRow> grid, UiDetailTableInfo info) {
+        if (info.grid() == grid && info.gridBinder() != null) {
+            return;
+        }
+        var table = info.tableDef();
+        var names = new ArrayList<String>();
+        var added = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+        for (var field : table.getBindableFields()) {
+            if (UiItemPage.isDetailGridField(field) && !table.isLocatorSnapshotField(field)
+                    && added.add(field.name())) {
+                names.add(field.name());
+            }
+        }
+        var binder = GridBinder.bindProjectedGrid(grid, info.table().dataView(), table, names);
+        info.attachGrid(grid, binder);
     }
 }

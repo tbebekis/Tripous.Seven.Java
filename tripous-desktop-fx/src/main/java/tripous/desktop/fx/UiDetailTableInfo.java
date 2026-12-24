@@ -19,6 +19,7 @@ public class UiDetailTableInfo {
     private MemTable tbl;
     private TableDef parentTableDef;
     private TableView<DataRow> grid;
+    private GridBinder gridBinder;
 
     //  ● Construction
     /** Creates an empty entry for UiItemInfo to populate. */
@@ -54,8 +55,23 @@ public class UiDetailTableInfo {
     public TableView<DataRow> grid() {
         return grid;
     }
-    /** Sets the detail grid. */
+    /** Replacing a generated grid detaches its view without closing the work table. */
     public void setGrid(TableView<DataRow> value) {
-        grid = value;
+        if (grid != value) {
+            if (gridBinder != null) {
+                gridBinder.close();
+                gridBinder = null;
+            }
+            grid = value;
+        }
+    }
+    /** Returns the generated grid binding, or null before layout or after disposal. */
+    public GridBinder gridBinder() {
+        return gridBinder;
+    }
+    /** Publishes a fully initialized grid together with its binding. */
+    void attachGrid(TableView<DataRow> value, GridBinder binder) {
+        setGrid(value);
+        gridBinder = binder;
     }
 }
