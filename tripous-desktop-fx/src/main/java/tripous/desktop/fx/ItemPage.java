@@ -11,17 +11,24 @@ package tripous.desktop.fx;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 import javafx.application.Platform;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.DatePicker;
+import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.input.KeyCode;
@@ -34,13 +41,92 @@ import javafx.scene.layout.Region;
 import tripous.Strings;
 import tripous.Texts;
 import tripous.data.DataColumn;
+import tripous.data.DataMode;
+import tripous.data.DataModule;
 import tripous.data.DataRow;
+import tripous.data.DataView;
 import tripous.data.FieldDef;
 import tripous.data.LookupItem;
 
 /** Hosts an item layout and supplies its overridable editor factory. */
 public class ItemPage extends BorderPane implements IGridHandler, AutoCloseable {
+    /** Captures a visible row index and a stable column identifier across a reload. */
+    public record DetailGridSelection(int rowIndex, String columnId) {
+    }
+
     private final UiItemContext context = new UiItemContext();
+    private final List<Consumer<DataView.PositionChangedArgs>> changing = new ArrayList<>();
+    private final List<Consumer<DataView.PositionChangedArgs>> changed = new ArrayList<>();
+    private final Predicate<DataView.PositionChangedArgs> beforeChange = this::currentRowChanging;
+    private final Consumer<DataView.PositionChangedArgs> afterChange = this::currentRowChanged;
+    private DataView dsMaster;
+    private boolean readOnly;
+    private boolean binding;
+    private boolean closed;
+
+    //  ● Page lifetime
+    /** Relays the proposed change without adding another veto to the data view. */
+    private boolean currentRowChanging(DataView.PositionChangedArgs args) {
+        for (var listener : List.copyOf(changing)) {
+            listener.accept(args);
+        }
+        return true;
+    }
+    /** Notifies the host after the field editors have followed the new master row. */
+    private void currentRowChanged(DataView.PositionChangedArgs args) {
+        for (var listener : List.copyOf(changed)) {
+            listener.accept(args);
+        }
+    }
+    /** Removes the page's view subscriptions and releases the generated controls. */
+    private void detachPage() {
+        closed = true;
+        if (dsMaster != null) {
+            dsMaster.removePositionChangingListener(beforeChange);
+            dsMaster.removePositionListener(afterChange);
+            dsMaster = null;
+        }
+        changing.clear();
+        changed.clear();
+        setCenter(null);
+    }
+    /** Applies the current host policy without replacing field or grid bindings. */
+    private void updateReadOnly(boolean inserting) {
+        for (var binder : binders()) {
+            binder.setPageReadOnly(readOnly, inserting);
+        }
+        for (var info : context.topTableUiInfo().detailList()) {
+            if (info.gridBinder() != null) {
+                info.gridBinder().setPageReadOnly(readOnly, inserting);
+                info.updateToolBarVisibility();
+            }
+        }
+    }
+    /** Restores parent rows before selecting any dependent rows. */
+    private void restoreSelections(Map<TableView<DataRow>, DetailGridSelection> selections) {
+        if (closed) {
+            return;
+        }
+        for (var info : context.topTableUiInfo().detailList()) {
+            var grid = info.grid();
+            if (grid == null || grid.getEditingCell() != null) {
+                continue;
+            }
+            var selection = selections.get(grid);
+            if (selection == null || selection.rowIndex() < 0 || grid.getItems().isEmpty()) {
+                continue;
+            }
+            var columns = grid.getVisibleLeafColumns();
+            int index = 0;
+            for (int i = 0; i < columns.size(); i++) {
+                if (Strings.isSameText(columns.get(i).getId(), selection.columnId())) {
+                    index = i;
+                    break;
+                }
+            }
+            GridEditController.select(grid, selection.rowIndex(), index);
+        }
+    }
 
     //  ● Editor helpers
     /** Preserves the work column's numeric storage type, including long keys. */
@@ -113,8 +199,130 @@ public class ItemPage extends BorderPane implements IGridHandler, AutoCloseable 
     //  ● Construction
     /** Connects the layout callback without opening a data source. */
     public ItemPage() {
+        context.setDetachPage(this::detachPage);
         context.setGridHandler(this);
         context.setCreateEditorFunc(this::createEditor);
+    }
+
+    //  ● Data binding
+    /** Builds the page from its connected context using the application's preferred column count. */
+    public void bind() throws SQLException {
+        bind(Ui.settings().formColumnCount());
+    }
+    /** Builds a single scrollable form or a master section with recursive detail grids once. */
+    public void bind(int columnCount) throws SQLException {
+        if (closed || binding || isBindingDone()) {
+            throw new IllegalStateException("The item page is closed or already bound.");
+        }
+        var ds = itemBinder().dataSource();
+        binding = true;
+        try {
+            boolean inserting = isInsertMode();
+            context.setColumnCount(columnCount);
+            Region content;
+            if (context.topTableUiInfo().detailList().isEmpty()) {
+                var scroll = UiFactory.createScrollViewer();
+                var panel = UiFactory.createStackPanel();
+                panel.setMinWidth(0);
+                scroll.setContent(panel);
+                context.setParentControl(panel);
+                UiItemPage.createSinglePageLayout(context);
+                content = scroll;
+            } else {
+                var panel = new BorderPane();
+                context.setParentControl(panel);
+                UiItemPage.createTabbedTopLayout(context);
+                content = panel;
+            }
+            updateReadOnly(inserting);
+            setCenter(content);
+            dsMaster = ds;
+            dsMaster.addPositionChangingListener(beforeChange);
+            dsMaster.addPositionListener(afterChange);
+        } finally {
+            binding = false;
+            if (!isBindingDone()) {
+                context.setParentControl(null);
+            }
+        }
+    }
+    /** Returns whether the page has an active generated layout. */
+    public boolean isBindingDone() {
+        return dsMaster != null;
+    }
+    /** Returns the primary field binder for the connected source. */
+    public ItemBinder itemBinder() {
+        return context.itemBinder();
+    }
+    /** Returns all field binders in creation order, including one-to-one sections. */
+    public List<ItemBinder> binders() {
+        return context.binders();
+    }
+    /** Returns the current master row, or null when the view is empty. */
+    public DataRow currentRow() {
+        return context.currentRow();
+    }
+    /** Reloads fields from the work views and reapplies the current edit mode. */
+    public void refresh() {
+        if (!isBindingDone()) {
+            return;
+        }
+        updateReadOnly(isInsertMode());
+        for (var binder : binders()) {
+            binder.refresh();
+        }
+    }
+    /** Validates and posts field and grid drafts, stopping at the first rejection. */
+    public boolean applyPendingEdits() {
+        if (!isBindingDone() || context.gridBusy().get()) {
+            return false;
+        }
+        for (var binder : binders()) {
+            if (!binder.applyPendingEdits()) {
+                return false;
+            }
+        }
+        for (var info : context.topTableUiInfo().detailList()) {
+            if (info.gridBinder() != null && !info.gridBinder().applyPendingEdits()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    //  ● Editing policy
+    /** Allows a host with a nonlocal source to supply its insert state. */
+    protected boolean isInsertMode() {
+        return context.dataSource() instanceof DataModule module && module.state() == DataMode.Insert;
+    }
+    /** Returns the restriction requested for the whole page. */
+    public boolean isReadOnly() {
+        return readOnly;
+    }
+    /** Temporarily locks the page without lifting restrictions declared by individual fields. */
+    public void setReadOnly(boolean value) {
+        readOnly = value;
+        if (isBindingDone()) {
+            updateReadOnly(isInsertMode());
+        }
+    }
+
+    //  ● Subscriptions
+    /** Observes a proposed master row change. */
+    public void addCurrentRowChangingListener(Consumer<DataView.PositionChangedArgs> listener) {
+        changing.add(Objects.requireNonNull(listener));
+    }
+    /** Stops observing proposed master row changes. */
+    public void removeCurrentRowChangingListener(Consumer<DataView.PositionChangedArgs> listener) {
+        changing.remove(listener);
+    }
+    /** Observes a completed master row change. */
+    public void addCurrentRowChangedListener(Consumer<DataView.PositionChangedArgs> listener) {
+        changed.add(Objects.requireNonNull(listener));
+    }
+    /** Stops observing completed master row changes. */
+    public void removeCurrentRowChangedListener(Consumer<DataView.PositionChangedArgs> listener) {
+        changed.remove(listener);
     }
 
     //  ● Editors
@@ -178,6 +386,41 @@ public class ItemPage extends BorderPane implements IGridHandler, AutoCloseable 
         }
         return info;
     }
+    /** Shows or hides plain identifier columns, preserving lookup and locator columns. */
+    public void applyIdColumnsVisible(boolean value) {
+        if (!isBindingDone()) {
+            return;
+        }
+        for (var info : context.topTableUiInfo().detailList()) {
+            if (info.gridBinder() != null) {
+                info.gridBinder().applyIdColumnsVisible(value);
+            }
+        }
+    }
+    /** Captures the current cell of each populated detail grid in parent-first order. */
+    public Map<TableView<DataRow>, DetailGridSelection> captureDetailGridSelection() {
+        var result = new LinkedHashMap<TableView<DataRow>, DetailGridSelection>();
+        if (!isBindingDone()) {
+            return result;
+        }
+        for (var info : context.topTableUiInfo().detailList()) {
+            var grid = info.grid();
+            if (grid != null && grid.getSelectionModel().getSelectedIndex() >= 0) {
+                var cell = grid.getFocusModel().getFocusedCell();
+                var column = cell == null ? null : cell.getTableColumn();
+                result.put(grid, new DetailGridSelection(grid.getSelectionModel().getSelectedIndex(),
+                        column == null ? null : column.getId()));
+            }
+        }
+        return result;
+    }
+    /** Restores saved cells after pending JavaFX view updates, ignoring detached grids. */
+    public void restoreDetailGridSelection(Map<TableView<DataRow>, DetailGridSelection> selections) {
+        if (isBindingDone() && selections != null && !selections.isEmpty()) {
+            var snapshot = Map.copyOf(selections);
+            Ui.post(() -> restoreSelections(snapshot));
+        }
+    }
 
     //  ● Grid commands
     /** Supplies the standard detail actions in toolbar order. */
@@ -192,7 +435,7 @@ public class ItemPage extends BorderPane implements IGridHandler, AutoCloseable 
     /** Checks the current parent or selection before allowing a detail action. */
     @Override
     public boolean canExecute(GridCommandContext target) {
-        if (!isCurrent(target) || context.gridBusy().get() || isDisabled()
+        if (readOnly || !isCurrent(target) || context.gridBusy().get() || isDisabled()
                 || target.grid().isDisabled() || !target.grid().isEditable()
                 || !target.command().isEnabled() || !target.command().isVisible()) {
             return false;
@@ -245,7 +488,7 @@ public class ItemPage extends BorderPane implements IGridHandler, AutoCloseable 
         var tbl = target.table();
         var row = tbl.currentRow();
         return MessageBox.yesNo(Texts.L("Delete selected row?"), target.grid()).thenAcceptAsync(yes -> {
-            if (!yes || !isCurrent(target) || isDisabled() || !target.grid().isEditable()
+            if (!yes || readOnly || !isCurrent(target) || isDisabled() || !target.grid().isEditable()
                     || row == null || tbl.currentRow() != row || target.grid().getSelectionModel().getSelectedItem() != row) {
                 return;
             }

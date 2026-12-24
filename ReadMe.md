@@ -3232,8 +3232,14 @@ Before saving, stop if `binder.applyPendingEdits()` returns false. Invalid numbe
 
 Closing an individual binding removes it from the read-only `bindings()` view. Use `clear()` to disconnect all fields for reuse with the same view. Call `close()` when the form closes and create a new binder when switching views. The form retains ownership of the data source.
 
-For an item page, connect a new `UiItemContext` once with `setModule(module)`
-or `bindDataSource(definition, source)`. Its `topTableUiInfo()` lists visible
+Connect `page.context()` with `setModule(module)` or `bindDataSource(definition, source)`,
+then call `page.bind()` or `page.bind(columnCount)` once. Call `applyPendingEdits()`
+before saving or locking the page and stop if validation fails. `setReadOnly(false)`
+restores field and grid restrictions. Call `refresh()` after changing modes.
+Override `isInsertMode()` for sources without a local module. Close the page
+when the form is released.
+
+The context's `topTableUiInfo()` lists visible
 one-to-one tables and detail grids separately. Closing the context releases
 the main binder and all binders created by `createOneToOneBinder()`. The
 caller retains the module and its work views.

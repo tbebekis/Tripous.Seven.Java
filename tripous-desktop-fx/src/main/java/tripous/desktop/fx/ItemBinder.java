@@ -40,6 +40,8 @@ public final class ItemBinder implements AutoCloseable {
     private final List<FieldBinding<?>> fields = new ArrayList<>();
     private final List<Binding> bindings = Collections.unmodifiableList(fields);
     private boolean closed;
+    private boolean pageReadOnly;
+    private boolean inserting = true;
 
     //  ● Private methods
     /** Rejects operations after the form has released this binder. */
@@ -55,7 +57,7 @@ public final class ItemBinder implements AutoCloseable {
     }
     /** Applies field metadata and tracks a successfully initialized binding. */
     private Binding own(FieldDef definition, FieldBinding<?> field) {
-        field.manage(definition, () -> fields.remove(field));
+        field.manage(definition, () -> fields.remove(field), pageReadOnly, inserting);
         fields.add(field);
         return field;
     }
@@ -227,6 +229,15 @@ public final class ItemBinder implements AutoCloseable {
     }
 
     //  ● Synchronization
+    /** Updates all managed editors, including both parts of a split timestamp. */
+    void setPageReadOnly(boolean value, boolean insertMode) {
+        checkOpen();
+        pageReadOnly = value;
+        inserting = insertMode;
+        for (var field : List.copyOf(fields)) {
+            field.setPageReadOnly(value, insertMode);
+        }
+    }
     /** Reloads every editor from the current row, discarding unposted input. */
     public void refresh() {
         checkOpen();

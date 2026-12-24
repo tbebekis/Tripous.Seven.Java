@@ -26,6 +26,7 @@ public class UiDetailTableInfo {
     private DetailGridCommands commands;
     private ToolBar toolBar;
     private BorderPane host;
+    private boolean restoreToolBar;
 
     //  ● Construction
     /** Creates an empty entry for UiItemInfo to populate. */
@@ -74,6 +75,7 @@ public class UiDetailTableInfo {
                 host = null;
                 toolBar.setPanel(null);
                 toolBar = null;
+                restoreToolBar = false;
             }
             if (gridBinder != null) {
                 gridBinder.close();
@@ -96,6 +98,16 @@ public class UiDetailTableInfo {
         toolBar = bar;
         host.topProperty().bind(Bindings.when(Bindings.isEmpty(bar.panel().getItems()))
                 .then((Node) null).otherwise(bar.panel()));
+    }
+    /** Hides the toolbar only for the lifetime of a grid lock. */
+    void updateToolBarVisibility() {
+        if (toolBar != null && !grid.isEditable() && toolBar.isVisible()) {
+            restoreToolBar = true;
+            toolBar.setVisible(false);
+        } else if (restoreToolBar && grid.isEditable()) {
+            restoreToolBar = false;
+            toolBar.setVisible(true);
+        }
     }
     /** Retains toolbar and shortcut subscriptions for the current grid. */
     void attachCommands(DetailGridCommands value) {

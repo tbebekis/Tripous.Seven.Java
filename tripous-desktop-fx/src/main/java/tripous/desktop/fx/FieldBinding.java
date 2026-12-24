@@ -35,6 +35,8 @@ abstract class FieldBinding<T> extends Binding {
     private boolean closed;
     private Runnable onClose;
     private boolean readOnly;
+    private boolean fieldReadOnly;
+    private boolean readOnlyEdit;
     private boolean restoreEditable;
     private boolean nullable = true;
 
@@ -110,16 +112,29 @@ abstract class FieldBinding<T> extends Binding {
         return col.allowDbNull() && (field == null || field.isNullable() && !field.isRequired());
     }
     /** Applies the field constraints once when the item binder takes ownership. */
-    final void manage(FieldDef field, Runnable action) {
+    final void manage(FieldDef field, Runnable action, boolean pageReadOnly, boolean inserting) {
         onClose = action;
         if (isDisplayOnly()) {
             readOnly = true;
             return;
         }
-        readOnly = col.readOnly() || col.isComputed() || (field != null && (field.isReadOnly() || field.isReadOnlyUI()));
+        fieldReadOnly = field != null && (field.isReadOnly() || field.isReadOnlyUI());
+        readOnlyEdit = field != null && field.isReadOnlyEdit();
         nullable = allowsNull(col, field);
-        if (readOnly) {
-            if (control instanceof TextInputControl edt) {
+        setPageReadOnly(pageReadOnly, inserting);
+    }
+    /** Applies a temporary restriction without relaxing field or storage constraints. */
+    final void setPageReadOnly(boolean value, boolean inserting) {
+        if (closed || isDisplayOnly()) {
+            return;
+        }
+        boolean locked = value || fieldReadOnly || col.readOnly() || col.isComputed() || (readOnlyEdit && !inserting);
+        if (locked == readOnly) {
+            return;
+        }
+        readOnly = locked;
+        if (control instanceof TextInputControl edt) {
+            if (locked) {
                 restoreEditable = edt.isEditable();
                 if (restoreEditable) {
                     edt.setEditable(false);
@@ -127,9 +142,12 @@ abstract class FieldBinding<T> extends Binding {
                         refresh(true);
                     }
                 }
-            } else {
-                control.setDisable(true);
+            } else if (restoreEditable) {
+                edt.setEditable(true);
+                restoreEditable = false;
             }
+        } else {
+            control.setDisable(initiallyDisabled || locked || boundRow() == null);
         }
     }
     /** Returns whether both the column and the field permit null edits. */

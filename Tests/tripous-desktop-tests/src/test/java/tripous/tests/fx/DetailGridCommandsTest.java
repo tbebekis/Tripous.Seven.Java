@@ -41,7 +41,6 @@ import tripous.data.SqlStore;
 import tripous.desktop.fx.GridCommand;
 import tripous.desktop.fx.ItemPage;
 import tripous.desktop.fx.MessageBox;
-import tripous.desktop.fx.UiItemPage;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -99,11 +98,6 @@ class DetailGridCommandsTest extends FxTest {
         dialog.getScene().getRoot().lookupAll(".button").stream().map(Button.class::cast)
                 .filter(btn -> caption.equals(btn.getText())).findFirst().orElseThrow().fire();
     }
-    /** Builds a real form around the module's current work views. */
-    private static void layout(ItemPage page) throws SQLException {
-        page.context().setParentControl(page);
-        UiItemPage.createTabbedTopLayout(page.context());
-    }
 
     //  ● Local actions
     /** Checks parent availability, inherited keys, independent toolbars and selection after removal. */
@@ -112,7 +106,7 @@ class DetailGridCommandsTest extends FxTest {
         onFx(() -> {
             try (var module = def.create(); var page = new ItemPage()) {
                 page.context().setModule(module);
-                layout(page);
+                page.bind();
                 var details = page.context().topTableUiInfo().detailList();
                 var gridAddress = details.getFirst().grid();
                 var gridPhone = details.getLast().grid();
@@ -168,7 +162,7 @@ class DetailGridCommandsTest extends FxTest {
             try (var module = def.create(); var page = new ItemPage()) {
                 module.insert();
                 page.context().setModule(module);
-                layout(page);
+                page.bind();
                 stage.setScene(new Scene(page, 850, 810));
                 stage.show();
                 var grid = page.context().topTableUiInfo().detailList().getFirst().grid();
@@ -177,6 +171,7 @@ class DetailGridCommandsTest extends FxTest {
                 var column = grid.getColumns().stream().filter(col -> col.getId().equals("Qty")).findFirst().orElseThrow();
                 var edt = EditableGridTest.editor(grid, grid.getVisibleLeafIndex(column), TextField.class);
                 edt.setText("bad");
+                assertFalse(page.applyPendingEdits());
                 press(grid, KeyCode.INSERT);
                 assertEquals(1, grid.getItems().size());
                 assertEquals("bad", edt.getText());
@@ -197,7 +192,7 @@ class DetailGridCommandsTest extends FxTest {
             try (var module = def.create(); var page = new ItemPage()) {
                 module.insert();
                 page.context().setModule(module);
-                layout(page);
+                page.bind();
                 var grid = page.context().topTableUiInfo().detailList().getFirst().grid();
                 var tbl = module.getTable("Address");
                 press(grid, KeyCode.INSERT);
@@ -233,14 +228,14 @@ class DetailGridCommandsTest extends FxTest {
                  }) {
                 module.insert();
                 page.context().setModule(module);
-                layout(page);
+                page.bind();
                 var grid = page.context().topTableUiInfo().detailList().getFirst().grid();
                 grid.setEditable(false);
                 assertTrue(button(grid, "Add").isDisabled());
                 press(grid, KeyCode.INSERT);
                 assertTrue(grid.getItems().isEmpty());
                 custom.context().setModule(module);
-                layout(custom);
+                custom.bind();
                 var other = custom.context().topTableUiInfo().detailList().getFirst().grid();
                 assertNull(((BorderPane) other.getParent()).getTop());
                 press(other, KeyCode.INSERT);
@@ -264,7 +259,7 @@ class DetailGridCommandsTest extends FxTest {
                 assertNull(page.findDetailInfo(null));
                 assertNull(page.findDetailInfo("Customer"));
                 assertThrows(NoSuchElementException.class, () -> page.getDetailInfo("Unknown"));
-                layout(page);
+                page.bind();
                 assertSame(phone, page.findDetailInfo("phone"));
                 var bar = phone.toolBar();
                 var address = page.getDetailInfo("address");
@@ -307,7 +302,7 @@ class DetailGridCommandsTest extends FxTest {
             }) {
                 module.insert();
                 page.context().setModule(module);
-                layout(page);
+                page.bind();
                 stage.setScene(new Scene(page, 850, 810));
                 stage.show();
                 var info = page.getDetailInfo("Address");
@@ -345,7 +340,7 @@ class DetailGridCommandsTest extends FxTest {
             try (var module = def.create(); var page = new ItemPage()) {
                 page.context().setModule(module);
                 page.context().setGridHandler(null);
-                layout(page);
+                page.bind();
                 var detail = page.getDetailInfo("Address");
                 var bar = detail.toolBar();
                 assertTrue(bar.getButtons().isEmpty());
@@ -372,7 +367,7 @@ class DetailGridCommandsTest extends FxTest {
                             return method.invoke(module, args);
                         });
                 page.context().bindDataSource(def, source);
-                layout(page);
+                page.bind();
                 var grid = page.context().topTableUiInfo().detailList().getFirst().grid();
                 button(grid, "Add").fire();
                 answer("Close");
@@ -403,7 +398,7 @@ class DetailGridCommandsTest extends FxTest {
             var page = onFx(() -> {
                 var item = new ItemPage();
                 item.context().bindDataSource(def, source);
-                layout(item);
+                item.bind();
                 var grid = item.context().topTableUiInfo().detailList().getFirst().grid();
                 press(grid, KeyCode.INSERT);
                 press(grid, KeyCode.INSERT);

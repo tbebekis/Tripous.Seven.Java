@@ -10,6 +10,7 @@ package tripous.tests.fx;
 
 import java.nio.file.Path;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.NoSuchElementException;
@@ -31,6 +32,7 @@ import javafx.stage.Stage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tripous.data.DataColumn;
+import tripous.data.DataMode;
 import tripous.data.DataModule;
 import tripous.data.DataRegistry;
 import tripous.data.DateTimeDisplayMode;
@@ -63,6 +65,10 @@ class UiItemDetailsTest extends FxTest {
         }
 
         //  ● Work tables
+        /** Simulates a local module transition without replacing the work views. */
+        void changeMode(DataMode mode) {
+            setState(mode);
+        }
         /** Returns the requested work table. */
         @Override
         public MemTable getTable(String name) {
@@ -428,8 +434,9 @@ class UiItemDetailsTest extends FxTest {
                     var second = tbl.loadRow(20, "Other");
                     var context = page.context();
                     context.bindDataSource(def, source);
-                    context.setParentControl(page);
-                    UiItemPage.createTabbedTopLayout(context);
+                    page.bind();
+                    page.applyIdColumnsVisible(false);
+                    assertTrue(page.getDetailInfo("Lines").grid().getColumns().getFirst().isVisible());
                     stage.setScene(new Scene(page, 700, 500));
                     stage.show();
                     var info = context.topTableUiInfo().detailList().getFirst();
@@ -476,5 +483,154 @@ class UiItemDetailsTest extends FxTest {
             }
             return null;
         });
+    }
+
+    //  ● Page lifetime
+    /** Relays master navigation, posts one-to-one edits and detaches on close. */
+    @Test
+    void bindsPageOnce() throws Exception {
+        onFx(() -> {
+            var def = new ModuleDef();
+            def.table().setName("Orders");
+            def.table().addString("Title");
+            var extra = def.table().addDetail("Extra", "Id", "OrderId");
+            extra.setOneToOne(true);
+            extra.addInteger("Qty");
+            try (var source = new Source(def); var page = new ItemPage()) {
+                assertThrows(IllegalStateException.class, page::bind);
+                var tbl = source.getTable("Orders");
+                tbl.addColumn(new DataColumn<>("Title", String.class));
+                var first = tbl.loadRow("First");
+                var second = tbl.loadRow("Second");
+                var tblExtra = source.getTable("Extra");
+                tblExtra.addColumn(new DataColumn<>("Qty", Integer.class));
+                var row = tblExtra.loadRow(1);
+                page.context().bindDataSource(def, source);
+                page.bind(2);
+                assertInstanceOf(ScrollPane.class, page.getCenter());
+                assertTrue(page.isBindingDone());
+                assertThrows(IllegalStateException.class, page::bind);
+                assertEquals(2, page.binders().size());
+                assertSame(page.itemBinder(), page.binders().getFirst());
+                var events = new ArrayList<Object>();
+                page.addCurrentRowChangingListener(args -> events.add(page.currentRow()));
+                page.addCurrentRowChangedListener(args -> events.add(page.currentRow()));
+                tbl.dataView().last();
+                assertEquals(List.of(first, second), events);
+                var info = page.context().topTableUiInfo().oneToOneList().getFirst();
+                var edt = (TextField) info.fieldList().getFirst().control();
+                edt.setText("bad");
+                assertFalse(page.applyPendingEdits());
+                edt.setText("12");
+                assertTrue(page.applyPendingEdits());
+                assertEquals(12, row.get("Qty"));
+                page.setReadOnly(true);
+                assertFalse(edt.isEditable());
+                page.context().close();
+                tbl.dataView().first();
+                assertEquals(2, events.size());
+                assertNull(page.getCenter());
+                assertFalse(page.isBindingDone());
+                assertThrows(IllegalStateException.class, page::bind);
+            }
+            return null;
+        });
+    }
+    /** Applies field and column policies across mode changes and temporary locks. */
+    @Test
+    void restoresPagePolicy() throws Exception {
+        onFx(() -> {
+            var def = new ModuleDef();
+            def.table().setName("Orders");
+            def.table().addString("Title").setFlags(FieldFlags.ReadOnlyEdit);
+            var lines = def.table().addDetail("Lines", "Id", "OrderId");
+            lines.addInteger("OtherId");
+            lines.addString("Code").setFlags(FieldFlags.ReadOnlyEdit);
+            lines.addString("Locked").setFlags(FieldFlags.ReadOnlyUI);
+            try (var source = new Source(def); var page = new ItemPage()) {
+                var tbl = source.getTable("Orders");
+                tbl.addColumn(new DataColumn<>("Title", String.class));
+                tbl.loadRow("First");
+                var tblLines = source.getTable("Lines");
+                tblLines.addColumn(new DataColumn<>("OtherId", Integer.class));
+                tblLines.addColumn(new DataColumn<>("Code", String.class));
+                tblLines.addColumn(new DataColumn<>("Locked", String.class));
+                tblLines.loadRow(1, "A", "B");
+                page.context().bindDataSource(def, source);
+                page.setReadOnly(true);
+                page.bind();
+                var edt = (TextField) page.context().topTableUiInfo().fieldList().getFirst().control();
+                var info = page.getDetailInfo("Lines");
+                var grid = info.grid();
+                assertFalse(grid.isEditable());
+                assertFalse(info.toolBar().isVisible());
+                page.setReadOnly(false);
+                assertTrue(grid.isEditable());
+                assertTrue(info.toolBar().isVisible());
+                assertFalse(edt.isEditable());
+                assertFalse(grid.getColumns().get(1).isEditable());
+                source.changeMode(DataMode.Insert);
+                page.refresh();
+                assertTrue(edt.isEditable());
+                assertTrue(grid.getColumns().get(1).isEditable());
+                page.applyIdColumnsVisible(false);
+                assertFalse(grid.getColumns().getFirst().isVisible());
+                assertTrue(grid.getColumns().get(1).isVisible());
+                page.applyIdColumnsVisible(true);
+                assertTrue(grid.getColumns().getFirst().isVisible());
+                page.setReadOnly(true);
+                page.setReadOnly(false);
+                assertTrue(edt.isEditable());
+                assertFalse(grid.getColumns().getLast().isEditable());
+                source.changeMode(DataMode.Edit);
+                page.refresh();
+                assertFalse(edt.isEditable());
+                assertFalse(grid.getColumns().get(1).isEditable());
+            }
+            return null;
+        });
+    }
+    /** Restores the saved row and column on the next JavaFX turn. */
+    @Test
+    void restoresDetailCell() throws Exception {
+        var def = new ModuleDef();
+        def.table().setName("Orders");
+        var lines = def.table().addDetail("Lines", "Id", "OrderId");
+        lines.addString("Code");
+        lines.addString("Title");
+        try (var source = new Source(def)) {
+            var page = onFx(ItemPage::new);
+            try {
+                onFx(() -> {
+                    var tbl = source.getTable("Lines");
+                    tbl.addColumn(new DataColumn<>("Code", String.class));
+                    tbl.addColumn(new DataColumn<>("Title", String.class));
+                    tbl.loadRow("1", "First");
+                    tbl.loadRow("2", "Second");
+                    page.context().bindDataSource(def, source);
+                    page.bind();
+                    var grid = page.getDetailInfo("Lines").grid();
+                    grid.getSelectionModel().clearAndSelect(1, grid.getColumns().getLast());
+                    grid.getFocusModel().focus(1, grid.getColumns().getLast());
+                    var cells = page.captureDetailGridSelection();
+                    assertEquals(new ItemPage.DetailGridSelection(1, "Title"), cells.get(grid));
+                    grid.getSelectionModel().clearAndSelect(0, grid.getColumns().getFirst());
+                    page.restoreDetailGridSelection(cells);
+                    cells.clear();
+                    return null;
+                });
+                onFx(() -> {
+                    var grid = page.getDetailInfo("Lines").grid();
+                    assertEquals(1, grid.getSelectionModel().getSelectedIndex());
+                    assertSame(grid.getColumns().getLast(), grid.getFocusModel().getFocusedCell().getTableColumn());
+                    return null;
+                });
+            } finally {
+                onFx(() -> {
+                    page.close();
+                    return null;
+                });
+            }
+        }
     }
 }

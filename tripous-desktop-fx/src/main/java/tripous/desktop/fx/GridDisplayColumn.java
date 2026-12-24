@@ -37,6 +37,7 @@ final class GridDisplayColumn extends TableColumn<DataRow, Object> {
     private final Function<Object, String> format;
     private final GridColumnDef definition;
     private DataColumn<?> flagColumn;
+    private boolean restoreEditable;
 
     //  ● Private methods
     /** Preserves the stored type unless the view explicitly projects a flag or date part. */
@@ -152,6 +153,16 @@ final class GridDisplayColumn extends TableColumn<DataRow, Object> {
         }
         definition.setReadOnly(false);
         setEditable(true);
+    }
+    /** Restores editing only when the page itself previously locked this column. */
+    void setPageReadOnly(boolean value) {
+        if (value && isEditable()) {
+            restoreEditable = true;
+            setEditable(false);
+        } else if (!value && restoreEditable) {
+            restoreEditable = false;
+            setEditable(true);
+        }
     }
     /** Reports whether Space and primary clicks toggle this column directly. */
     boolean isToggle() {

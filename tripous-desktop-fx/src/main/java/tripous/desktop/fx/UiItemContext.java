@@ -45,6 +45,7 @@ public class UiItemContext implements AutoCloseable {
     private int columnCount = 2;
     private IGridHandler gridHandler;
     private final BooleanProperty gridBusy = new SimpleBooleanProperty();
+    private Runnable detachPage;
     private boolean closed;
 
     //  ● State
@@ -168,6 +169,10 @@ public class UiItemContext implements AutoCloseable {
     }
 
     //  ● Lifetime
+    /** Registers cleanup for the page subscriptions that share this context's lifetime. */
+    void setDetachPage(Runnable value) {
+        detachPage = value;
+    }
     /** Detaches generated grids in reverse order, keeping the underlying work views open. */
     void releaseDetailGrids() {
         if (topTableUiInfo != null) {
@@ -195,5 +200,9 @@ public class UiItemContext implements AutoCloseable {
             binder.close();
         }
         binders.clear();
+        if (detachPage != null) {
+            detachPage.run();
+            detachPage = null;
+        }
     }
 }

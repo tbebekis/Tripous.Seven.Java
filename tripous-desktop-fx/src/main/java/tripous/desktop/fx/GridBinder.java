@@ -53,6 +53,10 @@ public final class GridBinder extends Binding {
     private final boolean initiallyEditable;
     private List<DataColumn<?>> schema;
     private List<GridDisplayColumn> columns;
+    private boolean pageReadOnly;
+    private boolean inserting = true;
+    private boolean restoreEditable;
+    private Boolean idColumnsVisible;
     private boolean fitted;
     private boolean closed;
 
@@ -241,6 +245,22 @@ public final class GridBinder extends Binding {
         }
         return result;
     }
+    /** Applies page restrictions to both date parts using the original field name. */
+    private void updatePageColumns() {
+        for (var column : columns) {
+            String name = column.definition().fieldName();
+            var field = table == null ? null : table.findColumnField(name);
+            boolean locked = pageReadOnly || (!inserting && field != null && field.isReadOnlyEdit());
+            if (locked && grid.getEditingCell() != null && grid.getEditingCell().getTableColumn() == column) {
+                cancelPendingEdits();
+            }
+            column.setPageReadOnly(locked);
+            if (idColumnsVisible != null && Strings.endsWithText(name, "Id")
+                    && !column.definition().hasLookup() && (field == null || !field.isLocator())) {
+                column.setVisible(idColumnsVisible);
+            }
+        }
+    }
     /** Installs generated columns and their initial multi-column sort under the binding's event guard. */
     private void installColumns() {
         var order = new ArrayList<GridDisplayColumn>();
@@ -260,6 +280,9 @@ public final class GridBinder extends Binding {
                     .sorted(Comparator.comparingInt(column -> column.definition().sortIndex())).forEach(order::add);
         }
         grid.getSortOrder().clear();
+        if (pageReadOnly || !inserting || idColumnsVisible != null) {
+            updatePageColumns();
+        }
         grid.getColumns().setAll(columns);
         grid.getSortOrder().setAll(order);
         if ((!order.isEmpty() || preserveSort) && !sort()) {
@@ -355,6 +378,27 @@ public final class GridBinder extends Binding {
     }
 
     //  ● Synchronization
+    /** Applies the page mode while preserving a grid that was already locked. */
+    void setPageReadOnly(boolean value, boolean insertMode) {
+        checkOpen();
+        pageReadOnly = value;
+        inserting = insertMode;
+        if (value && grid.isEditable()) {
+            cancelPendingEdits();
+            restoreEditable = true;
+            grid.setEditable(false);
+        } else if (!value && restoreEditable) {
+            restoreEditable = false;
+            grid.setEditable(true);
+        }
+        updatePageColumns();
+    }
+    /** Changes plain identifier visibility and keeps the policy on schema replacement. */
+    void applyIdColumnsVisible(boolean value) {
+        checkOpen();
+        idColumnsVisible = value;
+        updatePageColumns();
+    }
     /** Rebuilds the projection only when the schema changes. */
     void refreshColumns() {
         var current = DS.table().columns();
