@@ -3238,6 +3238,10 @@ one-to-one tables and detail grids separately. Closing the context releases
 the main binder and all binders created by `createOneToOneBinder()`. The
 caller retains the module and its work views.
 
+`ItemPage` supplies the context's editor callback. Override `createEditor`
+to customize ordinary fields. `UiFactory` provides field labels, large memo
+editors and display-only images from byte arrays or local paths.
+
 ### Applying field definitions
 
 Pass a `FieldDef` as the last argument to any `ItemBinder` field overload. The binder reads the metadata at binding time. Rebind the field after changing its definition.
