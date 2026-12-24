@@ -507,7 +507,7 @@ class UiItemDetailsTest extends FxTest {
                 var row = tblExtra.loadRow(1);
                 page.context().bindDataSource(def, source);
                 page.bind(2);
-                assertInstanceOf(ScrollPane.class, page.getCenter());
+                assertInstanceOf(ScrollPane.class, assertInstanceOf(SplitPane.class, page.getCenter()).getItems().getFirst());
                 assertTrue(page.isBindingDone());
                 assertThrows(IllegalStateException.class, page::bind);
                 assertEquals(2, page.binders().size());

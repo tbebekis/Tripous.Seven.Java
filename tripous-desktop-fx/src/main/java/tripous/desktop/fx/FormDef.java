@@ -44,6 +44,12 @@ public class FormDef extends BaseDef {
     public FormDef() {
     }
 
+    //  ● FactBoxes
+    /** Resolves a registered renderer even for a module opened without a form definition. */
+    static ItemFactBoxControl createFactBoxControl(ItemFactBoxDef def) {
+        return TypeStore.createInstance(def.desktopControlClassName(), ItemFactBoxControl.class);
+    }
+
     //  ● Descriptor operations
     /** Creates an independent reference menu of the registered desktop type. */
     public ReferenceContextMenu createReferenceContextMenu() {

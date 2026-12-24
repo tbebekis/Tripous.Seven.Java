@@ -1340,6 +1340,14 @@ packets. `ItemInfoFactBoxControl` accepts a summary map or an
 `getClipboardText()` returns aligned plain text including collapsed sections
 and leaves the system clipboard untouched.
 
+After binding, use \`ItemPage.toggleFactBoxPane()\` to show or hide the
+inspector. Info includes the module structure. Data lets Admin and God
+inspect and sort work rows without moving the editor. Visible module
+FactBoxes precede form FactBoxes and win duplicate names. Register each
+custom renderer with \`TypeStore\` and set \`desktopControlClassName\` on its
+definition. Call \`getFactBoxText()\` to collect the current sections even
+when the pane is hidden.
+
 ## Saving an item with DataModule
 
 Call `commit(false)` to save the tree and return its primary key. Use

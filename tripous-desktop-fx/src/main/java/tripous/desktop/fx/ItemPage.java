@@ -30,6 +30,10 @@ import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.DatePicker;
+import javafx.scene.control.Label;
+import javafx.scene.control.SplitPane;
+import javafx.scene.control.Tab;
+import javafx.scene.control.TabPane;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
@@ -45,11 +49,16 @@ import tripous.Texts;
 import tripous.data.DataColumn;
 import tripous.data.DataMode;
 import tripous.data.DataModule;
+import tripous.data.DataModuleStructureFactBoxProvider;
 import tripous.data.DataRow;
 import tripous.data.DataRowState;
 import tripous.data.DataView;
 import tripous.data.FieldDef;
+import tripous.data.ItemFactBoxContext;
+import tripous.data.ItemFactBoxDef;
+import tripous.data.ItemInfoFactBoxProvider;
 import tripous.data.LookupItem;
+import tripous.data.MemTable;
 
 /** Hosts an item layout and supplies its overridable editor factory. */
 public class ItemPage extends BorderPane implements IGridHandler, ReferenceContextMenuHost, AutoCloseable {
@@ -65,6 +74,11 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
     private DataView dsMaster;
     private boolean readOnly;
     private FormDef formDef;
+    private final Map<Tab, ItemFactBoxDef> factBoxes = new LinkedHashMap<>();
+    private SplitPane split;
+    private TabPane tabs;
+    private Tab dataTab;
+    private double paneWidth = 280;
     private boolean binding;
     private boolean closed;
 
@@ -115,6 +129,7 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
         for (var listener : List.copyOf(changed)) {
             listener.accept(args);
         }
+        refreshFactBoxes();
     }
     /** Removes the page's view subscriptions and releases the generated controls. */
     private void detachPage() {
@@ -126,6 +141,14 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
         }
         changing.clear();
         changed.clear();
+        if (tabs != null) {
+            removeDataTab();
+            factBoxes.clear();
+            tabs.getTabs().clear();
+            split.getItems().clear();
+            tabs = null;
+            split = null;
+        }
         setCenter(null);
     }
     /** Applies the current host policy without replacing field or grid bindings. */
@@ -249,6 +272,67 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
         });
     }
 
+    //  ● FactBox layout
+    /** Keeps the editor in the same parent while the inspector opens and closes. */
+    private void createFactBoxPane(Region content) {
+        split = new SplitPane(content);
+        split.widthProperty().addListener((o, old, width) -> {
+            if (old.doubleValue() == 0 && width.doubleValue() > 0 && isFactBoxPaneVisible()) {
+                split.setDividerPositions(1 - paneWidth / width.doubleValue());
+            }
+        });
+        tabs = new TabPane();
+        tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
+        tabs.setMinWidth(220);
+        tabs.setPrefWidth(paneWidth);
+        SplitPane.setResizableWithParent(tabs, false);
+        factBoxes.put(new Tab(Texts.L("Info")), null);
+        for (var def : getVisibleFactBoxes()) {
+            if (Strings.isSameText(def.name(), "Structure") && Strings.isSameText(def.providerClassName(),
+                    DataModuleStructureFactBoxProvider.class.getName())) {
+                continue;
+            }
+            factBoxes.put(new Tab(def.title()), def);
+        }
+        tabs.getTabs().addAll(factBoxes.keySet());
+    }
+    /** Discards privileged data when the page closes or the user loses access. */
+    private void removeDataTab() {
+        if (dataTab != null) {
+            ((ItemDataFactBox) dataTab.getContent()).close();
+            tabs.getTabs().remove(dataTab);
+            dataTab = null;
+        }
+    }
+    /** Observes work rows only while the authorized pane is open. */
+    private void refreshDataFactBox() {
+        if (!canShowDataFactBox()) {
+            removeDataTab();
+            return;
+        }
+        if (dataTab == null) {
+            dataTab = new Tab(Texts.L("Data"), new ItemDataFactBox());
+            tabs.getTabs().add(1, dataTab);
+        }
+        if (isFactBoxPaneVisible()) {
+            ((ItemDataFactBox) dataTab.getContent()).refresh(getDataFactBoxTables());
+        }
+    }
+    /** Reuses a successful control and replaces failed content so a previous row cannot leak. */
+    private void bindFactBox(Tab tab, ItemFactBoxDef def) {
+        try {
+            var request = createFactBoxContext(def);
+            var control = tab.getContent() instanceof ItemFactBoxControl existing ? existing : createFactBoxControl(def);
+            Object data = def == null ? createStandardInfoFactBoxData(request) : getFactBoxData(def, request);
+            control.bindFactBox(request, data);
+            tab.setContent(control);
+        } catch (SQLException | RuntimeException ex) {
+            var lbl = new Label(Objects.toString(ex.getMessage(), ex.getClass().getSimpleName()));
+            lbl.setWrapText(true);
+            tab.setContent(lbl);
+        }
+    }
+
     //  ● Construction
     /** Connects the layout callback without opening a data source. */
     public ItemPage() {
@@ -288,10 +372,12 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
                 content = panel;
             }
             updateReadOnly(inserting);
-            setCenter(content);
+            createFactBoxPane(content);
+            setCenter(split);
             dsMaster = ds;
             dsMaster.addPositionChangingListener(beforeChange);
             dsMaster.addPositionListener(afterChange);
+            refreshFactBoxes();
         } finally {
             binding = false;
             if (!isBindingDone()) {
@@ -324,6 +410,7 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
         for (var binder : binders()) {
             binder.refresh();
         }
+        refreshFactBoxes();
     }
     /** Validates and posts field and grid drafts, stopping at the first rejection. */
     public boolean applyPendingEdits() {
@@ -341,6 +428,122 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
             }
         }
         return true;
+    }
+
+    //  ● FactBoxes
+    /** Merges visible definitions in declaration order, giving the module precedence. */
+    protected List<ItemFactBoxDef> getVisibleFactBoxes() {
+        var definitions = new ArrayList<ItemFactBoxDef>();
+        definitions.addAll(context.moduleDef().factBoxes());
+        if (formDef != null) {
+            definitions.addAll(formDef.factBoxes());
+        }
+        var result = new ArrayList<ItemFactBoxDef>();
+        for (var def : definitions) {
+            if (def.isVisible() && result.stream().noneMatch(item -> Strings.isSameText(item.name(), def.name()))) {
+                result.add(def);
+            }
+        }
+        return result;
+    }
+    /** Captures the selected row for the standard summary or a declared provider. */
+    protected ItemFactBoxContext createFactBoxContext(ItemFactBoxDef def) {
+        var local = context.dataSource() instanceof DataModule module ? module : null;
+        return new ItemFactBoxContext(def, local, context.moduleDef(), currentRow());
+    }
+    /** Creates the standard summary for a null definition or a registered application control. */
+    protected ItemFactBoxControl createFactBoxControl(ItemFactBoxDef def) {
+        if (def == null) {
+            return new ItemInfoFactBoxControl();
+        }
+        if (Strings.trim(def.desktopControlClassName()).isEmpty()) {
+            throw new IllegalStateException(Texts.L("No FactBox control is defined."));
+        }
+        return FormDef.createFactBoxControl(def);
+    }
+    /** Requests local data for one custom tab. */
+    protected Object getFactBoxData(ItemFactBoxDef def, ItemFactBoxContext request) throws SQLException {
+        var provider = def.createProvider();
+        return provider == null ? null : provider.getData(request);
+    }
+    /** Combines row information and the module structure in the first tab. */
+    protected ItemStandardInfoFactBoxData createStandardInfoFactBoxData(ItemFactBoxContext request) {
+        var result = new ItemStandardInfoFactBoxData();
+        result.setItemInfo(new ItemInfoFactBoxProvider().getData(request));
+        result.setStructure(new DataModuleStructureFactBoxProvider().getData(request));
+        return result;
+    }
+    /** Limits raw work tables to an authenticated administrator or God. */
+    protected boolean canShowDataFactBox() {
+        var session = context.dataSource() instanceof DataModule module ? module.userContext() : null;
+        var user = session == null ? null : session.currentUser();
+        return user != null && (user.isAdmin() || user.isGod());
+    }
+    /** Includes the entire item tree, even tables without a generated detail grid. */
+    protected List<MemTable> getDataFactBoxTables() {
+        return context.topTableUiInfo().table().getTreeAsFlatList();
+    }
+    /** Refreshes local content even when the pane is hidden and available only for copying. */
+    protected void refreshFactBoxes() {
+        if (tabs != null) {
+            refreshDataFactBox();
+            factBoxes.forEach(this::bindFactBox);
+        }
+    }
+    /** Returns whether the page has created its inspector. */
+    public boolean hasFactBoxPane() {
+        return tabs != null;
+    }
+    /** Returns whether the inspector currently shares the editor layout. */
+    public boolean isFactBoxPaneVisible() {
+        return tabs != null && split.getItems().contains(tabs);
+    }
+    /** Restores the last inspector width without rebuilding editors. */
+    public void setFactBoxPaneVisible(boolean value) {
+        if (tabs == null || value == isFactBoxPaneVisible()) {
+            return;
+        }
+        if (value) {
+            split.getItems().add(tabs);
+            if (split.getWidth() > 0) {
+                split.setDividerPositions(1 - paneWidth / split.getWidth());
+            }
+            refreshDataFactBox();
+        } else {
+            if (tabs.getWidth() >= 220) {
+                paneWidth = tabs.getWidth();
+            }
+            split.getItems().remove(tabs);
+            if (dataTab != null) {
+                ((ItemDataFactBox) dataTab.getContent()).close();
+            }
+        }
+    }
+    /** Honors the desktop setting when invoked by a form command. */
+    public void toggleFactBoxPane() {
+        setFactBoxPaneVisible(Ui.settings().showDataFormFactBoxPane() && !isFactBoxPaneVisible());
+    }
+    /** Collects all current sections without activating tabs or changing the clipboard. */
+    public String getFactBoxText() {
+        if (tabs == null) {
+            return "";
+        }
+        var text = new StringBuilder();
+        for (var tab : tabs.getTabs()) {
+            if (tab == dataTab && canShowDataFactBox()) {
+                text.append(tab.getText()).append('\n');
+                for (var tbl : getDataFactBoxTables()) {
+                    text.append(tbl.name()).append('\n').append(FactBoxText.formatTable(tbl)).append("\n\n");
+                }
+            } else if (tab.getContent() instanceof ItemFactBoxControl control
+                    && control.context() != null && control.context().row() == currentRow()) {
+                String section = control.getClipboardText();
+                if (!Strings.trim(section).isEmpty()) {
+                    text.append(tab.getText()).append('\n').append(section).append("\n\n");
+                }
+            }
+        }
+        return text.toString().stripTrailing();
     }
 
     //  ● Reference commands
