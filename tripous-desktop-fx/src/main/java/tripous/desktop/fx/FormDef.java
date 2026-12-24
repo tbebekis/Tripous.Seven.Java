@@ -23,7 +23,6 @@ import java.util.Objects;
 
 /** Describes a desktop form, its module, access requirement and presentation classes. */
 public class FormDef extends BaseDef {
-    private static final String desktopPackage = FormDef.class.getPackageName() + ".";
     private String className;
     private String itemClassName;
     private String referenceMenuClassName;
@@ -105,7 +104,7 @@ public class FormDef extends BaseDef {
     //  ● Properties
     /** Returns the form class name. */
     public String className() {
-        return className == null || className.isBlank() ? desktopPackage + "DataForm" : className;
+        return className == null || className.isBlank() ? DataForm.class.getName() : className;
     }
     /** Sets the form class name. A blank value restores the default. */
     public FormDef setClassName(String value) {
@@ -117,7 +116,7 @@ public class FormDef extends BaseDef {
     }
     /** Returns the item page class name. */
     public String itemClassName() {
-        return itemClassName == null || itemClassName.isBlank() ? desktopPackage + "ItemPage" : itemClassName;
+        return itemClassName == null || itemClassName.isBlank() ? ItemPage.class.getName() : itemClassName;
     }
     /** Sets the item page class name. A blank value restores the default. */
     public FormDef setItemClassName(String value) {
@@ -129,7 +128,7 @@ public class FormDef extends BaseDef {
     }
     /** Returns the reference menu class name. */
     public String referenceMenuClassName() {
-        return referenceMenuClassName == null || referenceMenuClassName.isBlank() ? desktopPackage + "ReferenceContextMenu" : referenceMenuClassName;
+        return referenceMenuClassName == null || referenceMenuClassName.isBlank() ? ReferenceContextMenu.class.getName() : referenceMenuClassName;
     }
     /** Sets the reference menu class name. A blank value restores the default. */
     public FormDef setReferenceMenuClassName(String value) {

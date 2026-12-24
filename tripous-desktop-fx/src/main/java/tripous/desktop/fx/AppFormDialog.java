@@ -84,6 +84,11 @@ public class AppFormDialog extends Stage {
         }
     }
 
+    /** Returns the same typed context when the data form dialog closes. */
+    public static CompletionStage<DataFormContext> showModalDataForm(DataFormContext context) {
+        return showModal(context).thenApply(DataFormContext.class::cast);
+    }
+
     //  ● Properties
     /** Returns the opening context, or null for a standalone window. */
     public FormContext context() {

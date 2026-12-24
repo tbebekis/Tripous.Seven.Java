@@ -2657,6 +2657,17 @@ security level are captured when the command is created. The host supplies
 the action. The read-only setting controls presentation. Module permissions
 still apply to data operations.
 
+### Data form context
+
+Use `DataFormContext.create(name)` to initialize a local module, or pass
+an existing initialized module with `create(name, module)`. Use
+`createWithDataSource(name, source, caller, finder)` for session-specific
+definitions and a local or remote source. Each context creates one registered
+`DataForm` on the JavaFX thread. Set a single `startAction`, a typed `rowId`
+and an `EnumSet<DataFormAction>` of excluded actions before opening.
+`showFormModal` returns the context after closure. Release a locally created
+module after consuming its result. Supplied sources remain caller-owned.
+
 ### Opening an application form
 
 An `AppForm` is a JavaFX `BorderPane`. Create one `FormContext` per opening.
