@@ -86,6 +86,12 @@ public class UiItemContext implements AutoCloseable {
         binders.add(binder);
         return binder;
     }
+    /** Removes a secondary binder when its field layout could not be completed. */
+    void releaseOneToOneBinder(ItemBinder binder) {
+        if (binder != itemBinder() && binders.remove(binder)) {
+            binder.close();
+        }
+    }
     /** Returns the primary binder of the active context. */
     public ItemBinder itemBinder() {
         checkBound();

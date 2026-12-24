@@ -3248,6 +3248,10 @@ and the requested column count. Fields flow down each column before moving
 right. Resizing keeps the same editors and pending input. Large memos
 appear in their own collapsed groups.
 
+Automatic one-to-one editors follow the master fields and cover only direct
+children of the top table. One-to-many sections nest recursively. A single
+detail has a caption. Siblings use tabs ordered by `ModuleDef.detailOrder()`.
+
 ### Applying field definitions
 
 Pass a `FieldDef` as the last argument to any `ItemBinder` field overload. The binder reads the metadata at binding time. Rebind the field after changing its definition.

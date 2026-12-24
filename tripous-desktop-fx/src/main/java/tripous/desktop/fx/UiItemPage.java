@@ -14,15 +14,16 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import javafx.beans.binding.Bindings;
 import javafx.geometry.Insets;
 import javafx.geometry.VPos;
 import javafx.scene.Node;
 import javafx.scene.control.CheckBox;
-import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TitledPane;
 import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.GridPane;
+import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import tripous.Strings;
@@ -95,14 +96,53 @@ public final class UiItemPage {
         GridPane.setFillHeight(row, false);
         return row;
     }
-    /** Creates a scrollable master section for tabbed layouts. */
-    private static ScrollPane createTopTableContent(UiItemContext context) throws SQLException {
+    /** Builds master and direct one-to-one groups together so a failed opening can be retried. */
+    private static void createTopGroups(UiItemContext context, VBox panel) throws SQLException {
+        var root = context.topTableUiInfo();
+        var binder = context.itemBinder();
+        int bindingCount = binder.bindings().size();
+        int fieldCount = root.fieldList().size();
+        int childCount = panel.getChildren().size();
+        createFieldGroups(context, panel, root, binder, context.columnCount());
+        try {
+            UiItemDetails.createOneToOneDetails(context, panel, root.tableDef());
+        } catch (SQLException | RuntimeException ex) {
+            panel.getChildren().remove(childCount, panel.getChildren().size());
+            undoFields(root, binder, fieldCount, bindingCount);
+            throw ex;
+        }
+    }
+    /** Disconnects only the fields created by this layout attempt. */
+    private static void undoFields(UiTableInfo info, ItemBinder binder, int fieldCount, int bindingCount) {
+        while (binder.bindings().size() > bindingCount) {
+            binder.bindings().getLast().close();
+        }
+        info.fieldList().subList(fieldCount, info.fieldList().size()).clear();
+    }
+    /** Keeps master fields scrollable while reserving space for the first detail section. */
+    private static Region createTopTableContent(UiItemContext context) throws SQLException {
         var scroll = UiFactory.createScrollViewer();
         var panel = UiFactory.createStackPanel();
         panel.setMinWidth(0);
         scroll.setContent(panel);
-        createFieldGroups(context, panel, context.topTableUiInfo(), context.itemBinder(), context.columnCount());
-        return scroll;
+        createTopGroups(context, panel);
+        var details = UiItemDetails.createFirstLevelDetails(context);
+        if (details == null) {
+            return scroll;
+        }
+        // Keep tall branches reachable even when their minimum height exceeds the window.
+        var lower = UiFactory.createScrollViewer();
+        lower.setContent(details);
+        lower.setFitToHeight(true);
+        lower.setMinHeight(0);
+        lower.setPrefHeight(0);
+        VBox.setVgrow(lower, Priority.ALWAYS);
+        var root = new VBox(scroll, lower);
+        scroll.setMinHeight(0);
+        double reserve = Ui.settings().detailGridMinHeight() + 48;
+        scroll.maxHeightProperty().bind(Bindings.max(root.heightProperty().divide(2),
+                root.heightProperty().subtract(reserve)));
+        return root;
     }
 
     //  ● Construction
@@ -199,10 +239,7 @@ public final class UiItemPage {
             }
             parent.getChildren().addAll(groups);
         } catch (SQLException | RuntimeException ex) {
-            while (binder.bindings().size() > bindingCount) {
-                binder.bindings().getLast().close();
-            }
-            info.fieldList().subList(fieldCount, info.fieldList().size()).clear();
+            undoFields(info, binder, fieldCount, bindingCount);
             throw ex;
         }
     }
@@ -213,7 +250,7 @@ public final class UiItemPage {
         if (!(context.parentControl() instanceof VBox panel)) {
             throw new IllegalArgumentException("A single item page requires a VBox parent.");
         }
-        createFieldGroups(context, panel, context.topTableUiInfo(), context.itemBinder(), context.columnCount());
+        createTopGroups(context, panel);
     }
     /** Creates the localized main tab for a multi-tab page. */
     public static Tab createTopTableTabItem(UiItemContext context) throws SQLException {
