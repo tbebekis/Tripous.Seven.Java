@@ -39,6 +39,8 @@ abstract class FieldBinding<T> extends Binding {
     private boolean readOnlyEdit;
     private boolean restoreEditable;
     private boolean nullable = true;
+    private FieldDef field;
+    private ReferenceContextMenu referenceMenu;
 
     //  ● Private methods
     /** Updates the control when the current row changes. */
@@ -118,6 +120,7 @@ abstract class FieldBinding<T> extends Binding {
     /** Applies the field constraints once when the item binder takes ownership. */
     final void manage(FieldDef field, Runnable action, boolean pageReadOnly, boolean inserting) {
         onClose = action;
+        this.field = field;
         if (isDisplayOnly()) {
             readOnly = true;
             return;
@@ -237,6 +240,23 @@ abstract class FieldBinding<T> extends Binding {
     /** Displays a model value in the bound control. */
     abstract void showValue(T value);
 
+    //  ● Reference editors
+    /** Provides the reference metadata only for supported controls. */
+    ReferenceContextMenu.Target referenceTarget() {
+        return null;
+    }
+    /** Returns the field definition supplied at binding time. */
+    final FieldDef field() {
+        return field;
+    }
+    /** Owns the editor menu until the binding is released. */
+    final void attachMenu(ReferenceContextMenu menu) {
+        if (closed || referenceMenu != null) {
+            throw new IllegalStateException("Binding is closed or already has a reference menu.");
+        }
+        referenceMenu = menu;
+    }
+
     //  ● Lifecycle
     /** Removes the installed control and data listeners once. */
     @Override
@@ -249,6 +269,10 @@ abstract class FieldBinding<T> extends Binding {
             if (onClose != null) {
                 onClose.run();
                 onClose = null;
+            }
+            if (referenceMenu != null) {
+                referenceMenu.close();
+                referenceMenu = null;
             }
             detachControl();
             if (restoreEditable && control instanceof LocatorBox box) {

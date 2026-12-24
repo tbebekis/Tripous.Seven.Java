@@ -51,7 +51,7 @@ import tripous.data.FieldDef;
 import tripous.data.LookupItem;
 
 /** Hosts an item layout and supplies its overridable editor factory. */
-public class ItemPage extends BorderPane implements IGridHandler, AutoCloseable {
+public class ItemPage extends BorderPane implements IGridHandler, ReferenceContextMenuHost, AutoCloseable {
     /** Captures a visible row index and a stable column identifier across a reload. */
     public record DetailGridSelection(int rowIndex, String columnId) {
     }
@@ -63,8 +63,17 @@ public class ItemPage extends BorderPane implements IGridHandler, AutoCloseable 
     private final Consumer<DataView.PositionChangedArgs> afterChange = this::currentRowChanged;
     private DataView dsMaster;
     private boolean readOnly;
+    private FormDef formDef;
     private boolean binding;
     private boolean closed;
+
+    //  ● Reference editors
+    /** Leaves permanently locked field editors without a menu. */
+    private void attachReferenceMenu(FieldDef field, Binding binding) {
+        if (!field.isReadOnly() && !field.isReadOnlyUI()) {
+            createReferenceContextMenu().initialize(this, binding);
+        }
+    }
 
     //  ● Page lifetime
     /** Relays the proposed change without adding another veto to the data view. */
@@ -307,6 +316,59 @@ public class ItemPage extends BorderPane implements IGridHandler, AutoCloseable 
         return true;
     }
 
+    //  ● Reference commands
+    /** Supplies the menu factory before the page generates its editors. */
+    public void setFormDef(FormDef value) {
+        if (closed || binding || isBindingDone()) {
+            throw new IllegalStateException("Set the form definition before binding.");
+        }
+        formDef = value;
+    }
+    /** Returns the optional form definition supplied by the host. */
+    public FormDef formDef() {
+        return formDef;
+    }
+    /** Creates one menu per bound control or active cell editor. */
+    @Override
+    public ReferenceContextMenu createReferenceContextMenu() {
+        return formDef == null ? new ReferenceContextMenu() : formDef.createReferenceContextMenu();
+    }
+    /** Restricts menus to available editors on an unlocked page. */
+    @Override
+    public boolean canOpenRefContextMenu(ReferenceContextMenu menu) {
+        return !closed && !readOnly && !isDisabled() && !context.gridBusy();
+    }
+    /** Form-dependent actions remain disabled until a host implements them. */
+    @Override
+    public boolean canExecute(ReferenceMenuCommandContext command) {
+        return command != null && command.menu().ownedBy(this) && command.isCurrent()
+                && (command.actionType() == ReferenceMenuActionType.Clear
+                    || command.actionType() == ReferenceMenuActionType.Reload);
+    }
+    /** Clears through the binding or refreshes choices without assigning a new key. */
+    @Override
+    public CompletionStage<?> execute(ReferenceMenuCommandContext command) {
+        if (!canExecute(command)) {
+            return CompletableFuture.completedFuture(null);
+        }
+        var target = command.menu().target();
+        try {
+            switch (command.actionType()) {
+                case Clear -> target.clear().accept(command);
+                case Reload -> {
+                    target.source().reload();
+                    if (command.isCurrent()) {
+                        target.refresh().run();
+                    }
+                }
+                default -> { }
+            }
+            return CompletableFuture.completedFuture(null);
+        } catch (SQLException | RuntimeException failure) {
+            return CompletableFuture.failedFuture(failure);
+        }
+    }
+
     //  ● Editing policy
     /** Allows a host with a nonlocal source to supply its insert state. */
     protected boolean isInsertMode() {
@@ -349,11 +411,17 @@ public class ItemPage extends BorderPane implements IGridHandler, AutoCloseable 
         Region editor;
         if (field.isLocator()) {
             var box = new LocatorBox();
-            binder.bind(box, field);
+            var locatorBinding = binder.bind(box, field);
+            if (field.isReadOnly() || field.isReadOnlyUI()) {
+                box.menuButton().setVisible(false);
+                box.menuButton().setManaged(false);
+            } else {
+                attachReferenceMenu(field, locatorBinding);
+            }
             editor = box;
         } else if (field.isLookup()) {
             var cbo = new ComboBox<LookupItem>();
-            binder.bindLookup(cbo, col, field);
+            attachReferenceMenu(field, binder.bindLookup(cbo, col, field));
             editor = cbo;
         } else if (field.isDateTime() && col.type() == LocalDateTime.class) {
             editor = createDateTimeEditor(field, binder, UiFactory.typed(col, LocalDateTime.class));

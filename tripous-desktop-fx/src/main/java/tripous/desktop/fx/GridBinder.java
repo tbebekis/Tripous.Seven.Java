@@ -21,7 +21,10 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Consumer;
 
+import javafx.scene.control.Control;
+import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import tripous.Strings;
@@ -53,6 +56,7 @@ public final class GridBinder extends Binding {
     private final Map<String, LookupSource> sources = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private final Locale locale;
     private final GridBinding binding;
+    private ReferenceContextMenuHost menuHost;
     private final List<DataRow> boundItems;
     private final boolean editable;
     private final boolean initiallyEditable;
@@ -309,6 +313,7 @@ public final class GridBinder extends Binding {
         if (pageReadOnly || !inserting || idColumnsVisible != null) {
             updatePageColumns();
         }
+        setMenuHost(menuHost);
         grid.getColumns().setAll(columns);
         grid.getSortOrder().setAll(order);
         if ((!order.isEmpty() || preserveSort) && !sort()) {
@@ -467,6 +472,44 @@ public final class GridBinder extends Binding {
         }
     }
 
+    //  ● Reference menus
+    /** Enables menus only on detail grids with a host. */
+    void setMenuHost(ReferenceContextMenuHost host) {
+        menuHost = host;
+        columns.forEach(column -> column.setReferenceBinder(host == null ? null : this));
+    }
+    /** Connects a menu to the active editor and the underlying key column. */
+    ReferenceContextMenu attachMenu(TableCell<DataRow, ?> cell, Control caller, GridLocator locator,
+                                    Consumer<ReferenceMenuCommandContext> clear) {
+        var column = (GridDisplayColumn) cell.getTableColumn();
+        var field = table.findColumnField(column.definition().fieldName());
+        var col = DS.table().findColumn(field.name());
+        var source = locator == null ? column.lookup().source() : null;
+        var row = cell.getTableRow().getItem();
+        var menu = menuHost.createReferenceContextMenu();
+        menu.attach(menuHost, new ReferenceContextMenu.Target(this, caller, field, col, DS,
+                locator == null ? null : locator.definition(), source,
+                () -> isBoundTo(cell.getTableView(), DS) && grid.isEditable() && !grid.isDisabled()
+                        && cell.isEditing() && cell.isEditable() && !cell.isDisabled() && column.isEditable() && column.isVisible()
+                        && column.getTableView() == grid && cell.getTableRow() != null
+                        && cell.getTableRow().getItem() == row
+                        && grid.getSelectionModel().getSelectedItem() == row && DS.current() == row,
+                clear, () -> refreshLookup(source)));
+        return menu;
+    }
+    /** All columns sharing this source need new labels, choices and sort keys. */
+    private void refreshLookup(LookupSource source) {
+        cancelPendingEdits();
+        for (var column : columns) {
+            var lookup = column.lookup();
+            if (lookup != null && lookup.source() == source) {
+                lookup.refresh();
+                column.setComparator(lookup.comparator(locale));
+            }
+        }
+        grid.refresh();
+    }
+
     //  ● Pending edits
     /** Posts the active cell before Save. Invalid input stays in the editor and returns false. */
     public boolean applyPendingEdits() {
@@ -496,6 +539,7 @@ public final class GridBinder extends Binding {
             if (editable) {
                 grid.setEditable(initiallyEditable);
             }
+            setMenuHost(null);
             binding.close();
             grid.getSortOrder().clear();
             grid.getColumns().clear();

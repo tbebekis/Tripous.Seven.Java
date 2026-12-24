@@ -11,10 +11,13 @@ package tripous.desktop.fx;
 import java.util.function.Function;
 
 import javafx.application.Platform;
+import javafx.scene.control.Button;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TextField;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
 import tripous.Texts;
 import tripous.data.DataColumn;
 import tripous.data.DataRow;
@@ -32,6 +35,7 @@ final class GridLocatorCell extends TableCell<DataRow, Object> {
     private DataRow editingRow;
     private String initialText;
     private String rejection;
+    private ReferenceContextMenu menu;
 
     //  ● Selection
     /** Rejects obsolete searches after a cell, row or column has been recycled or locked. */
@@ -47,19 +51,24 @@ final class GridLocatorCell extends TableCell<DataRow, Object> {
     }
     /** Validates the selected source row before assigning any work column. */
     private void select(DataRow source) {
+        postReference(source, null);
+    }
+    /** Rechecks the original command after validation callbacks have run. */
+    private void postReference(DataRow source, ReferenceMenuCommandContext command) {
         if (!active()) {
             return;
         }
         var row = editingRow;
         var previous = row.get(colKey);
-        var key = LookupValues.key(colKey.type(), source.get(locator.definition().keyField()));
+        var key = source == null ? null : LookupValues.key(colKey.type(), source.get(locator.definition().keyField()));
         if (key == null && !FieldBinding.allowsNull(colKey, locator.reference())) {
             rejection = Texts.L("A value is required.");
             error.show(rejection);
             return;
         }
         String message = GridCellEditEvent.check(this, source);
-        if (!active() || row != editingRow || !LookupValues.retainsKey(row, colKey, previous)) {
+        if (!active() || row != editingRow || !LookupValues.retainsKey(row, colKey, previous)
+                || command != null && !command.isCurrent()) {
             return;
         }
         if (message != null) {
@@ -82,6 +91,10 @@ final class GridLocatorCell extends TableCell<DataRow, Object> {
     private void releaseEditor() {
         editingRow = null;
         rejection = null;
+        if (menu != null) {
+            menu.close();
+            menu = null;
+        }
         if (search != null) {
             search.close();
             search = null;
@@ -178,7 +191,18 @@ final class GridLocatorCell extends TableCell<DataRow, Object> {
             }
         });
         setText(null);
-        setGraphic(edt);
+        var binder = ((GridDisplayColumn) getTableColumn()).referenceBinder();
+        if (binder == null || locator.definition().allowedActions().isEmpty()) {
+            setGraphic(edt);
+        } else {
+            var btnMenu = new Button("...");
+            btnMenu.setFocusTraversable(false);
+            btnMenu.setMinWidth(Button.USE_PREF_SIZE);
+            btnMenu.getStyleClass().add("locator-box-menu-button");
+            menu = binder.attachMenu(this, btnMenu, locator, command -> postReference(null, command));
+            HBox.setHgrow(edt, Priority.ALWAYS);
+            setGraphic(new HBox(edt, btnMenu));
+        }
         edt.requestFocus();
         edt.selectAll();
         Platform.runLater(() -> {

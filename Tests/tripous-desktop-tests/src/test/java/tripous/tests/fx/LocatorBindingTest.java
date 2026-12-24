@@ -36,6 +36,7 @@ import tripous.data.ModuleDef;
 import tripous.desktop.fx.ItemBinder;
 import tripous.desktop.fx.ItemPage;
 import tripous.desktop.fx.LocatorBox;
+import tripous.desktop.fx.ReferenceMenuActionType;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -302,6 +303,40 @@ class LocatorBindingTest extends FxTest {
                 assertFalse(editor(0).isEditable());
                 binder.clear();
                 assertFalse(box.isReadOnly());
+            }
+            return null;
+        });
+    }
+    /** The menu button clears mapped fields and rechecks the locator mask before writing. */
+    @Test
+    void clearsFromButton() throws Exception {
+        onFx(() -> {
+            try (var page = new ItemPage()) {
+                page.context().bindDataSource(def, source);
+                page.bind();
+                var info = page.context().topTableUiInfo().fieldList().getFirst();
+                var generated = assertInstanceOf(LocatorBox.class, info.control());
+                var btnMenu = generated.menuButton();
+                btnMenu.fire();
+                assertFalse(btnMenu.getContextMenu().isShowing());
+                stage.getScene().setRoot(page);
+                page.applyCss();
+                page.layout();
+                btnMenu.fire();
+                assertFalse(ReferenceContextMenuTest.item(btnMenu, ReferenceMenuActionType.Reload).isVisible());
+                var clear = ReferenceContextMenuTest.item(btnMenu, ReferenceMenuActionType.Clear);
+                locator.setAllowedActions(tripous.data.LocatorActions.none());
+                clear.fire();
+                assertEquals(15L, first.get("CustomerId"));
+                btnMenu.getContextMenu().hide();
+                locator.setAllowedActions(tripous.data.LocatorActions.all());
+                btnMenu.fire();
+                ReferenceContextMenuTest.item(btnMenu, ReferenceMenuActionType.Clear).fire();
+                assertNull(first.get("CustomerId"));
+                assertNull(first.get("CustomerName"));
+                assertNull(first.get("C__Code"));
+                assertNull(generated.keyValue());
+                assertEquals("Second", second.get("CustomerName"));
             }
             return null;
         });

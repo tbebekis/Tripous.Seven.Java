@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.UUID;
 
 import javafx.scene.Scene;
+import javafx.scene.control.Button;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
 import javafx.scene.input.KeyCode;
@@ -42,6 +43,7 @@ import tripous.data.ModuleDef;
 import tripous.data.SqlStore;
 import tripous.desktop.fx.GridCellEditEvent;
 import tripous.desktop.fx.ItemPage;
+import tripous.desktop.fx.ReferenceMenuActionType;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -317,6 +319,29 @@ class GridLocatorCellTest extends FxTest {
             edt.setText("Unselected");
             grid.edit(-1, null);
             assertEquals("Old", first.get("ProductName"));
+            return null;
+        });
+    }
+
+    //  ● Reference commands
+    /** An explicit clear releases the editor and all mapped values on the original work row. */
+    @Test
+    void clearsProjectedReference() throws Exception {
+        open();
+        onFx(() -> {
+            var edt = EditableGridTest.editor(grid, 1, TextField.class);
+            var btnMenu = assertInstanceOf(Button.class, edt.getParent().lookup(".locator-box-menu-button"));
+            btnMenu.fire();
+            var clear = ReferenceContextMenuTest.item(btnMenu, ReferenceMenuActionType.Clear);
+            assertFalse(clear.isDisable());
+            clear.fire();
+            assertNull(grid.getEditingCell());
+            assertNull(btnMenu.getContextMenu());
+            assertNull(first.get("ProductId"));
+            assertNull(first.get("P__Code"));
+            assertNull(first.get("ProductName"));
+            assertNull(first.get("Unit"));
+            assertEquals("Other", second.get("ProductName"));
             return null;
         });
     }

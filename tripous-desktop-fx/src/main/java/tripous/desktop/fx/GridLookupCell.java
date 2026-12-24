@@ -38,6 +38,7 @@ final class GridLookupCell<T, U> extends TableCell<DataRow, T> {
     private U original;
     private GridEditorError error;
     private boolean posting;
+    private ReferenceContextMenu menu;
     private DataRow editingRow;
 
     //  ● Display and editing helpers
@@ -117,6 +118,29 @@ final class GridLookupCell<T, U> extends TableCell<DataRow, T> {
         return null;
     }
 
+    //  ● Reference commands
+    /** Validates an explicit clear even when the lookup has no empty choice. */
+    private void clearReference(ReferenceMenuCommandContext command) {
+        var message = GridCellEditEvent.check(this, null);
+        if (!command.isCurrent()) {
+            return;
+        }
+        if (message != null) {
+            reject(message);
+            return;
+        }
+        commitEdit(null);
+        editingRow = null;
+        cbo.hide();
+    }
+    /** Detaches a menu when JavaFX completes or recycles its cell. */
+    private void releaseMenu() {
+        if (menu != null) {
+            menu.close();
+            menu = null;
+        }
+    }
+
     //  ● Construction
     /** Shares dropdown navigation across data-view and descriptor-backed choices. */
     private GridLookupCell(Supplier<List<U>> items, Function<T, U> find, Function<U, T> key,
@@ -192,6 +216,9 @@ final class GridLookupCell<T, U> extends TableCell<DataRow, T> {
     /** Opens the dropdown with the current value selected when it is available. */
     @Override
     public void startEdit() {
+        if (isEditing()) {
+            return;
+        }
         super.startEdit();
         if (!isEditing()) {
             return;
@@ -206,6 +233,9 @@ final class GridLookupCell<T, U> extends TableCell<DataRow, T> {
         cbo.setValue(original);
         setText(null);
         setGraphic(cbo);
+        if (getTableColumn() instanceof GridDisplayColumn column && column.referenceBinder() != null) {
+            menu = column.referenceBinder().attachMenu(this, cbo, null, this::clearReference);
+        }
         cbo.requestFocus();
         cbo.show();
     }
@@ -215,6 +245,7 @@ final class GridLookupCell<T, U> extends TableCell<DataRow, T> {
         if (GridEditController.restoreVetoedFocus(this, editingRow)) {
             return;
         }
+        releaseMenu();
         super.cancelEdit();
         editingRow = null;
         if (cbo != null) {
@@ -228,6 +259,7 @@ final class GridLookupCell<T, U> extends TableCell<DataRow, T> {
     protected void updateItem(T value, boolean empty) {
         super.updateItem(value, empty);
         if (empty || !isEditing()) {
+            releaseMenu();
             showValue();
         }
     }

@@ -37,6 +37,8 @@ final class GridDisplayColumn extends TableColumn<DataRow, Object> {
     private final Function<DataRow, Object> project;
     private final Function<Object, String> format;
     private final GridColumnDef definition;
+    private final GridLookup lookup;
+    private GridBinder referenceBinder;
     private DataColumn<?> flagColumn;
     private boolean restoreEditable;
 
@@ -103,6 +105,7 @@ final class GridDisplayColumn extends TableColumn<DataRow, Object> {
                       GridLookup lookup, boolean writable) {
         super(header);
         definition = def;
+        this.lookup = lookup;
         project = projection(col, lookup == null ? def.dataType() : Object.class);
         format = lookup == null ? formatter(def, locale) : lookup::label;
         setId(id);
@@ -126,6 +129,20 @@ final class GridDisplayColumn extends TableColumn<DataRow, Object> {
         } else {
             setCellFactory(column -> new DisplayCell(position(def.alignment())));
         }
+    }
+
+    //  ● Reference editors
+    /** Supplies the detail binding to cells created by the virtualized table. */
+    void setReferenceBinder(GridBinder value) {
+        referenceBinder = value;
+    }
+    /** Returns the detail binding when the host supports reference commands. */
+    GridBinder referenceBinder() {
+        return referenceBinder;
+    }
+    /** Returns the lookup adapter for this column, if any. */
+    GridLookup lookup() {
+        return lookup;
     }
 
     //  ● Editing

@@ -79,6 +79,9 @@ class EditableGridTest extends FxTest {
         grid.edit(row, column);
         for (var node : grid.lookupAll(".table-cell")) {
             if (node instanceof TableCell<?, ?> cell && cell.isEditing() && cell.getTableColumn() == column) {
+                if (cell.getGraphic() instanceof javafx.scene.layout.HBox panel && type == TextField.class) {
+                    return assertInstanceOf(type, panel.getChildren().getFirst());
+                }
                 return assertInstanceOf(type, cell.getGraphic());
             }
         }

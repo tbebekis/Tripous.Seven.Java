@@ -78,6 +78,14 @@ final class LocatorBinding<T> extends FieldBinding<T> {
         box.addRowSelectedListener(selected);
     }
 
+    //  ● Reference menu
+    /** Uses the same key and display plan as an ordinary locator selection. */
+    @Override
+    ReferenceContextMenu.Target referenceTarget() {
+        return new ReferenceContextMenu.Target(this, box.menuButton(), field(), col, DS, box.locatorDef(), null,
+                () -> canWrite() && !box.isReadOnly() && box.contextRowProvider() == DS, command -> select(null), this::refresh);
+    }
+
     //  ● Display
     /** Includes mapped values even when the reference key stays unchanged. */
     @Override

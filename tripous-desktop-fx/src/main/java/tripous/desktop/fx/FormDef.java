@@ -15,6 +15,7 @@ import tripous.DefList;
 import tripous.IDef;
 import tripous.JsonProperty;
 import tripous.Strings;
+import tripous.TypeStore;
 import tripous.UserLevel;
 import tripous.data.ItemFactBoxDef;
 
@@ -32,12 +33,20 @@ public class FormDef extends BaseDef {
     private UserLevel securityLevel = UserLevel.None;
     private final DefList<ItemFactBoxDef> factBoxes = new DefList<>(ItemFactBoxDef.class);
 
+    static {
+        TypeStore.register(ReferenceContextMenu.class);
+    }
+
     //  ● Construction
     /** Creates an unrestricted form using the standard desktop classes. */
     public FormDef() {
     }
 
     //  ● Descriptor operations
+    /** Creates an independent reference menu of the registered desktop type. */
+    public ReferenceContextMenu createReferenceContextMenu() {
+        return TypeStore.createInstance(referenceMenuClassName(), ReferenceContextMenu.class);
+    }
     /** Pluralizes the title key and separates its words using the desktop naming convention. */
     @Override
     protected String getTitleKey() {

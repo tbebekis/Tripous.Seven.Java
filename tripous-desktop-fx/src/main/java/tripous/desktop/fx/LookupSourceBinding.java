@@ -25,6 +25,7 @@ import tripous.data.TableDef;
 /** Displays lookup labels and posts keys and mapped snapshots to the edited row. */
 final class LookupSourceBinding<T> extends FieldBinding<T> {
     private final ComboBox<LookupItem> cbo;
+    private final DataView DS;
     private final DataColumn<T> col;
     private final LookupSource source;
     private final List<LookupItem> items;
@@ -73,6 +74,7 @@ final class LookupSourceBinding<T> extends FieldBinding<T> {
                         LookupSource source, FieldDef field) throws SQLException {
         super(cbo, ds, col);
         this.cbo = cbo;
+        DS = ds;
         this.source = Objects.requireNonNull(source, "lookup source");
         this.col = col;
         table = field == null ? null : field.tableDef();
@@ -83,6 +85,14 @@ final class LookupSourceBinding<T> extends FieldBinding<T> {
         cbo.setItems(FXCollections.observableArrayList(items));
         initialize();
         cbo.valueProperty().addListener(listener);
+    }
+
+    //  ● Reference menu
+    /** Reuses the selection path so clearing also clears the original row's snapshots. */
+    @Override
+    ReferenceContextMenu.Target referenceTarget() {
+        return new ReferenceContextMenu.Target(this, cbo, field(), col, DS, null, source,
+                this::canWrite, command -> select(null), this::refresh);
     }
 
     //  ● Display

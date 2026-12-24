@@ -3283,6 +3283,15 @@ unselected text and rejected selections block navigation and
 `applyPendingEdits()`. Escape dismisses the result popup first. In the
 editor, Escape discards the search and restores the stored display.
 
+Right-click a lookup or use the locator's `...` button in a form or active
+detail editor. Reload updates lookup choices without changing stored keys
+or snapshots. Clear removes the reference and mapped values when allowed.
+Set `ItemPage.setFormDef()` before binding to supply a registered custom
+menu class. Custom hosts can use `FormDef.createReferenceContextMenu()`
+and `initialize(host, binding)`. Check `command.isCurrent()` on the JavaFX
+thread before applying a delayed result. The standard page leaves actions
+that require a data form disabled.
+
 Each generated detail section places a compact toolbar above its table.
 The buttons and Shift+Insert / Shift+Delete share the page's grid commands.
 Add uses the current parent and Delete asks for confirmation before removing
