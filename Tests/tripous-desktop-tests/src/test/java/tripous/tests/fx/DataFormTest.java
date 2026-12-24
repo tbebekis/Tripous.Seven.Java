@@ -176,6 +176,11 @@ public class DataFormTest extends FxTest {
             assertFalse(key(KeyCode.ENTER, true));
             selectRow();
             assertFalse(btnDelete.isDisabled());
+            btnDelete.setDisable(true);
+            execute(DataFormAction.Delete);
+            assertFalse(key(KeyCode.DELETE, true));
+            assertEquals(DataFormAction.List, lastAction());
+            btnDelete.setDisable(false);
             assertTrue(key(KeyCode.DELETE, true));
             assertEquals(DataFormAction.Delete, lastAction());
             btnFind.fire();

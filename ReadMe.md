@@ -2686,6 +2686,12 @@ always query the source. Refresh restores the selected key when present,
 falling back to the first visible row. Clearing filters leaves the current
 results in place until the next query.
 
+Save validates pending field and detail edits before committing without
+reloading the item. A successful save enters Edit. In a nonmodal form,
+cancelling a changed edit restores the item and keeps it open. Cancelling an
+insert returns to the list. Delete uses the selected row version when present
+and refreshes the list before accepting another command.
+
 ### Opening an application form
 
 An `AppForm` is a JavaFX `BorderPane`. Create one `FormContext` per opening.

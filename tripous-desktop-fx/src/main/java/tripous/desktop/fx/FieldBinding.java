@@ -169,6 +169,10 @@ abstract class FieldBinding<T> extends Binding {
     final boolean isNullable() {
         return nullable;
     }
+    /** Reports an unposted editor value without validating it. */
+    boolean hasPendingEdit() {
+        return false;
+    }
     /** Validates required fields even when their initial value was null. */
     final boolean applyItemEdit() {
         if (closed || readOnly || control.isDisabled()

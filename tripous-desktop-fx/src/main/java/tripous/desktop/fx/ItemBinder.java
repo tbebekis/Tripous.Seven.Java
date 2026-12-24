@@ -275,6 +275,10 @@ public final class ItemBinder implements AutoCloseable {
             field.refresh();
         }
     }
+    /** Checks for unposted input without changing the row. */
+    boolean hasPendingEdits() {
+        return fields.stream().anyMatch(FieldBinding::hasPendingEdit);
+    }
     /** Stops at the first invalid editor, preserving its input and any earlier successful edits. */
     public boolean applyPendingEdits() {
         checkOpen();

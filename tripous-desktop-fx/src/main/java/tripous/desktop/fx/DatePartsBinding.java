@@ -102,6 +102,12 @@ final class DatePartsBinding extends PickerBinding<LocalDateTime> {
             postParts(value);
         }
     }
+    /** Detects drafts before a discard or reload request. */
+    @Override
+    boolean hasPendingEdit() {
+        return super.hasPendingEdit() || edtTime != null && edtTime.isEditable()
+                && !Objects.equals(displayedTime, edtTime.getText());
+    }
     /** Validates typed picker text before combining it with the time. */
     @Override
     boolean postBeforeNavigation() {

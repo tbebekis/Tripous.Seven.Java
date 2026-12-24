@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
@@ -157,17 +158,27 @@ public class DataForm extends AppForm {
     private boolean hasPreparedInsert() {
         return module() != null && module().state() == DataMode.Insert;
     }
+    /** Posts input before disabling the remote form, as disabled controls skip validation. */
+    private boolean prepareEditors(DataFormAction action) {
+        if (action == DataFormAction.Save) {
+            return itemPage.applyPendingEdits();
+        }
+        if (action == DataFormAction.Insert && formState == DataFormState.Edit && itemPage.hasPendingEdits()) {
+            return itemPage.applyPendingEdits() && !hasChanges();
+        }
+        return true;
+    }
     /** Holds the guard until both the operation and its completion hook finish. */
     private CompletionStage<Void> dispatch(DataFormAction action) {
         actionInProgress = true;
         boolean remote = module() == null;
         return CompletableFuture.completedStage(null).thenCompose(ignored -> {
+            updateUi();
+            if (executing(action) || isDisposed() || !prepareEditors(action)) {
+                return CompletableFuture.<Void>completedStage(null);
+            }
             if (remote) {
                 setDisable(true);
-            }
-            updateUi();
-            if (executing(action)) {
-                return CompletableFuture.<Void>completedStage(null);
             }
             return executeCore(action).thenRunAsync(() -> {
                 if (!isDisposed()) {
@@ -218,16 +229,46 @@ public class DataForm extends AppForm {
         node.setVisible(visible);
         node.setManaged(visible);
     }
-    /** Logs statement text only for local queries with SQL logging enabled. */
-    private void logListSelect(SelectDef select, int count) {
+    /** Includes editor drafts that have not yet reached the work tables. */
+    private boolean hasItemChanges() {
+        return hasChanges() || itemPage.hasPendingEdits();
+    }
+    /** Discards drafts and rows only after confirmation, keeping the opening alive on refusal. */
+    private CompletionStage<Boolean> discardChanges(String question) {
+        if ((formState != DataFormState.Insert && formState != DataFormState.Edit) || !hasItemChanges()) {
+            return CompletableFuture.completedStage(true);
+        }
+        var answer = isReadOnlyForm() ? CompletableFuture.completedStage(true) : confirm(question);
+        return answer.thenApplyAsync(yes -> {
+            if (!yes || isDisposed()) {
+                return false;
+            }
+            itemPage.cancelGridEdits();
+            dataFormContext().dataSource().cancel();
+            itemPage.refresh();
+            return true;
+        }, DataForm::onUiThread);
+    }
+    /** Logs statement text only for local operations with SQL logging enabled. */
+    private void uiLog(String message, String sql) {
         if (Ui.settings().showDataFormLog()) {
-            String message = "[" + titleText() + "] - List SELECT - Rows: " + count;
-            String sql = select.sqlText();
             if (module() != null && Db.settings().logSqlStatements() && sql != null && !sql.isBlank()) {
                 message += System.lineSeparator() + sql.stripTrailing();
             }
-            LogBox.appendLine(message);
+            LogBox.appendLine("[" + titleText() + "] - " + message);
         }
+    }
+    /** Switches away from a cancelled insert even if loading the list fails. */
+    private CompletionStage<Void> showList() {
+        if (formState == DataFormState.Insert) {
+            setFormState(DataFormState.List);
+        }
+        var load = listIsDirty ? listSelect() : CompletableFuture.<Void>completedStage(null);
+        return load.thenRunAsync(() -> {
+            if (!isDisposed()) {
+                setFormState(DataFormState.List);
+            }
+        }, DataForm::onUiThread);
     }
 
     //  ● Construction
@@ -316,14 +357,22 @@ public class DataForm extends AppForm {
     /** Reports which commands have an installed implementation in this form. */
     protected boolean supportsAction(DataFormAction action) {
         return switch (action) {
-            case List, RefreshList, Home, Find, ToggleIds -> true;
-            case Insert -> formState == DataFormState.None && hasPreparedInsert();
+            case List, RefreshList, Home, Find, ToggleIds, Insert, Edit, Delete, Refresh, Save, Cancel -> true;
             default -> false;
         };
     }
     /** Checks the current state, opening restrictions and command availability. */
     public final boolean canExecute(DataFormAction action) {
-        return allowed(action, false) && supportsAction(action);
+        if (!allowed(action, false) || !supportsAction(action)) {
+            return false;
+        }
+        // A descendant can further restrict the primary button after enabling commands.
+        for (var entry : commands.entrySet()) {
+            if (entry.getValue() == action) {
+                return entry.getKey().isVisible() && !entry.getKey().isDisabled();
+            }
+        }
+        return false;
     }
     /** Runs an available command on the JavaFX thread. Blocked requests have no effect. */
     public final CompletionStage<Void> execute(DataFormAction action) {
@@ -348,7 +397,26 @@ public class DataForm extends AppForm {
                 return executeRefreshList();
             }
             case Home -> setFormState(DataFormState.List);
-            case Insert -> setFormState(DataFormState.Insert);
+            case Insert -> {
+                return executeInsert();
+            }
+            case Edit -> {
+                Object id = formState == DataFormState.None ? dataFormContext().rowId() : getCurrentListId();
+                return id == null ? CompletableFuture.completedStage(null) : executeEdit(id);
+            }
+            case Delete -> {
+                Object id = getCurrentListId();
+                return id == null ? CompletableFuture.completedStage(null) : executeDelete(id);
+            }
+            case Refresh -> {
+                return executeRefresh();
+            }
+            case Save -> {
+                return executeSave();
+            }
+            case Cancel -> {
+                return executeCancel();
+            }
             case Find -> setFiltersSideBarVisible(!filtersSideBarVisible());
             case ToggleIds -> setIdColumnsVisible(!idColumnsVisible);
             default -> throw new UnsupportedOperationException(action.name());
@@ -449,7 +517,7 @@ public class DataForm extends AppForm {
         showControl(sepSave, editable);
         showControl(btnOK, isModal());
         showControl(btnClose, !isModal());
-        commands.forEach((btn, action) -> btn.setDisable(!canExecute(action)));
+        commands.forEach((btn, action) -> btn.setDisable(!allowed(action, false) || !supportsAction(action)));
     }
     /** Keeps the list read-only even when the item permits changes. */
     protected void enableControls() {
@@ -567,15 +635,139 @@ public class DataForm extends AppForm {
         return Ui.settings().showDataFormFactBoxPane() && moduleDef() != null && formDef() != null;
     }
 
-    //  ● List operations
-    /** Shows a cached list or loads the selected query before switching panels. */
-    protected CompletionStage<Void> executeList() {
-        var load = listIsDirty ? listSelect() : CompletableFuture.<Void>completedStage(null);
-        return load.thenRunAsync(() -> {
+    //  ● Item operations
+    /** Shows a confirmation owned by this form. */
+    protected CompletionStage<Boolean> confirm(String message) {
+        return MessageBox.yesNo(message, this);
+    }
+    /** Formats the visible code and caption, falling back to the key. */
+    protected String getItemLogText(Object id) {
+        var row = formState == DataFormState.List ? listCurrentRow() : currentRow();
+        var parts = new ArrayList<String>();
+        String field = moduleDef().itemCaptionField();
+        if (row != null) {
+            if (!"Code".equalsIgnoreCase(field) && row.containsColumn("Code") && row.get("Code") != null) {
+                parts.add(row.get("Code").toString());
+            }
+            if (field != null && !field.isBlank() && row.containsColumn(field) && row.get(field) != null) {
+                parts.add(row.get(field).toString());
+            }
+        }
+        return parts.isEmpty() ? (id == null ? Texts.L("Current item") : id.toString()) : String.join(" - ", parts);
+    }
+    /** Creates a new item or adopts the insert prepared before opening. */
+    protected CompletionStage<Void> executeInsert() {
+        var operation = formState == DataFormState.None && hasPreparedInsert()
+                ? CompletableFuture.<Void>completedStage(null) : dataFormContext().dataSource().insertAsync();
+        return operation.thenRunAsync(() -> {
             if (!isDisposed()) {
-                setFormState(DataFormState.List);
+                setFormState(DataFormState.Insert);
+                itemPage.refresh();
             }
         }, DataForm::onUiThread);
+    }
+    /** Loads the requested row before entering the item panel. */
+    protected CompletionStage<Void> executeEdit(Object id) {
+        return dataFormContext().dataSource().editAsync(id).thenRunAsync(() -> {
+            if (!isDisposed()) {
+                setFormState(DataFormState.Edit);
+                itemPage.refresh();
+                uiLog(Texts.L("Loaded") + " " + getItemLogText(id), null);
+            }
+        }, DataForm::onUiThread);
+    }
+    /** Captures the selected key and version together before asking for confirmation. */
+    protected CompletionStage<Void> executeDelete(Object id) {
+        String field = moduleDef().rowVersionFieldName();
+        var row = listCurrentRow();
+        String version = field != null && !field.isBlank() && row != null && row.containsColumn(field)
+                && Objects.equals(id, getCurrentListId()) ? (String) row.get(field) : null;
+        if (moduleDef().requireRowVersionOnDelete() && (version == null || version.isBlank())) {
+            return CompletableFuture.failedStage(new IllegalStateException(
+                    "Deletion requires '" + field + "' in the selected list row."));
+        }
+        String text = getItemLogText(id);
+        return confirm(Texts.L("Delete item") + ": " + text + "?").thenComposeAsync(yes -> {
+            if (!yes || isDisposed()) {
+                return CompletableFuture.completedStage(null);
+            }
+            var source = dataFormContext().dataSource();
+            var deletion = version == null ? source.deleteAsync(id) : source.deleteAsync(id, version);
+            return deletion.thenComposeAsync(ignored -> {
+                if (isDisposed()) {
+                    return CompletableFuture.completedStage(null);
+                }
+                listIsDirty = true;
+                String message = Texts.L("Deleted") + " " + text;
+                uiLog("DELETE - " + message, module() == null ? null : module().itemTable().sqls().deleteRowSql());
+                Ui.successNote(message);
+                return formState == DataFormState.List ? executeRefreshList() : CompletableFuture.completedStage(null);
+            }, DataForm::onUiThread);
+        }, DataForm::onUiThread);
+    }
+    /** Commits posted values without reselecting and restores the active detail cells. */
+    protected CompletionStage<Void> executeSave() {
+        boolean inserting = formState == DataFormState.Insert;
+        var selection = itemPage.captureDetailGridSelection();
+        var source = dataFormContext().dataSource();
+        return source.commitAsync().thenRunAsync(() -> {
+            if (!isDisposed()) {
+                listIsDirty = true;
+                listTargetId = source.lastCommittedId();
+                setFormState(DataFormState.Edit);
+                itemPage.refresh();
+                itemPage.restoreDetailGridSelection(selection);
+                String message = Texts.L("Saved") + " " + getItemLogText(listTargetId);
+                var sqls = module() == null ? null : module().itemTable().sqls();
+                uiLog((inserting ? "INSERT" : "UPDATE") + " - " + message,
+                        sqls == null ? null : inserting ? sqls.insertRowSql() : sqls.updateRowSql());
+                Ui.successNote(message);
+            }
+        }, DataForm::onUiThread);
+    }
+    /** Reloads the current key only after the user permits discarding edits. */
+    protected CompletionStage<Void> executeRefresh() {
+        Object id = currentRow().get(moduleDef().table().keyField());
+        return discardChanges(Texts.L("Cancel changes and refresh the current item?")).thenComposeAsync(yes -> {
+            if (!yes || isDisposed()) {
+                return CompletableFuture.completedStage(null);
+            }
+            return dataFormContext().dataSource().editAsync(id).thenRunAsync(() -> {
+                if (!isDisposed()) {
+                    listIsDirty = true;
+                    itemPage.refresh();
+                    uiLog(Texts.L("Refreshed") + " " + getItemLogText(id), null);
+                }
+            }, DataForm::onUiThread);
+        }, DataForm::onUiThread);
+    }
+    /** Keeps a reverted edit open and returns a cancelled nonmodal insert to the list. */
+    protected CompletionStage<Void> executeCancel() {
+        boolean returnToList = formState == DataFormState.Insert || !hasItemChanges();
+        return executeCancelEdit().thenComposeAsync(yes -> {
+            if (yes && !isDisposed()) {
+                if (isModal()) {
+                    setModalResult(ModalResult.Cancel);
+                } else if (returnToList) {
+                    return showList();
+                }
+            }
+            return CompletableFuture.completedStage(null);
+        }, DataForm::onUiThread);
+    }
+    /** Checks whether the user allows leaving the current item. */
+    protected CompletionStage<Boolean> executeCancelEdit() {
+        return discardChanges(Texts.L("Cancel changes?"));
+    }
+
+    //  ● List operations
+    /** Confirms loss of item edits before displaying or refreshing the list. */
+    protected CompletionStage<Void> executeList() {
+        if (formState != DataFormState.Insert && formState != DataFormState.Edit) {
+            return showList();
+        }
+        return executeCancelEdit().thenComposeAsync(yes -> yes && !isDisposed()
+                ? showList() : CompletableFuture.completedStage(null), DataForm::onUiThread);
     }
     /** Forces a reload, including when called inside another guarded operation. */
     protected CompletionStage<Void> executeRefreshList() {
@@ -626,7 +818,7 @@ public class DataForm extends AppForm {
                     if (failure == null) {
                         listTargetId = null;
                         listIsDirty = select != cboSelectList.getValue();
-                        logListSelect(select, count);
+                        uiLog("List SELECT - Rows: " + count, select.sqlText());
                     }
                 }, DataForm::onUiThread).thenAccept(count -> { });
     }

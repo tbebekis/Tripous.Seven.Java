@@ -75,6 +75,11 @@ final class TextBinding<T> extends FieldBinding<T> {
     }
 
     //  ● Pending edits
+    /** Detects drafts before a discard or reload request. */
+    @Override
+    boolean hasPendingEdit() {
+        return edt.isEditable() && !Objects.equals(displayedText, edt.getText());
+    }
     /** Writes the editor contents to the bound row when editable. */
     @Override
     public void applyPendingEdit() {

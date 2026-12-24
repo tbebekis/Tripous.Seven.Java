@@ -509,6 +509,20 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
         }
         refreshFactBoxes();
     }
+    /** Includes draft text and active detail cells in discard decisions. */
+    boolean hasPendingEdits() {
+        return isBindingDone() && (binders().stream().anyMatch(ItemBinder::hasPendingEdits)
+                || context.topTableUiInfo().detailList().stream()
+                        .anyMatch(info -> info.grid() != null && info.grid().getEditingCell() != null));
+    }
+    /** Discards detail cell input before rejecting changes to the underlying rows. */
+    void cancelGridEdits() {
+        for (var info : context.topTableUiInfo().detailList()) {
+            if (info.gridBinder() != null) {
+                info.gridBinder().cancelPendingEdits();
+            }
+        }
+    }
     /** Validates and posts field and grid drafts, stopping at the first rejection. */
     public boolean applyPendingEdits() {
         if (!isBindingDone() || context.gridBusy()) {
@@ -737,7 +751,8 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
     //  ● Editing policy
     /** Allows a host with a nonlocal source to supply its insert state. */
     protected boolean isInsertMode() {
-        return context.dataSource() instanceof DataModule module && module.state() == DataMode.Insert;
+        return context.dataSource() instanceof DataModule module ? module.state() == DataMode.Insert
+                : dataForm != null && dataForm.formState() == DataFormState.Insert;
     }
     /** Returns the restriction requested for the whole page. */
     public boolean isReadOnly() {

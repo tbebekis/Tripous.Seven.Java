@@ -135,6 +135,12 @@ abstract class PickerBinding<T> extends FieldBinding<T> {
             picker.cancelEdit();
         }
     }
+    /** Detects drafts before a discard or reload request. */
+    @Override
+    boolean hasPendingEdit() {
+        return picker.isEditable() && !Objects.equals(picker.getEditor().getText(),
+                Objects.requireNonNullElse(picker.getConverter().toString(picker.getValue()), ""));
+    }
     /** Validates typed text independently of the automatic focus-loss commit. */
     @Override
     boolean postBeforeNavigation() {

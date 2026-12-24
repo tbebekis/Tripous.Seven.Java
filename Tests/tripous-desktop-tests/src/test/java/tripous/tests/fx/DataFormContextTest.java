@@ -11,7 +11,9 @@ package tripous.tests.fx;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -21,29 +23,39 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
 import javafx.application.Platform;
+import javafx.scene.Scene;
 import javafx.scene.control.TextField;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.stage.Stage;
+import javafx.stage.Window;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tripous.TypeStore;
+import tripous.data.DataColumn;
 import tripous.data.DataFieldType;
+import tripous.data.DataMode;
 import tripous.data.DataModule;
 import tripous.data.DataRegistry;
 import tripous.data.Db;
 import tripous.data.DbConnectionInfo;
 import tripous.data.DbSchemas;
+import tripous.data.FieldFlags;
 import tripous.data.IDataModule;
 import tripous.data.LocatorDef;
 import tripous.data.LookupDef;
+import tripous.data.MemTable;
 import tripous.data.ModuleDef;
+import tripous.data.SelectDef;
 import tripous.data.SqlStore;
 import tripous.desktop.fx.AppForm;
 import tripous.desktop.fx.DataForm;
 import tripous.desktop.fx.DataFormAction;
 import tripous.desktop.fx.DataFormContext;
 import tripous.desktop.fx.DataFormState;
+import tripous.desktop.fx.DesktopNote;
 import tripous.desktop.fx.DesktopRegistry;
 import tripous.desktop.fx.FormDef;
 import tripous.desktop.fx.FormDisplayMode;
@@ -59,6 +71,7 @@ public class DataFormContextTest extends FxTest {
     private final ModuleDef definition = new ModuleDef();
     private final DbConnectionInfo connection = new DbConnectionInfo();
     private FormDef form;
+    private List<Window> previousWindows;
 
     /** A custom form that accepts the opening once its window is visible. */
     public static class AcceptingForm extends DataForm {
@@ -86,6 +99,24 @@ public class DataFormContextTest extends FxTest {
 
     /** Exercises the actual list controls with a local SQLite source. */
     private static class ListForm extends DataForm {
+        private boolean accept;
+        private int questions;
+
+        /** Supplies deterministic answers to discard and delete prompts. */
+        @Override
+        protected CompletionStage<Boolean> confirm(String message) {
+            questions++;
+            return CompletableFuture.completedStage(accept);
+        }
+        /** Runs an action whose local source completes synchronously. */
+        void runAction(DataFormAction action) {
+            execute(action).toCompletableFuture().join();
+        }
+        /** Finds an automatically generated text editor. */
+        TextField editor(String name) {
+            return (TextField) itemPage().context().topTableUiInfo().fieldList().stream()
+                    .filter(info -> name.equals(info.fieldName())).findFirst().orElseThrow().control();
+        }
         /** Compares the selected key across provider-specific numeric representations. */
         void checkId(int expected) {
             assertEquals(expected, ((Number) getCurrentListId()).intValue());
@@ -143,7 +174,8 @@ public class DataFormContextTest extends FxTest {
     //  ● Fixture
     /** Defines the registered form and its local module without opening a connection. */
     @BeforeEach
-    void register() {
+    void register() throws Exception {
+        previousWindows = onFx(() -> List.copyOf(Window.getWindows()));
         definition.setName("Module" + name);
         definition.table().setName("Customer");
         definition.table().addInt64Id();
@@ -160,15 +192,23 @@ public class DataFormContextTest extends FxTest {
         definition.setConnectionName(name);
         new SqlStore(connection).execSql("create table Customer (Id integer primary key, Name text)");
     }
-    /** Releases only registrations owned by this test. */
+    /** Releases registrations and closes success notes created by this test. */
     @AfterEach
-    void unregister() {
+    void unregister() throws Exception {
         DesktopRegistry.forms().remove(form);
         DataRegistry.modules().remove(definition);
         if (name.equals(connection.name())) {
             Db.connections().remove(name);
             DbSchemas.remove(name);
         }
+        onFx(() -> {
+            for (var window : List.copyOf(Window.getWindows())) {
+                if (window instanceof DesktopNote note && !previousWindows.contains(note)) {
+                    note.close();
+                }
+            }
+            return null;
+        });
     }
 
     //  ● Values
@@ -234,6 +274,227 @@ public class DataFormContextTest extends FxTest {
                 assertEquals(DataForm.class, created.getClass());
                 assertSame(created, opening.createForm());
                 assertSame(created, opening.dataForm());
+                return null;
+            });
+        }
+    }
+    /** Exercises save from the active editor, refresh, discard and direct post-delete reload. */
+    @Test
+    void editsLocalItems(@TempDir Path directory) throws Exception {
+        prepareDatabase(directory);
+        var store = new SqlStore(connection);
+        store.execSql("insert into Customer values (1, 'Alice'), (2, 'Bob')");
+        var opening = DataFormContext.create(name);
+        try (var module = opening.module()) {
+            onFx(() -> {
+                var created = new ListForm();
+                var stage = new Stage();
+                try {
+                    stage.setScene(new Scene(created, 640, 480));
+                    stage.show();
+                    created.setup(opening).toCompletableFuture().join();
+                    created.runAction(DataFormAction.Edit);
+                    assertEquals(DataFormState.Edit, created.formState());
+                    var edtName = created.editor("Name");
+                    created.applyCss();
+                    created.layout();
+                    assertSame(stage.getScene(), edtName.getScene());
+                    edtName.requestFocus();
+                    assertSame(edtName, stage.getScene().getFocusOwner());
+                    assertTrue(created.canExecute(DataFormAction.Save));
+                    edtName.setText("Ann");
+                    assertEquals("Alice", module.currentRow().get("Name"));
+                    edtName.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.S, false, true, false, false));
+                    assertEquals(DataFormAction.Save, created.lastAction());
+                    assertEquals("Ann", module.currentRow().get("Name"));
+                    assertEquals("Ann", store.selectResult("select Name from Customer where Id=1"));
+                    assertTrue(created.listIsDirty());
+                    assertFalse(module.hasChanges());
+                    store.execSql("update Customer set Name='Other' where Id=1");
+                    edtName.setText("Draft");
+                    created.runAction(DataFormAction.Refresh);
+                    assertEquals("Draft", edtName.getText());
+                    created.accept = true;
+                    created.runAction(DataFormAction.Refresh);
+                    assertEquals("Other", edtName.getText());
+                    module.currentRow().set("Name", "Changed");
+                    created.runAction(DataFormAction.Cancel);
+                    assertEquals(DataFormState.Edit, created.formState());
+                    assertEquals("Other", edtName.getText());
+                    created.runAction(DataFormAction.Cancel);
+                    created.checkId(1);
+                    created.runAction(DataFormAction.Insert);
+                    assertEquals(DataFormState.Insert, created.formState());
+                    edtName.setText("New");
+                    created.accept = false;
+                    created.runAction(DataFormAction.List);
+                    assertEquals(DataFormState.Insert, created.formState());
+                    created.accept = true;
+                    created.runAction(DataFormAction.Cancel);
+                    assertEquals(DataMode.None, module.state());
+                    assertEquals(DataFormState.List, created.formState());
+                    created.accept = false;
+                    created.runAction(DataFormAction.Delete);
+                    assertEquals(2, module.listTable().rows().size());
+                    created.accept = true;
+                    created.runAction(DataFormAction.Delete);
+                    assertEquals(1, module.listTable().rows().size());
+                    assertFalse(created.listIsDirty());
+                    created.checkId(2);
+                    assertEquals(7, created.questions);
+                } finally {
+                    created.closeForm();
+                    stage.close();
+                }
+                return null;
+            });
+        }
+    }
+    /** Ctrl+S must validate and post the active detail cell before the SQLite commit. */
+    @Test
+    void savesActiveDetail(@TempDir Path directory) throws Exception {
+        prepareDatabase(directory);
+        var store = new SqlStore(connection);
+        store.execSql("insert into Customer values (1, 'Alice')");
+        store.execSql("create table Lines (Id integer primary key, CustomerId integer, Qty integer)");
+        store.execSql("insert into Lines values (10, 1, 2), (11, 1, 3)");
+        var lines = definition.table().addDetail("Lines", "Id", "CustomerId");
+        lines.addInt64Id();
+        lines.addInt64("CustomerId");
+        lines.addInteger("Qty");
+        var opening = DataFormContext.create(name).setStartAction(DataFormAction.Edit).setRowId(1L);
+        try (var module = opening.module()) {
+            onFx(() -> {
+                var stage = new Stage();
+                var created = new ListForm();
+                try {
+                    created.setup(opening).toCompletableFuture().join();
+                    stage.setScene(new Scene(created, 900, 600));
+                    stage.show();
+                    var info = created.itemPage().context().topTableUiInfo().detailList().getFirst();
+                    var grid = info.grid();
+                    grid.getSelectionModel().clearAndSelect(1);
+                    var edtQty = EditableGridTest.editor(grid, 0, TextField.class);
+                    edtQty.setText("bad");
+                    edtQty.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.S, false, true, false, false));
+                    assertEquals(DataFormAction.Edit, created.lastAction());
+                    assertEquals("bad", edtQty.getText());
+                    assertNotNull(grid.getEditingCell());
+                    edtQty.setText("17");
+                    edtQty.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.S, false, true, false, false));
+                    assertEquals(DataFormAction.Save, created.lastAction());
+                    assertEquals(17, ((Number) store.selectResult("select Qty from Lines where Id=11")).intValue());
+                    assertFalse(module.hasChanges());
+                    assertEquals(1, grid.getSelectionModel().getSelectedIndex());
+                } finally {
+                    created.closeForm();
+                    stage.close();
+                }
+                return null;
+            });
+        }
+    }
+    /** Reuses an existing insert and commits it without creating another row. */
+    @Test
+    void savesPreparedInsert(@TempDir Path directory) throws Exception {
+        prepareDatabase(directory);
+        var opening = DataFormContext.create(name).setStartAction(DataFormAction.Insert);
+        try (var module = opening.module()) {
+            module.insert();
+            var row = module.currentRow();
+            row.set("Name", "Prepared");
+            onFx(() -> {
+                var created = new ListForm();
+                try {
+                    created.setup(opening).toCompletableFuture().join();
+                    assertSame(row, created.currentRow());
+                    assertEquals("Prepared", created.editor("Name").getText());
+                    created.runAction(DataFormAction.Save);
+                    assertEquals(DataFormState.Edit, created.formState());
+                    assertEquals(DataMode.Edit, module.state());
+                    created.runAction(DataFormAction.List);
+                    created.checkId(((Number) module.lastCommittedId()).intValue());
+                    assertEquals("Prepared", created.listCurrentRow().get("Name"));
+                } finally {
+                    created.closeForm();
+                }
+                return null;
+            });
+        }
+    }
+    /** Verifies posting before the remote lock, mode-specific editors and versioned deletion. */
+    @Test
+    void handlesRemoteItems() throws Exception {
+        definition.table().findField("Name").setFlags(FieldFlags.ReadOnlyEdit, FieldFlags.Required);
+        definition.table().addInteger("Qty");
+        definition.selectList().add("All", "select * from Customer");
+        definition.setRowVersionFieldName("Version").setRequireRowVersionOnDelete(true);
+        var calls = new ArrayList<String>();
+        try (var tbl = new MemTable("Customer"); var tblList = new MemTable("List")) {
+            tbl.addColumn(new DataColumn<>("Id", Long.class));
+            tbl.addColumn(new DataColumn<>("Name", String.class));
+            tbl.addColumn(new DataColumn<>("Qty", Integer.class));
+            tblList.addColumn(new DataColumn<>("Id", Long.class));
+            tblList.addColumn(new DataColumn<>("Version", String.class));
+            tblList.loadRow(1L, null);
+            var source = (IDataModule) Proxy.newProxyInstance(IDataModule.class.getClassLoader(),
+                    new Class<?>[] { IDataModule.class }, (proxy, method, args) -> switch (method.getName()) {
+                        case "itemTable", "getTable" -> tbl;
+                        case "listTable" -> tblList;
+                        case "hasChanges" -> tbl.hasChangesAll();
+                        case "getListFilterDefinitions" -> ((SelectDef) args[0]).filterDefs();
+                        case "listSelectAsync" -> {
+                            calls.add("List");
+                            yield CompletableFuture.completedFuture(tblList.rows().size());
+                        }
+                        case "insertAsync" -> {
+                            tbl.addRow(1L, null, 2);
+                            yield CompletableFuture.completedFuture(null);
+                        }
+                        case "commitAsync" -> {
+                            calls.add("Save " + tbl.currentRow().get("Name") + " " + tbl.currentRow().get("Qty"));
+                            tbl.acceptChangesAll();
+                            yield CompletableFuture.completedFuture(null);
+                        }
+                        case "lastCommittedId" -> 1L;
+                        case "deleteAsync" -> {
+                            calls.add("Delete " + args[0] + " " + args[1]);
+                            tblList.clearRows();
+                            yield CompletableFuture.completedFuture(null);
+                        }
+                        default -> throw new AssertionError(method.getName());
+                    });
+            var opening = DataFormContext.createWithDataSource(name, source).setStartAction(DataFormAction.Insert);
+            onFx(() -> {
+                var created = new ListForm();
+                try {
+                    created.setup(opening).toCompletableFuture().join();
+                    var edtName = created.editor("Name");
+                    var edtQty = created.editor("Qty");
+                    assertTrue(edtName.isEditable());
+                    created.runAction(DataFormAction.Save);
+                    assertTrue(calls.isEmpty());
+                    edtName.setText("Remote");
+                    edtQty.setText("bad");
+                    created.runAction(DataFormAction.Save);
+                    assertTrue(calls.isEmpty());
+                    assertEquals("bad", edtQty.getText());
+                    assertEquals(DataFormState.Insert, created.formState());
+                    edtQty.setText("42");
+                    created.runAction(DataFormAction.Save);
+                    assertEquals(List.of("Save Remote 42"), calls);
+                    assertFalse(edtName.isEditable());
+                    created.runAction(DataFormAction.List);
+                    created.accept = true;
+                    assertThrows(CompletionException.class, () -> created.runAction(DataFormAction.Delete));
+                    assertEquals(0, created.questions);
+                    tblList.currentRow().set("Version", "v1");
+                    created.runAction(DataFormAction.Delete);
+                    assertEquals(List.of("Save Remote 42", "List", "Delete 1 v1", "List"), calls);
+                    assertNull(created.listCurrentRow());
+                } finally {
+                    created.closeForm();
+                }
                 return null;
             });
         }
