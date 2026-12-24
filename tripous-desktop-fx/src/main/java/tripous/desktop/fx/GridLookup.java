@@ -90,7 +90,7 @@ final class GridLookup {
         }
         var item = findItem(value);
         row.set(col.name(), value);
-        if (table != null) {
+        if (table != null && LookupValues.retainsKey(row, col, value)) {
             table.assignLookupSnapshots(row, alias, value == null || item == null ? null : item.row());
         }
     }

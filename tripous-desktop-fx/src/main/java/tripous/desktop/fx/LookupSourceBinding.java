@@ -25,7 +25,7 @@ import tripous.data.TableDef;
 /** Displays lookup labels and posts keys and mapped snapshots to the edited row. */
 final class LookupSourceBinding<T> extends FieldBinding<T> {
     private final ComboBox<LookupItem> cbo;
-    private final Class<T> type;
+    private final DataColumn<T> col;
     private final LookupSource source;
     private final List<LookupItem> items;
     private final TableDef table;
@@ -38,19 +38,19 @@ final class LookupSourceBinding<T> extends FieldBinding<T> {
         for (LookupItem item : items) {
             if (!item.isNullItem()) {
                 try {
-                    LookupValues.key(type, item.value());
+                    LookupValues.key(col.type(), item.value());
                 } catch (IllegalArgumentException | ArithmeticException exception) {
                     throw new IllegalArgumentException("Invalid key in lookup '" + source.lookupDef().name()
-                            + "' for " + type.getSimpleName(), exception);
+                            + "' for " + col.type().getSimpleName(), exception);
                 }
             }
         }
     }
     /** Updates snapshots on the original edited row even if posting changes the current position. */
     private void select(LookupItem item) {
-        T value = item == null || item.isNullItem() ? null : LookupValues.key(type, item.value());
+        T value = item == null || item.isNullItem() ? null : LookupValues.key(col.type(), item.value());
         var row = writeValue(value);
-        if (row != null && table != null) {
+        if (table != null && LookupValues.retainsKey(row, col, value)) {
             table.assignLookupSnapshots(row, alias, value == null ? null : item.row());
         }
     }
@@ -74,7 +74,7 @@ final class LookupSourceBinding<T> extends FieldBinding<T> {
         super(cbo, ds, col);
         this.cbo = cbo;
         this.source = Objects.requireNonNull(source, "lookup source");
-        type = col.type();
+        this.col = col;
         table = field == null ? null : field.tableDef();
         alias = LookupValues.snapshotAlias(field, source);
         items = source.getList();

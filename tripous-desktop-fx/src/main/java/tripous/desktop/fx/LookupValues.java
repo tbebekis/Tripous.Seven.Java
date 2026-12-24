@@ -10,7 +10,11 @@ package tripous.desktop.fx;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.util.Objects;
 
+import tripous.data.DataColumn;
+import tripous.data.DataRow;
+import tripous.data.DataRowState;
 import tripous.data.FieldDef;
 import tripous.data.LookupSource;
 
@@ -22,6 +26,14 @@ final class LookupValues {
     }
 
     //  ● Mapping
+    /** Rechecks the original row after synchronous key change handlers have run. */
+    static boolean retainsKey(DataRow row, DataColumn<?> col, Object key) {
+        if (row == null || row.state() == DataRowState.Deleted || row.state() == DataRowState.Detached) {
+            return false;
+        }
+        var actual = row.findColumn(col.name());
+        return actual != null && actual.type() == col.type() && Objects.equals(row.get(actual), key);
+    }
     /** Prefers the field's direct join alias, then the lookup table or definition name. */
     static String snapshotAlias(FieldDef field, LookupSource source) {
         if (field != null && field.tableDef() != null) {
