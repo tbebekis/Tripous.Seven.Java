@@ -15,17 +15,20 @@ import java.util.EnumSet;
 import java.util.NoSuchElementException;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
 import javafx.application.Platform;
+import javafx.scene.control.TextField;
 import javafx.stage.Stage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tripous.TypeStore;
+import tripous.data.DataFieldType;
 import tripous.data.DataModule;
 import tripous.data.DataRegistry;
 import tripous.data.Db;
@@ -78,6 +81,62 @@ public class DataFormContextTest extends FxTest {
         protected CompletionStage<Void> start() {
             captured = dataFormContext().module();
             return CompletableFuture.failedStage(new IllegalStateException("Opening failed"));
+        }
+    }
+
+    /** Exercises the actual list controls with a local SQLite source. */
+    private static class ListForm extends DataForm {
+        /** Compares the selected key across provider-specific numeric representations. */
+        void checkId(int expected) {
+            assertEquals(expected, ((Number) getCurrentListId()).intValue());
+            assertSame(listCurrentRow(), module().listTable().currentRow());
+        }
+        /** Checks the cache, query changes, filter editors and one-shot selection target. */
+        void checkList() {
+            assertEquals(DataFormState.List, formState());
+            assertFalse(listIsDirty());
+            assertEquals(3, grid.getItems().size());
+            checkId(1);
+            listTargetId = 3L;
+            execute(DataFormAction.RefreshList).toCompletableFuture().join();
+            checkId(3);
+            grid.getSelectionModel().clearAndSelect(1);
+            checkId(2);
+            execute(DataFormAction.RefreshList).toCompletableFuture().join();
+            checkId(2);
+            var prior = listCurrentRow();
+            execute(DataFormAction.List).toCompletableFuture().join();
+            assertSame(prior, listCurrentRow());
+            cboSelectList.getSelectionModel().select(1);
+            assertTrue(listIsDirty());
+            assertSame(prior, listCurrentRow());
+            assertEquals(1, filterPanelHandler.filterInfos().size());
+            execute(DataFormAction.List).toCompletableFuture().join();
+            assertEquals(2, grid.getItems().size());
+            checkId(1);
+            var edtName = (TextField) filterPanelHandler.filterInfos().getFirst().control();
+            edtName.setText("Zoe");
+            btnExecute.fire();
+            assertEquals(1, grid.getItems().size());
+            checkId(3);
+            edtName.setText("Missing");
+            btnExecute.fire();
+            assertTrue(grid.getItems().isEmpty());
+            assertNull(listCurrentRow());
+            btnClearFilter.fire();
+            assertTrue(grid.getItems().isEmpty());
+            btnRefreshList.fire();
+            assertEquals(2, grid.getItems().size());
+            checkId(1);
+            grid.getSelectionModel().clearAndSelect(1);
+            cboSelectList.getSelectionModel().select(2);
+            assertThrows(CompletionException.class, () -> execute(DataFormAction.List).toCompletableFuture().join());
+            assertTrue(listIsDirty());
+            checkId(3);
+            cboSelectList.getSelectionModel().select(1);
+            execute(DataFormAction.List).toCompletableFuture().join();
+            assertFalse(listIsDirty());
+            checkId(3);
         }
     }
 
@@ -175,6 +234,31 @@ public class DataFormContextTest extends FxTest {
                 assertEquals(DataForm.class, created.getClass());
                 assertSame(created, opening.createForm());
                 assertSame(created, opening.dataForm());
+                return null;
+            });
+        }
+    }
+    /** Runs the protected list flow using actual SQL, filters and JavaFX selection. */
+    @Test
+    void selectsLocalList(@TempDir Path directory) throws Exception {
+        prepareDatabase(directory);
+        new SqlStore(connection).execSql("insert into Customer values (1, 'Alice'), (2, 'Bob'), (3, 'Zoe')");
+        definition.selectList().add("All", "select Id, Name from Customer order by Id");
+        definition.selectList().add("Some", "select Id, Name from Customer where Id <> 2 order by Id")
+                .addFilter("Name", "Name", DataFieldType.String);
+        definition.selectList().add("Broken", "select Id, Name from MissingTable")
+                .addFilter("Name", "Name", DataFieldType.String);
+        var opening = DataFormContext.create(name);
+        try (var module = opening.module()) {
+            onFx(() -> {
+                var created = new ListForm();
+                try {
+                    created.setup(opening).toCompletableFuture().join();
+                    created.checkList();
+                } finally {
+                    created.closeForm();
+                }
+                assertEquals(2, module.listTable().rows().size());
                 return null;
             });
         }

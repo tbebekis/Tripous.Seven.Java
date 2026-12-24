@@ -210,6 +210,25 @@ class DataModuleJsonListTest {
             assertEquals("Alice", module.listTable().rows().getFirst().get("Customer"));
         }
     }
+    /** Only server declarations may extend ordinary text filters to include ranges. */
+    @Test
+    void restrictsStringRanges() throws SQLException {
+        seed();
+        var select = declare("Customer");
+        select.addFilter("Range", "Customer", DataFieldType.String, BoolOp.And, ConditionOp.Between);
+        try (var module = definition.create()) {
+            var range = filter("Range", "Between", "B");
+            range.setValue2("D");
+            assertEquals("Bob", customer(module.jsonSelectList(null, filters(range))));
+            range.setConditionOp(null);
+            assertEquals("Bob", customer(module.jsonSelectList(null, filters(range))));
+            range.setValue2(null);
+            assertEquals("Alice", customer(module.jsonSelectList(null, filters(range))));
+            var forbidden = filter("Search", "Between", "B");
+            forbidden.setValue2("D");
+            assertThrows(IllegalArgumentException.class, () -> module.jsonSelectList(null, filters(forbidden)));
+        }
+    }
     /** Application hooks can replace the SQL with bound values or customize Boolean input. */
     @Test
     void honorsOverrides() throws SQLException {

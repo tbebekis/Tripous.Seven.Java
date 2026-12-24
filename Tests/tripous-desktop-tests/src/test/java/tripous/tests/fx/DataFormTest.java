@@ -37,6 +37,7 @@ import tripous.data.LocatorDef;
 import tripous.data.LookupDef;
 import tripous.data.MemTable;
 import tripous.data.ModuleDef;
+import tripous.data.SelectDef;
 import tripous.desktop.fx.DataForm;
 import tripous.desktop.fx.DataFormAction;
 import tripous.desktop.fx.DataFormContext;
@@ -55,6 +56,8 @@ public class DataFormTest extends FxTest {
     private final FormDef form = new FormDef();
     private final MemTable tblOrders = new MemTable("Orders");
     private final MemTable tblLines = new MemTable("Lines");
+    private final MemTable tblList = new MemTable("List");
+    private CompletableFuture<Integer> response;
     private DataFormContext opening;
     private Probe probe;
 
@@ -90,6 +93,7 @@ public class DataFormTest extends FxTest {
         private final List<DataFormAction> actions = new ArrayList<>();
         private CompletableFuture<Void> pending;
         private boolean veto;
+        private boolean useListSource;
 
         //  ● Initialization
         /** Creates the standard buttons before custom additions. */
@@ -132,6 +136,9 @@ public class DataFormTest extends FxTest {
         @Override
         protected CompletionStage<Void> executeCore(DataFormAction action) {
             actions.add(action);
+            if (useListSource) {
+                return super.executeCore(action);
+            }
             switch (action) {
                 case Edit -> setFormState(DataFormState.Edit);
                 case Insert -> setFormState(DataFormState.Insert);
@@ -139,7 +146,8 @@ public class DataFormTest extends FxTest {
                 case RefreshList -> {
                     return pending;
                 }
-                case List, Find, ToggleIds -> {
+                case List -> setFormState(DataFormState.List);
+                case Find, ToggleIds -> {
                     return super.executeCore(action);
                 }
                 default -> { }
@@ -213,6 +221,20 @@ public class DataFormTest extends FxTest {
             execute(DataFormAction.Save);
             execute(DataFormAction.Insert);
             assertEquals(List.of(DataFormAction.List, DataFormAction.Edit), actions);
+        }
+
+        /** Checks the grid and view after a failed reload. */
+        void checkRestored() {
+            assertFalse(isDisabled());
+            assertTrue(listIsDirty());
+            assertEquals(2, grid.getItems().size());
+            assertEquals(2, getCurrentListId());
+            assertSame(listCurrentRow(), dataFormContext().dataSource().listTable().currentRow());
+        }
+        /** Checks that late results cannot reconnect a detached view. */
+        void checkDetached() {
+            assertTrue(grid.getItems().isEmpty());
+            assertTrue(grid.getColumns().isEmpty());
         }
 
         //  ● Layout checks
@@ -301,9 +323,16 @@ public class DataFormTest extends FxTest {
         tblLines.setMasterField("Id");
         tblLines.setDetailField("OrderId");
         tblOrders.addDetail(tblLines);
+        tblList.addColumn(new DataColumn<>("Id", Integer.class));
+        tblList.addColumn(new DataColumn<>("Title", String.class));
+        tblList.loadRow(1, "First");
+        tblList.loadRow(2, "Second");
         var source = (IDataModule) Proxy.newProxyInstance(IDataModule.class.getClassLoader(),
                 new Class<?>[] { IDataModule.class }, (proxy, method, args) -> switch (method.getName()) {
                     case "itemTable" -> tblOrders;
+                    case "listTable" -> tblList;
+                    case "getListFilterDefinitions" -> ((SelectDef) args[0]).filterDefs();
+                    case "listSelectAsync" -> response;
                     case "hasChanges" -> tblOrders.hasChangesAll();
                     case "getTable" -> tblOrders.name().equals(args[0]) ? tblOrders : tblLines;
                     default -> throw new AssertionError(method.getName());
@@ -316,6 +345,7 @@ public class DataFormTest extends FxTest {
     void release() throws Exception {
         onFx(() -> {
             probe.closeForm();
+            tblList.close();
             tblLines.close();
             tblOrders.close();
             return null;
@@ -472,6 +502,47 @@ public class DataFormTest extends FxTest {
             probe.pending = CompletableFuture.completedFuture(null);
             assertTrue(probe.key(KeyCode.F5, true));
             assertEquals(DataFormAction.RefreshList, probe.lastAction());
+            return null;
+        });
+    }
+    /** Rebinds surviving rows on failure and ignores a late successful refresh after close. */
+    @Test
+    void restoresRemoteList() throws Exception {
+        var failed = onFx(() -> {
+            probe.useListSource = true;
+            response = CompletableFuture.completedFuture(2);
+            probe.setup(opening).toCompletableFuture().join();
+            assertFalse(probe.listIsDirty());
+            tblList.dataView().moveTo(1);
+            assertEquals(2, probe.listCurrentRow().get("Id"));
+            response = new CompletableFuture<>();
+            var stage = probe.execute(DataFormAction.RefreshList);
+            assertTrue(probe.isDisabled());
+            probe.checkDetached();
+            return stage;
+        });
+        response.completeExceptionally(new SQLException("List failed"));
+        var failure = assertThrows(CompletionException.class, () -> failed.toCompletableFuture().join());
+        assertEquals("List failed", failure.getCause().getMessage());
+        var retry = onFx(() -> {
+            probe.checkRestored();
+            response = new CompletableFuture<>();
+            return probe.execute(DataFormAction.List);
+        });
+        response.complete(2);
+        retry.toCompletableFuture().join();
+        var late = onFx(() -> {
+            assertFalse(probe.listIsDirty());
+            assertEquals(2, probe.listCurrentRow().get("Id"));
+            response = new CompletableFuture<>();
+            var stage = probe.execute(DataFormAction.RefreshList);
+            assertTrue(probe.closeForm());
+            return stage;
+        });
+        response.complete(2);
+        late.toCompletableFuture().join();
+        onFx(() -> {
+            probe.checkDetached();
             return null;
         });
     }

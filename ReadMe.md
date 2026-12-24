@@ -1028,7 +1028,9 @@ predicate. Other comparisons bind their operands as parameters.
 An omitted connector means `And`. Repeated names and `Or` are supported.
 An omitted comparison uses the declaration's condition. Boolean fields
 accept equality. String fields accept equality, contains, starts with and
-ends with. Numeric and date fields accept equality, inclusive lower and upper
+ends with. A string filter also accepts `Between` when its server definition
+declares that condition or the module permits it, as in `SysLogDataModule`.
+Numeric and date fields accept equality, inclusive lower and upper
 bounds and `Between`. A null operand or incomplete range omits the predicate.
 The list row limit applies after filtering and ordering.
 
@@ -2674,12 +2676,15 @@ and filter panels and the registered `ItemPage`. Override `createToolBar()`,
 `createSelectListToolBar()` or `createItemPanel()` to customize the layout.
 Closing the form releases its bindings and work table listeners.
 
-Use \`canExecute(action)\` and \`execute(action)\` on the JavaFX thread. The same
-rules apply to shortcuts and buttons. A blocked request does nothing. An
-unavailable initial List, Insert or Edit fails setup. Override \`executing()\`
-to veto an action and \`executed()\` to observe success. The base form currently
-switches to the list panel, handles Find and Toggle Ids and recognizes a
-prepared local insert. Data operations and dialog results remain staged.
+Use `canExecute(action)` and `execute(action)` on the JavaFX thread. A blocked
+request does nothing. An unavailable initial List, Insert or Edit fails setup.
+Override `executing()` to veto an action and `executed()` to observe success.
+
+Changing the `SelectDef` rebuilds the filter controls and marks the list dirty.
+`List` reuses clean results. `RefreshList` and the sidebar Execute button
+always query the source. Refresh restores the selected key when present,
+falling back to the first visible row. Clearing filters leaves the current
+results in place until the next query.
 
 ### Opening an application form
 

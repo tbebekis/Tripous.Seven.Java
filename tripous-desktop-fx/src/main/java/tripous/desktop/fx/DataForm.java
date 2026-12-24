@@ -47,9 +47,11 @@ import tripous.data.DataMode;
 import tripous.data.DataModule;
 import tripous.data.DataRow;
 import tripous.data.DataTableEvent;
+import tripous.data.Db;
 import tripous.data.MemTable;
 import tripous.data.ModuleDef;
 import tripous.data.SelectDef;
+import tripous.data.SqlFilterDefs;
 
 /** Hosts a module list and a single item page for one data form opening. */
 public class DataForm extends AppForm {
@@ -61,9 +63,13 @@ public class DataForm extends AppForm {
     private boolean actionInProgress;
     private boolean idColumnsVisible;
     private boolean filtersSideBarVisible;
+    private GridBinder listBinder;
+    private SelectDef boundSelect;
+    private SelectDef filterSelect;
 
     protected ItemPage itemPage;
     protected boolean listIsDirty;
+    protected Object listTargetId;
     protected final TableView<DataRow> grid = new TableView<>();
     protected final SplitPane pnlList = new SplitPane(grid);
     protected final StackPane pnlItem = new StackPane();
@@ -212,6 +218,17 @@ public class DataForm extends AppForm {
         node.setVisible(visible);
         node.setManaged(visible);
     }
+    /** Logs statement text only for local queries with SQL logging enabled. */
+    private void logListSelect(SelectDef select, int count) {
+        if (Ui.settings().showDataFormLog()) {
+            String message = "[" + titleText() + "] - List SELECT - Rows: " + count;
+            String sql = select.sqlText();
+            if (module() != null && Db.settings().logSqlStatements() && sql != null && !sql.isBlank()) {
+                message += System.lineSeparator() + sql.stripTrailing();
+            }
+            LogBox.appendLine(message);
+        }
+    }
 
     //  ● Construction
     /** Builds both panels before the application initialization hooks run. */
@@ -252,6 +269,16 @@ public class DataForm extends AppForm {
             return CompletableFuture.failedStage(failure);
         }
         filterPanelHandler = new SqlFilterPanelHandler(pnlFilters);
+        cboSelectList.valueProperty().addListener((property, previous, current) -> {
+            if (!isDisposed()) {
+                try {
+                    selectedSelectChanged();
+                } catch (SQLException | RuntimeException failure) {
+                    filterPanelHandler.createFilterControls(null);
+                    Ui.reportFailure(failure);
+                }
+            }
+        });
         listIsDirty = true;
         setFiltersSideBarVisible(false);
         var action = dataFormContext().startAction();
@@ -261,6 +288,9 @@ public class DataForm extends AppForm {
         }
         if (!allowed(action, true) || !supportsAction(action)) {
             return CompletableFuture.failedStage(new IllegalStateException("Unavailable startup action: " + action));
+        }
+        if (action == DataFormAction.Edit) {
+            listTargetId = dataFormContext().rowId();
         }
         return dispatch(action);
     }
@@ -286,7 +316,7 @@ public class DataForm extends AppForm {
     /** Reports which commands have an installed implementation in this form. */
     protected boolean supportsAction(DataFormAction action) {
         return switch (action) {
-            case List, Home, Find, ToggleIds -> true;
+            case List, RefreshList, Home, Find, ToggleIds -> true;
             case Insert -> formState == DataFormState.None && hasPreparedInsert();
             default -> false;
         };
@@ -311,7 +341,13 @@ public class DataForm extends AppForm {
     /** Performs a checked action while the form owns the execution guard. */
     protected CompletionStage<Void> executeCore(DataFormAction action) {
         switch (action) {
-            case List, Home -> setFormState(DataFormState.List);
+            case List -> {
+                return executeList();
+            }
+            case RefreshList -> {
+                return executeRefreshList();
+            }
+            case Home -> setFormState(DataFormState.List);
             case Insert -> setFormState(DataFormState.Insert);
             case Find -> setFiltersSideBarVisible(!filtersSideBarVisible());
             case ToggleIds -> setIdColumnsVisible(!idColumnsVisible);
@@ -531,6 +567,103 @@ public class DataForm extends AppForm {
         return Ui.settings().showDataFormFactBoxPane() && moduleDef() != null && formDef() != null;
     }
 
+    //  ● List operations
+    /** Shows a cached list or loads the selected query before switching panels. */
+    protected CompletionStage<Void> executeList() {
+        var load = listIsDirty ? listSelect() : CompletableFuture.<Void>completedStage(null);
+        return load.thenRunAsync(() -> {
+            if (!isDisposed()) {
+                setFormState(DataFormState.List);
+            }
+        }, DataForm::onUiThread);
+    }
+    /** Forces a reload, including when called inside another guarded operation. */
+    protected CompletionStage<Void> executeRefreshList() {
+        listIsDirty = true;
+        return executeList();
+    }
+    /** Rebuilds the criteria without running the new query. */
+    protected void selectedSelectChanged() throws SQLException {
+        listIsDirty = true;
+        filterSelect = null;
+        var select = cboSelectList.getValue();
+        SqlFilterDefs filters = null;
+        if (select != null && (select.useFilters() || moduleDef().useFilters())) {
+            filters = getSavedFilterValues(select, dataFormContext().dataSource().getListFilterDefinitions(select));
+        }
+        filterPanelHandler.createFilterControls(filters);
+        filterSelect = select;
+    }
+    /** Allows an application to supply saved filter values for the current user. */
+    protected SqlFilterDefs getSavedFilterValues(SelectDef select, SqlFilterDefs filters) {
+        return filters;
+    }
+    /** Detaches the old view while the source replaces its list data or schema. */
+    protected CompletionStage<Void> listSelect() {
+        var select = cboSelectList.getValue();
+        if (select == null) {
+            return CompletableFuture.completedStage(null);
+        }
+        if (select != filterSelect) {
+            try {
+                selectedSelectChanged();
+            } catch (SQLException failure) {
+                return CompletableFuture.failedStage(failure);
+            }
+        }
+        var filters = filterPanelHandler.collectValues();
+        Object target = listTargetId != null ? listTargetId : getCurrentListId();
+        var previous = boundSelect;
+        unbindListGrid();
+        return CompletableFuture.completedStage(null)
+                .thenCompose(ignored -> dataFormContext().dataSource().listSelectAsync(select, filters))
+                .whenCompleteAsync((count, failure) -> {
+                    if (isDisposed()) {
+                        return;
+                    }
+                    bindListGrid(failure != null && previous != null ? previous : select);
+                    goToListId(target);
+                    if (failure == null) {
+                        listTargetId = null;
+                        listIsDirty = select != cboSelectList.getValue();
+                        logListSelect(select, count);
+                    }
+                }, DataForm::onUiThread).thenAccept(count -> { });
+    }
+    /** Binds the current list with the metadata of the query that produced it. */
+    protected void bindListGrid(SelectDef select) {
+        var tblList = dataFormContext().dataSource().listTable();
+        listBinder = GridBinder.bindGrid(grid, tblList.dataView(), select, moduleDef().table());
+        boundSelect = select;
+        setIdColumnsVisible(idColumnsVisible);
+    }
+    /** Releases only the form's binding, leaving the source and its view open. */
+    protected void unbindListGrid() {
+        if (listBinder != null) {
+            listBinder.close();
+            listBinder = null;
+        }
+    }
+    /** Returns the selected identifier when the query includes the master key. */
+    protected Object getCurrentListId() {
+        var row = listCurrentRow();
+        String key = moduleDef().table().keyField();
+        return row != null && row.containsColumn(key) ? row.get(key) : null;
+    }
+    /** Locates a visible key using table comparison rules, falling back to the first row. */
+    protected boolean goToListId(Object id) {
+        var tblList = dataFormContext().dataSource().listTable();
+        String key = moduleDef().table().keyField();
+        var row = id == null || !tblList.containsColumn(key) ? null : tblList.findRow(key, id);
+        int index = row == null ? -1 : grid.getItems().indexOf(row);
+        if (!grid.getItems().isEmpty()) {
+            int target = Math.max(0, index);
+            grid.getSelectionModel().clearAndSelect(target);
+            grid.scrollTo(target);
+        }
+        return index >= 0;
+    }
+
     //  ● List sidebar
     /** Creates the SELECT picker above the scrollable filter editors. */
     protected void createSelectListToolBar() {
@@ -607,6 +740,7 @@ public class DataForm extends AppForm {
             tbl.removeTableListener(tableListener);
         }
         observed.clear();
+        unbindListGrid();
         if (btnHome != null && btnHome.getContextMenu() != null) {
             btnHome.getContextMenu().hide();
         }

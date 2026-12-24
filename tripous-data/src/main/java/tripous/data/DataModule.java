@@ -1233,7 +1233,9 @@ public class DataModule implements IDataModule, AutoCloseable {
         }
         var condition = filterOperator(filter.conditionOp(), source.conditionOp(), ConditionOp.values(), ConditionOp::value);
         var type = source.filterDataType();
-        if (!getFilterConditionOps(type).contains(condition)) {
+        boolean declaredRange = type == DataFieldType.String && condition == ConditionOp.Between
+                && source.conditionOp() == ConditionOp.Between;
+        if (!declaredRange && !getFilterConditionOps(type).contains(condition)) {
             throw new IllegalArgumentException("Unsupported condition " + condition + " for filter '" + source.name() + "'.");
         }
         Object value = convertSelectFilterValue(filter.value(), type);
