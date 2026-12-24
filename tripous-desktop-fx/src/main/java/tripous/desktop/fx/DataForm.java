@@ -10,27 +10,40 @@ package tripous.desktop.fx;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
 
+import javafx.application.Platform;
 import javafx.geometry.Insets;
+import javafx.scene.Node;
+import javafx.scene.Parent;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBase;
 import javafx.scene.control.CheckMenuItem;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.ContextMenu;
+import javafx.scene.control.Control;
 import javafx.scene.control.Label;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.Separator;
 import javafx.scene.control.SplitPane;
+import javafx.scene.control.TableRow;
 import javafx.scene.control.TableView;
 import javafx.scene.control.ToggleButton;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import tripous.Strings;
 import tripous.Texts;
 import tripous.TypeStore;
+import tripous.data.DataMode;
 import tripous.data.DataModule;
 import tripous.data.DataRow;
 import tripous.data.DataTableEvent;
@@ -42,6 +55,11 @@ import tripous.data.SelectDef;
 public class DataForm extends AppForm {
     private final List<MemTable> observed = new ArrayList<>();
     private final Consumer<DataTableEvent> tableListener = this::tableChanged;
+    private final Map<ButtonBase, DataFormAction> commands = new LinkedHashMap<>();
+    private DataFormState formState = DataFormState.None;
+    private DataFormAction lastAction = DataFormAction.None;
+    private boolean actionInProgress;
+    private boolean idColumnsVisible;
     private boolean filtersSideBarVisible;
 
     protected ItemPage itemPage;
@@ -95,6 +113,106 @@ public class DataForm extends AppForm {
         }
     }
 
+    //  ● Command routing
+    /** Completes UI work inline on the application thread, including synchronous startup. */
+    private static void onUiThread(Runnable task) {
+        if (Platform.isFxApplicationThread()) {
+            task.run();
+        } else {
+            Platform.runLater(task);
+        }
+    }
+    /** Applies opening restrictions before considering different startup row requirements. */
+    private boolean allowed(DataFormAction action, boolean starting) {
+        if (btnList == null || isDisposed() || isClosing() || isDisabled() || actionInProgress
+                || dataFormContext().invalidActions().contains(action)) {
+            return false;
+        }
+        boolean list = formState == DataFormState.List;
+        boolean edit = formState == DataFormState.Edit;
+        boolean item = edit || formState == DataFormState.Insert;
+        return switch (action) {
+            case None -> false;
+            case Home -> btnHome.getContextMenu() != null && !btnHome.getContextMenu().getItems().isEmpty();
+            case List, RefreshList, ToggleIds -> true;
+            case Find -> list && moduleDef().useFilters() && !isSingleSelect();
+            case Insert -> !isReadOnlyForm() && (starting || list || edit)
+                    && (starting && hasPreparedInsert() || !hasChanges());
+            case Edit -> starting ? dataFormContext().rowId() != null : list && listCurrentRow() != null;
+            case Delete -> list && !isReadOnlyForm() && listCurrentRow() != null;
+            case Refresh -> edit && currentRow() != null;
+            case Save -> item && !isReadOnlyForm();
+            case Cancel -> item || list && isModal();
+            case Ok -> list && isModal();
+            case Close -> list && !isModal();
+        };
+    }
+    /** Recognizes an insert already prepared by a local caller. */
+    private boolean hasPreparedInsert() {
+        return module() != null && module().state() == DataMode.Insert;
+    }
+    /** Holds the guard until both the operation and its completion hook finish. */
+    private CompletionStage<Void> dispatch(DataFormAction action) {
+        actionInProgress = true;
+        boolean remote = module() == null;
+        return CompletableFuture.completedStage(null).thenCompose(ignored -> {
+            if (remote) {
+                setDisable(true);
+            }
+            updateUi();
+            if (executing(action)) {
+                return CompletableFuture.<Void>completedStage(null);
+            }
+            return executeCore(action).thenRunAsync(() -> {
+                if (!isDisposed()) {
+                    executed(action);
+                }
+            }, DataForm::onUiThread);
+        }).whenCompleteAsync((ignored, failure) -> {
+            actionInProgress = false;
+            if (remote) {
+                setDisable(false);
+            }
+            updateUi();
+        }, DataForm::onUiThread);
+    }
+    /** Reports whether a shortcut or list gesture started a command. */
+    private boolean invokeAction(DataFormAction action) {
+        if (!canExecute(action)) {
+            return false;
+        }
+        DesktopExceptionHandler.observe(dispatch(action));
+        return true;
+    }
+    /** Connects a command button and remembers its policy for subsequent updates. */
+    private void connect(ButtonBase btn, DataFormAction action) {
+        commands.put(btn, action);
+        btn.setOnAction(event -> {
+            if (btn == btnToggleIds) {
+                btnToggleIds.setSelected(idColumnsVisible);
+            }
+            DesktopExceptionHandler.observe(execute(action));
+        });
+    }
+    /** Ignores double clicks on the header, scroll bars and empty rows. */
+    private void listClicked(MouseEvent event) {
+        if (event.getButton() == MouseButton.PRIMARY && event.getClickCount() == 2) {
+            for (Node node = event.getPickResult().getIntersectedNode(); node != null && node != grid; node = node.getParent()) {
+                if (node instanceof TableRow<?> row) {
+                    if (!row.isEmpty() && row.getItem() == listCurrentRow() && invokeAction(DataFormAction.Edit)) {
+                        event.consume();
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    /** Removes hidden controls from toolbar layout as well. */
+    private static void showControl(Node node, boolean visible) {
+        node.setVisible(visible);
+        node.setManaged(visible);
+    }
+
     //  ● Construction
     /** Builds both panels before the application initialization hooks run. */
     public DataForm() {
@@ -124,6 +242,8 @@ public class DataForm extends AppForm {
             return CompletableFuture.failedStage(new IllegalStateException("A DataFormContext is required."));
         }
         observeTables();
+        grid.addEventHandler(MouseEvent.MOUSE_CLICKED, this::listClicked);
+        grid.getSelectionModel().selectedItemProperty().addListener(observable -> updateUi());
         createToolBar();
         createSelectListToolBar();
         try {
@@ -134,10 +254,23 @@ public class DataForm extends AppForm {
         filterPanelHandler = new SqlFilterPanelHandler(pnlFilters);
         listIsDirty = true;
         setFiltersSideBarVisible(false);
-        return CompletableFuture.completedStage(null);
+        var action = dataFormContext().startAction();
+        if (action != DataFormAction.List && action != DataFormAction.Insert && action != DataFormAction.Edit) {
+            updateUi();
+            return CompletableFuture.completedStage(null);
+        }
+        if (!allowed(action, true) || !supportsAction(action)) {
+            return CompletableFuture.failedStage(new IllegalStateException("Unavailable startup action: " + action));
+        }
+        return dispatch(action);
     }
     /** Lets descendants react to a completed change in the item tree. */
     protected void itemRowChanged(DataTableEvent event) {
+        onUiThread(() -> {
+            if (!actionInProgress && formState == DataFormState.Edit) {
+                updateUi();
+            }
+        });
     }
     /** Attaches the registered page before binding so custom editors can access their host. */
     protected void createItemPanel() throws SQLException {
@@ -146,7 +279,187 @@ public class DataForm extends AppForm {
         pnlItem.getChildren().setAll(itemPage);
         itemPage.setReadOnly(isReadOnlyForm());
         itemPage.bind();
-        itemPage.applyIdColumnsVisible(btnToggleIds != null && btnToggleIds.isSelected());
+        setIdColumnsVisible(idColumnsVisible);
+    }
+
+    //  ● Actions
+    /** Reports which commands have an installed implementation in this form. */
+    protected boolean supportsAction(DataFormAction action) {
+        return switch (action) {
+            case List, Home, Find, ToggleIds -> true;
+            case Insert -> formState == DataFormState.None && hasPreparedInsert();
+            default -> false;
+        };
+    }
+    /** Checks the current state, opening restrictions and command availability. */
+    public final boolean canExecute(DataFormAction action) {
+        return allowed(action, false) && supportsAction(action);
+    }
+    /** Runs an available command on the JavaFX thread. Blocked requests have no effect. */
+    public final CompletionStage<Void> execute(DataFormAction action) {
+        checkFxThread();
+        return canExecute(action) ? dispatch(action) : CompletableFuture.completedStage(null);
+    }
+    /** Returns true to veto an action before it starts. */
+    protected boolean executing(DataFormAction action) {
+        return false;
+    }
+    /** Records a successfully completed action. */
+    protected void executed(DataFormAction action) {
+        lastAction = action;
+    }
+    /** Performs a checked action while the form owns the execution guard. */
+    protected CompletionStage<Void> executeCore(DataFormAction action) {
+        switch (action) {
+            case List, Home -> setFormState(DataFormState.List);
+            case Insert -> setFormState(DataFormState.Insert);
+            case Find -> setFiltersSideBarVisible(!filtersSideBarVisible());
+            case ToggleIds -> setIdColumnsVisible(!idColumnsVisible);
+            default -> throw new UnsupportedOperationException(action.name());
+        }
+        return CompletableFuture.completedStage(null);
+    }
+    /** Handles exact shortcuts left unconsumed by the active editor. */
+    @Override
+    protected boolean processKeyDown(KeyEvent event) {
+        if (event.isShiftDown() || event.isAltDown() || event.isMetaDown()) {
+            return false;
+        }
+        if (!event.isControlDown()) {
+            return switch (event.getCode()) {
+                case F5 -> invokeAction(DataFormAction.List);
+                default -> super.processKeyDown(event);
+            };
+        }
+        return switch (event.getCode()) {
+            case F5 -> invokeAction(DataFormAction.RefreshList);
+            case F -> invokeAction(DataFormAction.Find);
+            case INSERT -> invokeAction(DataFormAction.Insert);
+            case ENTER -> invokeAction(isModal() && formState == DataFormState.List
+                    ? DataFormAction.Ok : DataFormAction.Edit);
+            case DELETE -> invokeAction(DataFormAction.Delete);
+            case S -> invokeAction(DataFormAction.Save);
+            default -> false;
+        };
+    }
+    /** Keeps Escape subject to the same restrictions as the Cancel button. */
+    @Override
+    protected boolean processEscapeKey() {
+        return invokeAction(DataFormAction.Cancel);
+    }
+
+    //  ● Form state
+    /** Returns the current presentation state. */
+    public DataFormState formState() {
+        return formState;
+    }
+    /** Switches panels only on a real transition. */
+    protected void setFormState(DataFormState value) {
+        if (formState != value) {
+            formState = value;
+            formStateChanged();
+            updateUi();
+        }
+    }
+    /** Focuses the new panel after layout unless another transition has intervened. */
+    protected void formStateChanged() {
+        var state = formState;
+        boolean item = state == DataFormState.Insert || state == DataFormState.Edit;
+        pnlList.setVisible(state == DataFormState.List);
+        pnlItem.setVisible(item);
+        Platform.runLater(() -> {
+            if (!isDisposed() && formState == state && state != DataFormState.None) {
+                var target = item ? findFirstFocusableControl(pnlItem) : btnRefreshList;
+                if (target != null && !target.isDisabled()) {
+                    target.requestFocus();
+                } else {
+                    (item ? pnlItem : grid).requestFocus();
+                }
+            }
+        });
+    }
+    /** Finds the first visible editor in layout order. */
+    @Override
+    protected Control findFirstFocusableControl(Parent container) {
+        for (var node : container.getChildrenUnmodifiable()) {
+            if (node.isVisible() && !node.isDisabled()) {
+                if (node instanceof Control control && control.isFocusTraversable()) {
+                    return control;
+                }
+                if (node instanceof Parent parent) {
+                    var found = findFirstFocusableControl(parent);
+                    if (found != null) {
+                        return found;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+    /** Refreshes the command and control policies after state or selection changes. */
+    public void updateUi() {
+        if (!isDisposed() && btnList != null && itemPage != null) {
+            enableCommands();
+            enableControls();
+        }
+    }
+    /** Applies visibility separately from command permissions. */
+    protected void enableCommands() {
+        boolean editable = !isReadOnlyForm();
+        showControl(btnFind, moduleDef().useFilters());
+        showControl(btnInsert, editable);
+        showControl(btnDelete, editable);
+        showControl(btnSave, editable);
+        showControl(sepSave, editable);
+        showControl(btnOK, isModal());
+        showControl(btnClose, !isModal());
+        commands.forEach((btn, action) -> btn.setDisable(!canExecute(action)));
+    }
+    /** Keeps the list read-only even when the item permits changes. */
+    protected void enableControls() {
+        grid.setEditable(false);
+        if (itemPage.isReadOnly() != isReadOnlyForm()) {
+            itemPage.setReadOnly(isReadOnlyForm());
+        }
+    }
+    /** Returns the current ID column preference. */
+    public boolean idColumnsVisible() {
+        return idColumnsVisible;
+    }
+    /** Synchronizes the toolbar, list and item grids with the ID column preference. */
+    public void setIdColumnsVisible(boolean value) {
+        idColumnsVisible = value;
+        if (btnToggleIds != null) {
+            btnToggleIds.setSelected(value);
+            String hint = Texts.L(value ? "Hide Ids" : "Show Ids");
+            btnToggleIds.getTooltip().setText(hint);
+            btnToggleIds.setAccessibleText(hint);
+        }
+        for (var column : grid.getColumns()) {
+            if (column.getId() != null && Strings.endsWithText(column.getId(), "Id")
+                    && (!(column instanceof GridDisplayColumn display) || !display.definition().hasLookup())) {
+                column.setVisible(value);
+            }
+        }
+        if (itemPage != null) {
+            itemPage.applyIdColumnsVisible(value);
+        }
+    }
+    /** Returns the last completed action. */
+    public DataFormAction lastAction() {
+        return lastAction;
+    }
+    /** Returns the selected list row, if any. */
+    public DataRow listCurrentRow() {
+        return grid.getSelectionModel().getSelectedItem();
+    }
+    /** Returns the current master item row. */
+    public DataRow currentRow() {
+        return dataFormContext().dataSource().itemTable().currentRow();
+    }
+    /** Checks the whole work tree for pending changes. */
+    protected boolean hasChanges() {
+        return dataFormContext().dataSource().hasChanges();
     }
 
     //  ● Main toolbar
@@ -175,9 +488,19 @@ public class DataForm extends AppForm {
         btnOK = toolBar.addButton("accept.png", Texts.L("OK (Ctrl+Enter)"));
         sepCancelOK = toolBar.addSeparator();
         btnClose = toolBar.addButton("door_out.png", Texts.L("Close"));
-        for (var btn : toolBar.getButtons()) {
-            btn.setDisable(btn != btnHome || btnHome.getContextMenu() == null);
-        }
+        commands.put(btnHome, DataFormAction.Home);
+        connect(btnList, DataFormAction.List);
+        connect(btnRefreshList, DataFormAction.RefreshList);
+        connect(btnFind, DataFormAction.Find);
+        connect(btnToggleIds, DataFormAction.ToggleIds);
+        connect(btnInsert, DataFormAction.Insert);
+        connect(btnEdit, DataFormAction.Edit);
+        connect(btnDelete, DataFormAction.Delete);
+        connect(btnRefresh, DataFormAction.Refresh);
+        connect(btnSave, DataFormAction.Save);
+        connect(btnCancel, DataFormAction.Cancel);
+        connect(btnOK, DataFormAction.Ok);
+        connect(btnClose, DataFormAction.Close);
         return true;
     }
     /** Returns the optional Home menu for this opening. */
@@ -218,7 +541,7 @@ public class DataForm extends AppForm {
         pnlSideBar.setTop(selectListToolBar.panel());
         cboSelectList = selectListToolBar.addComboBox(moduleDef().selectList(), 0, 150);
         btnExecute = selectListToolBar.addButton("lightning.png", Texts.L("Execute"));
-        btnExecute.setDisable(true);
+        connect(btnExecute, DataFormAction.RefreshList);
         btnClearFilter = selectListToolBar.addButton("textfield_clear.png", Texts.L("Clear Filter"),
                 () -> filterPanelHandler.clear());
     }

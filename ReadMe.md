@@ -2674,6 +2674,13 @@ and filter panels and the registered `ItemPage`. Override `createToolBar()`,
 `createSelectListToolBar()` or `createItemPanel()` to customize the layout.
 Closing the form releases its bindings and work table listeners.
 
+Use \`canExecute(action)\` and \`execute(action)\` on the JavaFX thread. The same
+rules apply to shortcuts and buttons. A blocked request does nothing. An
+unavailable initial List, Insert or Edit fails setup. Override \`executing()\`
+to veto an action and \`executed()\` to observe success. The base form currently
+switches to the list panel, handles Find and Toggle Ids and recognizes a
+prepared local insert. Data operations and dialog results remain staged.
+
 ### Opening an application form
 
 An `AppForm` is a JavaFX `BorderPane`. Create one `FormContext` per opening.
