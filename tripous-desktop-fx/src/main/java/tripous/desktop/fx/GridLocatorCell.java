@@ -10,6 +10,7 @@ package tripous.desktop.fx;
 
 import java.util.function.Function;
 
+import javafx.application.Platform;
 import javafx.scene.control.TableCell;
 import javafx.scene.control.TextField;
 import javafx.scene.input.KeyCode;
@@ -29,6 +30,8 @@ final class GridLocatorCell extends TableCell<DataRow, Object> {
     private LocatorSearch search;
     private GridEditorError error;
     private DataRow editingRow;
+    private String initialText;
+    private String rejection;
 
     //  ● Selection
     /** Rejects obsolete searches after a cell, row or column has been recycled or locked. */
@@ -51,14 +54,16 @@ final class GridLocatorCell extends TableCell<DataRow, Object> {
         var previous = row.get(colKey);
         var key = LookupValues.key(colKey.type(), source.get(locator.definition().keyField()));
         if (key == null && !FieldBinding.allowsNull(colKey, locator.reference())) {
-            error.show(Texts.L("A value is required."));
+            rejection = Texts.L("A value is required.");
+            error.show(rejection);
             return;
         }
-        String rejection = GridCellEditEvent.check(this, source);
+        String message = GridCellEditEvent.check(this, source);
         if (!active() || row != editingRow || !LookupValues.retainsKey(row, colKey, previous)) {
             return;
         }
-        if (rejection != null) {
+        if (message != null) {
+            rejection = message.isBlank() ? Texts.L("Select a locator result.") : message;
             error.show(rejection);
             return;
         }
@@ -76,6 +81,7 @@ final class GridLocatorCell extends TableCell<DataRow, Object> {
     /** Releases search results and listeners before this cell is reused. */
     private void releaseEditor() {
         editingRow = null;
+        rejection = null;
         if (search != null) {
             search.close();
             search = null;
@@ -86,6 +92,32 @@ final class GridLocatorCell extends TableCell<DataRow, Object> {
         setGraphic(null);
     }
 
+    //  ● Keyboard handling
+    /** Gives the popup first choice of Enter and Escape, then follows normal grid traversal. */
+    private void editorKeyPressed(KeyEvent event) {
+        if (event.isConsumed() || event.getSource() != edt || !isEditing() || event.isControlDown()
+                || event.isAltDown() || event.isMetaDown()) {
+            return;
+        }
+        int direction = 0;
+        switch (event.getCode()) {
+            case TAB -> direction = event.isShiftDown() ? -1 : 1;
+            case ENTER, ESCAPE -> { }
+            default -> { return; }
+        }
+        event.consume();
+        if (event.getCode() == KeyCode.ESCAPE) {
+            GridEditController.finishEdit(this, 0, this::cancelEdit);
+            return;
+        }
+        var grid = getTableView();
+        var column = getTableColumn();
+        var row = editingRow;
+        if (postBeforeNavigation()) {
+            GridEditController.resume(grid, column, row, direction);
+        }
+    }
+
     //  ● Construction
     /** Uses the projected value for display and the original work column for key conversion. */
     GridLocatorCell(GridLocator locator, DataColumn<?> colKey, DataView ds, Function<Object, String> display) {
@@ -93,6 +125,23 @@ final class GridLocatorCell extends TableCell<DataRow, Object> {
         this.colKey = colKey;
         this.DS = ds;
         this.display = display;
+    }
+
+    //  ● Pending edits
+    /** Selections post immediately. Only an unchanged display can leave without a selection. */
+    boolean postBeforeNavigation() {
+        if (!isEditing()) {
+            return true;
+        }
+        if (editingRow == null || getTableRow().getItem() != editingRow || search.isPending()) {
+            return false;
+        }
+        if (rejection != null || !initialText.equals(edt.getText())) {
+            error.show(rejection == null ? Texts.L("Select a locator result.") : rejection);
+            return false;
+        }
+        cancelEdit();
+        return !isEditing();
     }
 
     //  ● Editing
@@ -114,20 +163,36 @@ final class GridLocatorCell extends TableCell<DataRow, Object> {
         search = new LocatorSearch(this, DS::current, this::active, this::select);
         search.attach(edt, locator.definition(), locator.sourceField());
         search.display(edt, display.apply(getItem()));
-        edt.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
-            if (!event.isConsumed() && event.getCode() == KeyCode.ESCAPE && active()) {
-                event.consume();
-                GridEditController.finishEdit(this, 0, this::cancelEdit);
+        initialText = edt.getText();
+        var editor = edt;
+        editor.addEventFilter(KeyEvent.KEY_PRESSED, this::editorKeyPressed);
+        editor.textProperty().addListener((sender, previous, text) -> {
+            if (edt == editor) {
+                rejection = null;
+                error.clear();
+            }
+        });
+        editor.focusedProperty().addListener((sender, previous, focused) -> {
+            if (!focused && edt == editor && editingRow != null && !search.isPending()) {
+                postBeforeNavigation();
             }
         });
         setText(null);
         setGraphic(edt);
         edt.requestFocus();
         edt.selectAll();
+        Platform.runLater(() -> {
+            if (edt == editor && active() && !search.isPending() && !editor.isFocused()) {
+                editor.requestFocus();
+            }
+        });
     }
     /** Discards unselected search text. */
     @Override
     public void cancelEdit() {
+        if (GridEditController.restoreVetoedFocus(this, editingRow)) {
+            return;
+        }
         super.cancelEdit();
         releaseEditor();
         setText(isEmpty() ? null : display.apply(getItem()));

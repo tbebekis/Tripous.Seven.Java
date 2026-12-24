@@ -138,6 +138,9 @@ final class GridBinding extends Binding {
             if (active instanceof GridTextCell<?> cell) {
                 return cell.postBeforeNavigation();
             }
+            if (active instanceof GridLocatorCell cell) {
+                return cell.postBeforeNavigation();
+            }
             if (active instanceof GridLookupCell<?, ?> cell) {
                 return cell.postBeforeNavigation();
             }

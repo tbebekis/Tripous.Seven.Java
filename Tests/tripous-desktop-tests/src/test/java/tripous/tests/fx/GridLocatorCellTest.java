@@ -9,6 +9,7 @@
 package tripous.tests.fx;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -316,6 +317,148 @@ class GridLocatorCellTest extends FxTest {
             edt.setText("Unselected");
             grid.edit(-1, null);
             assertEquals("Old", first.get("ProductName"));
+            return null;
+        });
+    }
+
+    //  ● Pending edits and navigation
+    /** Sends a navigation key to the editor without using the platform keyboard. */
+    private static void press(TextField edt, KeyCode code, boolean shift) {
+        edt.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", code, shift, false, false, false));
+    }
+    /** An untouched locator posts without writing even when its stored text ends in a trigger. */
+    @Test
+    void leavesUnchangedDisplay() throws Exception {
+        open();
+        onFx(() -> {
+            grid.addEventHandler(GridCellEditEvent.VALIDATING, event -> fail("Unexpected validation"));
+            var edt = EditableGridTest.editor(grid, 0, TextField.class);
+            press(edt, KeyCode.TAB, false);
+            assertNull(grid.getEditingCell());
+            assertSame(grid.getColumns().get(1), grid.getFocusModel().getFocusedCell().getTableColumn());
+            edt = EditableGridTest.editor(grid, 1, TextField.class);
+            press(edt, KeyCode.ENTER, false);
+            assertNull(grid.getEditingCell());
+            assertTrue(tbl.trySetCurrentRow(second));
+            edt = EditableGridTest.editor(grid, 0, TextField.class);
+            press(edt, KeyCode.TAB, true);
+            assertSame(first, tbl.currentRow());
+            assertSame(grid.getColumns().getLast(), grid.getFocusModel().getFocusedCell().getTableColumn());
+            EditableGridTest.editor(grid, 0, TextField.class);
+            assertTrue(page.applyPendingEdits());
+            assertNull(grid.getEditingCell());
+            assertEquals(1L, first.get("ProductId"));
+            return null;
+        });
+    }
+    /** A search term cannot replace a display field or clear the key on save or navigation. */
+    @Test
+    void blocksDraftUntilEscape() throws Exception {
+        open();
+        onFx(() -> {
+            var edt = EditableGridTest.editor(grid, 1, TextField.class);
+            edt.setText("Unselected");
+            press(edt, KeyCode.TAB, false);
+            assertNotNull(edt.getAccessibleHelp());
+            assertFalse(page.applyPendingEdits());
+            assertFalse(tbl.trySetCurrentRow(second));
+            grid.getSelectionModel().clearAndSelect(1, grid.getColumns().getFirst());
+            assertSame(first, tbl.currentRow());
+            assertEquals("Unselected", edt.getText());
+            assertNotNull(grid.getEditingCell());
+            edt.clear();
+            assertNull(edt.getAccessibleHelp());
+            press(edt, KeyCode.ENTER, false);
+            assertFalse(page.applyPendingEdits());
+            press(edt, KeyCode.ESCAPE, false);
+            assertNull(grid.getEditingCell());
+            assertTrue(page.applyPendingEdits());
+            assertEquals(1L, first.get("ProductId"));
+            assertEquals("Old", first.get("ProductName"));
+            return null;
+        });
+    }
+    /** Cancelling through the binder invalidates a queued search as well as an open popup. */
+    @Test
+    void cancelsPendingSearch() throws Exception {
+        open();
+        onFx(() -> {
+            var edt = EditableGridTest.editor(grid, 1, TextField.class);
+            edt.setText("Red?");
+            assertFalse(page.applyPendingEdits());
+            page.getDetailInfo("Lines").gridBinder().cancelPendingEdits();
+            return null;
+        });
+        search(1, "?");
+        onFx(() -> {
+            assertNotNull(popupGrid());
+            assertFalse(page.applyPendingEdits());
+            page.getDetailInfo("Lines").gridBinder().cancelPendingEdits();
+            assertNull(popupGrid());
+            assertNull(grid.getEditingCell());
+            assertEquals(1L, first.get("ProductId"));
+            return null;
+        });
+    }
+    /** A dismissed popup keeps the term for correction. The next selection posts once. */
+    @Test
+    void correctsAfterPopupEscape() throws Exception {
+        open();
+        var edt = onFx(() -> {
+            var field = EditableGridTest.editor(grid, 1, TextField.class);
+            field.setText("?");
+            return field;
+        });
+        onFx(() -> {
+            assertNotNull(popupGrid());
+            press(edt, KeyCode.ESCAPE, false);
+            assertNull(popupGrid());
+            assertNotNull(grid.getEditingCell());
+            assertFalse(page.applyPendingEdits());
+            edt.setText("Red?");
+            assertFalse(page.applyPendingEdits());
+            return null;
+        });
+        onFx(() -> {
+            assertTrue(page.applyPendingEdits());
+            assertNull(grid.getEditingCell());
+            assertEquals(20L, first.get("ProductId"));
+            assertEquals("Red", first.get("ProductName"));
+            return null;
+        });
+    }
+    /** Repeated navigation preserves a veto without repeating validation or losing its message. */
+    @Test
+    void preservesSelectionRejection() throws Exception {
+        open();
+        var attempts = new ArrayList<DataRow>();
+        var edt = onFx(() -> {
+            grid.addEventHandler(GridCellEditEvent.COMMITTING, event -> {
+                attempts.add(event.row());
+                if (attempts.size() == 1) {
+                    event.reject("Rejected product");
+                }
+            });
+            var field = EditableGridTest.editor(grid, 0, TextField.class);
+            field.setText("RED?");
+            return field;
+        });
+        onFx(() -> {
+            assertEquals("Rejected product", edt.getAccessibleHelp());
+            press(edt, KeyCode.TAB, false);
+            assertFalse(page.applyPendingEdits());
+            assertEquals("Rejected product", edt.getAccessibleHelp());
+            assertEquals(List.of(first), attempts);
+            assertEquals(1L, first.get("ProductId"));
+            edt.setText("GREEN?");
+            assertNull(edt.getAccessibleHelp());
+            return null;
+        });
+        onFx(() -> {
+            assertEquals(List.of(first, first), attempts);
+            assertEquals(20L, first.get("ProductId"));
+            assertNull(grid.getEditingCell());
+            assertTrue(page.applyPendingEdits());
             return null;
         });
     }

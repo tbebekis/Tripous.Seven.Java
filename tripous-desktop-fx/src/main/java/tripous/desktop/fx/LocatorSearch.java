@@ -267,6 +267,10 @@ final class LocatorSearch implements AutoCloseable {
     }
 
     //  ● Editors
+    /** Includes the queued request and any open result popup until selection or dismissal. */
+    boolean isPending() {
+        return current != null;
+    }
     /** Connects a search field until the host rebuilds or ends the edit. */
     void attach(TextField edt, LocatorDef definition, String field) {
         ChangeListener<String> listener = (sender, previous, text) -> changed(edt, definition, field, text);

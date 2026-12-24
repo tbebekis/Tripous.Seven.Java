@@ -3278,6 +3278,10 @@ A detail locator projects its visible mapped fields as separate columns.
 Typing a term followed by `?` searches the corresponding source field.
 Selecting a match updates the key and mapped values on the original work
 row, even when changing the key filters that row out of view.
+An unchanged editor follows normal grid navigation. Pending searches,
+unselected text and rejected selections block navigation and
+`applyPendingEdits()`. Escape dismisses the result popup first. In the
+editor, Escape discards the search and restores the stored display.
 
 Each generated detail section places a compact toolbar above its table.
 The buttons and Shift+Insert / Shift+Delete share the page's grid commands.
