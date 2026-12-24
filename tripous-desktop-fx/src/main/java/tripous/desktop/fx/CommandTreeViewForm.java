@@ -8,8 +8,6 @@
 
 package tripous.desktop.fx;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.util.Objects;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Function;
@@ -18,12 +16,9 @@ import java.util.function.Predicate;
 import javafx.scene.control.TreeCell;
 import javafx.scene.control.TreeItem;
 import javafx.scene.control.TreeView;
-import javafx.scene.image.Image;
-import javafx.scene.image.ImageView;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseButton;
 import tripous.CommandDef;
-import tripous.TripousImages;
 
 /** Displays the host's command hierarchy in a persistent sidebar tab. */
 public class CommandTreeViewForm extends AppForm {
@@ -33,39 +28,22 @@ public class CommandTreeViewForm extends AppForm {
     }
 
     private final TreeView<CommandDef> tree = new TreeView<>(new TreeItem<>());
-    private final Image folderIcon = loadIcon("folder.png");
-    private final Image itemIcon = loadIcon("item16.png");
 
     //  ● Private methods
-    /** Loads a packaged image synchronously so its stream can be closed immediately. */
-    private static Image loadIcon(String fileName) {
-        try (var stream = TripousImages.open(fileName)) {
-            return new Image(Objects.requireNonNull(stream, fileName), 16, 16, true, true);
-        } catch (IOException failure) {
-            throw new UncheckedIOException(failure);
-        }
-    }
     /** Preserves the order and nesting supplied by the host. */
     private TreeItem<CommandDef> createNode(CommandDef definition) {
-        var node = new TreeItem<>(definition);
+        if (definition.children().isEmpty()) {
+            return Ui.createLeafNode(definition.title(), definition);
+        }
+        var node = Ui.createContainerNode(definition.title(), definition);
         for (var child : definition.children()) {
             node.getChildren().add(createNode(child));
         }
-        node.setGraphic(new ImageView(node.isLeaf() ? itemIcon : folderIcon));
         return node;
     }
     /** Handles double clicks on command rows only, leaving folder expansion to JavaFX. */
     private TreeCell<CommandDef> createCell() {
-        var cell = new TreeCell<CommandDef>() {
-            //  ● Display
-            /** Clears both text and icon when JavaFX recycles an empty row. */
-            @Override
-            protected void updateItem(CommandDef item, boolean empty) {
-                super.updateItem(item, empty);
-                setText(empty || item == null ? null : item.title());
-                setGraphic(empty || getTreeItem() == null ? null : getTreeItem().getGraphic());
-            }
-        };
+        var cell = new TreeNodeCell<CommandDef>();
         cell.setOnMouseClicked(event -> {
             if (event.getButton() == MouseButton.PRIMARY && event.getClickCount() == 2 && !cell.isEmpty()) {
                 executeCommand(cell.getTreeItem());

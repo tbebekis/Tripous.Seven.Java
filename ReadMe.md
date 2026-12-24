@@ -3015,6 +3015,24 @@ and a synchronous handler. The form supplies the command name and security
 level. The handler receives the command and user context and opens the form.
 Use the returned `CommandDef` to build the toolbar or command tree.
 
+### Building a typed tree
+
+`TreeNode<T>` keeps the caption separate from the JavaFX tree item's value.
+Use `TreeNodeCell<T>` to display the caption, icon, font weight and spacing.
+
+```java
+TreeNode<Integer> root = Ui.createContainerNode("Customers");
+root.getChildren().add(Ui.createLeafNode("Northwind", 42));
+root.setExpanded(true);
+var tree = new TreeView<>(root);
+tree.setCellFactory(view -> new TreeNodeCell<>());
+```
+
+In this example, the root has no value and the leaf's `getValue()` returns
+the customer ID. Use `Ui.createTreeNode(caption, fontWeight, iconFile, value, spacing)`
+for a custom presentation. Icon names refer to packaged Tripous images.
+Blank or missing names leave the caption visible without an icon.
+
 ### Displaying a command sidebar
 
 Use a separate `AppFormPagerHandler` for the sidebar. Supply the definitions

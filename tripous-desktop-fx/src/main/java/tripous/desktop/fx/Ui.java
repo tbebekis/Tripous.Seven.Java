@@ -28,6 +28,7 @@ import javafx.scene.control.ComboBox;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TreeItem;
 import javafx.scene.control.TreeView;
+import javafx.scene.text.FontWeight;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.stage.Window;
@@ -437,6 +438,47 @@ public final class Ui {
     }
 
     //  ● Tree views
+    /** Creates a node with a five-pixel gap between its icon and caption. */
+    public static <T> TreeNode<T> createTreeNode(String caption, FontWeight fontWeight, String iconFile, T value) {
+        return createTreeNode(caption, fontWeight, iconFile, value, 5);
+    }
+    /** Creates a typed node for display by TreeNodeCell. */
+    public static <T> TreeNode<T> createTreeNode(String caption, FontWeight fontWeight, String iconFile,
+                                                 T value, double spacing) {
+        return new TreeNode<>(caption, fontWeight, iconFile, value, spacing);
+    }
+    /** Creates a container without an associated value. */
+    public static <T> TreeNode<T> createContainerNode(String caption) {
+        return createContainerNode(caption, null);
+    }
+    /** Creates a container with its standard icon. */
+    public static <T> TreeNode<T> createContainerNode(String caption, T value) {
+        return createContainerNode(caption, value, "folder.png");
+    }
+    /** Creates a container with a custom icon or no icon for a blank name. */
+    public static <T> TreeNode<T> createContainerNode(String caption, T value, String iconFile) {
+        return createContainerNode(caption, value, iconFile, 5);
+    }
+    /** Creates a container with custom icon spacing. */
+    public static <T> TreeNode<T> createContainerNode(String caption, T value, String iconFile, double spacing) {
+        return createTreeNode(caption, FontWeight.SEMI_BOLD, iconFile, value, spacing);
+    }
+    /** Creates a leaf without an associated value. */
+    public static <T> TreeNode<T> createLeafNode(String caption) {
+        return createLeafNode(caption, null);
+    }
+    /** Creates a leaf with its standard icon. */
+    public static <T> TreeNode<T> createLeafNode(String caption, T value) {
+        return createLeafNode(caption, value, "item16.png");
+    }
+    /** Creates a leaf with a custom icon or no icon for a blank name. */
+    public static <T> TreeNode<T> createLeafNode(String caption, T value, String iconFile) {
+        return createLeafNode(caption, value, iconFile, 5);
+    }
+    /** Creates a leaf with custom icon spacing. */
+    public static <T> TreeNode<T> createLeafNode(String caption, T value, String iconFile, double spacing) {
+        return createTreeNode(caption, FontWeight.NORMAL, iconFile, value, spacing);
+    }
     /** Changes all displayed branches, keeping an invisible root expanded. */
     public static void expandAll(TreeView<?> tree, boolean expanded) {
         if (tree != null && tree.getRoot() != null) {
