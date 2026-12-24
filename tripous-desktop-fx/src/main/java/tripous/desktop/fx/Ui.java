@@ -10,6 +10,7 @@ package tripous.desktop.fx;
 
 import java.sql.SQLException;
 import java.util.EnumSet;
+import java.util.IllformedLocaleException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -41,6 +42,8 @@ import tripous.data.DataRegistry;
 /** Shared JavaFX services for desktop hosts, dialogs and controls. */
 public final class Ui {
     public static final String THEME = "Ui.Theme";
+    public static final String LANGUAGE = "Ui.Language";
+    private static final Locale initialDisplayLocale = Locale.getDefault(Locale.Category.DISPLAY);
     public static final String DEFAULT_THEME = "Default";
     public static final String LIGHT_THEME = "Light";
     public static final String DARK_THEME = "Dark";
@@ -55,7 +58,36 @@ public final class Ui {
     private static Window mainWindow;
     private static PleaseWaitDialog waitDialog;
 
+    static {
+        if (Sys.uiLogProc() == null) {
+            Sys.setUiLogProc(text -> {
+                if (LogBox.isInitialized()) {
+                    LogBox.appendLine(text);
+                } else {
+                    System.err.println(text);
+                }
+            });
+        }
+    }
+
     //  ● Private methods
+    /** Changes only the JVM display language and preserves the previous locale for invalid input. */
+    private static void applyLocalLanguage(String language) {
+        if (language == null || language.isBlank()) {
+            Locale.setDefault(Locale.Category.DISPLAY, initialDisplayLocale);
+            return;
+        }
+        try {
+            var locale = new Locale.Builder().setLanguageTag(language.strip()).build();
+            if (!locale.getLanguage().isEmpty() && Locale.availableLocales().anyMatch(locale::equals)) {
+                Locale.setDefault(Locale.Category.DISPLAY, locale);
+                return;
+            }
+        } catch (IllformedLocaleException ignored) {
+            // Report malformed and unavailable locales through the same desktop callback.
+        }
+        Sys.uiLog("The configured language '" + language + "' is not a recognized culture.");
+    }
     /** Builds native filters from nonempty extensions and suggests the first one for saving. */
     private static FileChooser createFileChooser(boolean save, String[] extensions) {
         var chooser = new FileChooser();
@@ -113,6 +145,21 @@ public final class Ui {
     /** Sets the settings file name relative to the application folder. */
     public static void setUiGlobalSettingsFileName(String value) {
         uiGlobalSettingsFileName = Objects.requireNonNull(value, "value");
+    }
+
+    //  ● Local language
+    /** Registers and loads the system language for a desktop application without user accounts. */
+    public static void initializeLocalLanguage() throws SQLException {
+        var definition = DataRegistry.addConfigProperty(LANGUAGE);
+        definition.setTitleKey("Language (culture code)");
+        definition.setGroupName("Appearance");
+        definition.setKind(ConfigValueKind.String);
+        definition.setScopes(EnumSet.of(ConfigScope.System));
+        definition.setApplyValueFunc((property, value) -> applyLocalLanguage(value));
+        String language = Config.getValue(LANGUAGE);
+        if (language != null && !language.isBlank()) {
+            applyLocalLanguage(language);
+        }
     }
 
     //  ● Themes

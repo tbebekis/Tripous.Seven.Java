@@ -2695,6 +2695,30 @@ does not write the file. Pass null as the caller to use the default owner.
 `Ui.expandAll(tree, expanded)` handles every branch and keeps a hidden root
 expanded. The overload accepting a `TreeItem` changes only its descendants.
 
+### Desktop language for applications without accounts
+
+After setting up the system schema and default connection, call
+`Ui.initializeLocalLanguage()` once at startup. This registers `Ui.Language`
+under Appearance at system scope and loads the stored language, if present.
+Use `Config.setApplicationValue(Ui.LANGUAGE, "el-GR")` to save a change.
+
+The setting changes the JVM-wide `Locale.Category.DISPLAY` default. The
+default `SysStrResLocalizer` uses it on subsequent lookups. Refresh existing
+labels explicitly. Number and date formats continue to use
+`Locale.Category.FORMAT`. Clearing the setting restores the display locale
+captured when `Ui` was initialized. A malformed or unavailable language tag
+leaves the active locale unchanged and sends a diagnostic to `Sys.uiLog()`.
+For separate user sessions, pass a session-specific culture supplier to
+`SysStrResLocalizer` instead of changing the JVM default.
+
+### Reading JavaFX controls
+
+`TripousFxExtensions.getText()` trims text and reads pending edits in editable
+combo boxes. `getTextAsLines()` skips empty lines. `asInt(edt, fallback)`
+returns the fallback for missing, invalid or overflowing input and preserves
+a valid zero. `getValue()` returns false for an indeterminate check box.
+`getTextAlignment()` accepts a Java class or a `DataFieldType`.
+
 ### Desktop themes
 
 The standard names are Default, Light, Dark, Slate, Forest and Coffee.
@@ -2864,6 +2888,9 @@ to share one progress window. Repeated calls update the message and retain
 the original owner. After `closeDialog()` the next call opens a new window.
 
 ### Desktop logging and exception handling
+
+When `Ui` initializes, it preserves an existing `Sys.uiLogProc()` callback.
+Otherwise it routes UI messages to the attached log box or to standard error.
 
 Install the optional services on the JavaFX application thread during startup.
 
