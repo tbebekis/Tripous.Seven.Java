@@ -31,6 +31,7 @@ import javafx.scene.layout.Region;
 import javafx.stage.Popup;
 import tripous.Strings;
 import tripous.Texts;
+import tripous.data.DataColumn;
 import tripous.data.DataRow;
 import tripous.data.LocatorContext;
 import tripous.data.LocatorDef;
@@ -56,6 +57,8 @@ final class LocatorSearch implements AutoCloseable {
     private final TableView<DataRow> grid = new TableView<>();
     private Function<LocatorRequest, CompletionStage<LocatorResult>> remoteSearch;
     private GridBinder binder;
+    private GridFilterPanel filters;
+    private boolean detailGrid;
     private LocatorResult displayed;
     private Query current;
     private boolean updating;
@@ -184,26 +187,40 @@ final class LocatorSearch implements AutoCloseable {
     //  ● Popup
     /** Projects only the visible list fields and selects the first match. */
     private void openPopup(Query query, LocatorResult result) {
-        var columns = new ArrayList<GridColumnDef>();
+        var columns = new ArrayList<DataColumn<?>>();
         for (String name : query.definition().getListVisibleFields()) {
             var col = result.table().findColumn(name);
             if (col != null) {
-                columns.add(GridColumnDef.from(col).setVisibleIndex(columns.size()));
+                columns.add(col);
             }
         }
         if (columns.isEmpty()) {
             throw new IllegalStateException("No visible locator result columns.");
         }
-        binder = GridBinder.bindGrid(grid, result.view(), columns);
+        boolean filtering = detailGrid && Ui.settings().showLocatorGridFilterPanel();
+        popup.setHideOnEscape(!filtering);
+        if (filtering) {
+            filters = new GridFilterPanel(grid, columns, result.view().rows());
+        } else {
+            var definitions = new ArrayList<GridColumnDef>();
+            for (var col : columns) {
+                definitions.add(GridColumnDef.from(col).setVisibleIndex(definitions.size()));
+            }
+            binder = GridBinder.bindGrid(grid, result.view(), definitions);
+        }
         displayed = result;
         var edt = query.editor();
-        grid.setPrefSize(Math.clamp(owner.getWidth(), 300, 800), 32 + 26 * Math.min(result.count(), 8));
+        grid.setPrefSize(Math.clamp(owner.getWidth(), 300, 800), (filters == null ? 32 : 92) + 26 * Math.min(result.count(), 8));
         var bounds = edt.localToScreen(edt.getBoundsInLocal());
         popup.show(owner, bounds.getMinX(), bounds.getMaxY());
         grid.requestFocus();
     }
     /** Detaches the grid before releasing the table owned by a completed request. */
     private void releaseResults() {
+        if (filters != null) {
+            filters.close();
+            filters = null;
+        }
         if (binder != null) {
             binder.close();
             binder = null;
@@ -215,6 +232,9 @@ final class LocatorSearch implements AutoCloseable {
     }
     /** Chooses or dismisses a result without consuming form keys outside a search. */
     private void handleKey(KeyEvent event) {
+        if (event.getSource() == grid && event.getTarget() instanceof TextField) {
+            return;
+        }
         if (popup.isShowing() && (event.getCode() == KeyCode.ENTER || event.getCode() == KeyCode.ESCAPE)) {
             event.consume();
             finishPopup(event.getCode() == KeyCode.ENTER);
@@ -275,6 +295,10 @@ final class LocatorSearch implements AutoCloseable {
     }
 
     //  ● Editors
+    /** Enables the desktop filter preference only for detail grid searches. */
+    void setDetailGrid(boolean value) {
+        detailGrid = value;
+    }
     /** Includes the queued request and any open result popup until selection or dismissal. */
     boolean isPending() {
         return current != null;

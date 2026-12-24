@@ -175,6 +175,7 @@ final class GridLocatorCell extends TableCell<DataRow, Object> {
         edt.setMaxWidth(Double.MAX_VALUE);
         error = new GridEditorError(this, edt);
         search = new LocatorSearch(this, DS::current, this::active, this::select);
+        search.setDetailGrid(true);
         if (locator.references() != null) {
             search.setRemoteSearchAsync(request -> locator.references().searchLocatorAsync(locator.reference(), request));
         }

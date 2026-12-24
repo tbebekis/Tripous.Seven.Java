@@ -43,6 +43,7 @@ import tripous.data.ModuleDef;
 import tripous.data.SqlStore;
 import tripous.desktop.fx.GridCellEditEvent;
 import tripous.desktop.fx.ItemPage;
+import tripous.desktop.fx.Ui;
 import tripous.desktop.fx.ReferenceMenuActionType;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -257,6 +258,97 @@ class GridLocatorCellTest extends FxTest {
             return null;
         });
     }
+    //  ● Local result filters
+    /** Sorts the local projection without changing the locator result order. */
+    private static <T> void sortByCode(TableView<T> grid) {
+        grid.getSortOrder().add(grid.getColumns().get(1));
+    }
+    /** Focuses the actual column editor and sends a filter command. */
+    static TextField filter(TableView<?> grid, int index, String value, KeyCode code) {
+        var edt = (TextField) grid.getColumns().get(index).getGraphic().lookup(".grid-column-filter");
+        edt.requestFocus();
+        assertSame(edt, grid.getScene().getFocusOwner());
+        edt.setText(value);
+        press(edt, code, false);
+        assertSame(grid, grid.getScene().getFocusOwner());
+        return edt;
+    }
+    /** Combines filters without querying SQLite again or assigning a key until the row is accepted. */
+    @Test
+    void filtersPopupLocally() throws Exception {
+        boolean previous = Ui.settings().showLocatorGridFilterPanel();
+        try {
+            Ui.settings().setShowLocatorGridFilterPanel(true);
+            open();
+            search(1, "?");
+            new SqlStore(connection).execSql("delete from Product");
+            onFx(() -> {
+                var choices = popupGrid();
+                choices.applyCss();
+                choices.layout();
+                assertEquals(2, choices.lookupAll(".grid-column-filter").size());
+                sortByCode(choices);
+                assertEquals("GREEN", choices.getColumns().get(1).getCellData(0));
+                filter(choices, 0, "pP", KeyCode.ENTER);
+                assertEquals(1, choices.getItems().size());
+                assertEquals("Apple", choices.getColumns().getFirst().getCellData(0));
+                var edt = filter(choices, 0, "Red", KeyCode.ESCAPE);
+                assertEquals("pP", edt.getText());
+                assertEquals(1, choices.getItems().size());
+                filter(choices, 1, "g*e%n", KeyCode.ENTER);
+                assertTrue(choices.getItems().isEmpty());
+                assertNull(choices.getSelectionModel().getSelectedItem());
+                filter(choices, 0, "", KeyCode.DELETE);
+                assertEquals("Red", choices.getColumns().getFirst().getCellData(0));
+                assertSame(choices, popupGrid());
+                assertEquals(1L, first.get("ProductId"));
+                choices.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER,
+                        false, false, false, false));
+                assertNull(popupGrid());
+                assertEquals(20L, first.get("ProductId"));
+                return null;
+            });
+        } finally {
+            Ui.settings().setShowLocatorGridFilterPanel(previous);
+        }
+    }
+    /** Compares numeric values, rejects bad operands and resets filters on reopening. */
+    @Test
+    void comparesTypedValues() throws Exception {
+        boolean previous = Ui.settings().showLocatorGridFilterPanel();
+        try {
+            Ui.settings().setShowLocatorGridFilterPanel(true);
+            locator.addListVisibleFields("Id");
+            open();
+            search(1, "?");
+            onFx(() -> {
+                var choices = popupGrid();
+                filter(choices, 2, ">9", KeyCode.ENTER);
+                assertEquals(2, choices.getItems().size());
+                filter(choices, 2, "<=10", KeyCode.ENTER);
+                assertEquals(1, choices.getItems().size());
+                filter(choices, 2, ">=invalid", KeyCode.ENTER);
+                assertTrue(choices.getItems().isEmpty());
+                filter(choices, 2, "<>10", KeyCode.ENTER);
+                assertEquals("Red", choices.getColumns().getFirst().getCellData(0));
+                choices.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ESCAPE,
+                        false, false, false, false));
+                assertNull(popupGrid());
+                assertEquals(1L, first.get("ProductId"));
+                page.getDetailInfo("Lines").gridBinder().cancelPendingEdits();
+                return null;
+            });
+            search(1, "?");
+            onFx(() -> {
+                assertEquals(2, popupGrid().getItems().size());
+                return null;
+            });
+        } finally {
+            Ui.settings().setShowLocatorGridFilterPanel(previous);
+        }
+    }
+
+    //  ● Selection
     /** A popup selection updates only the original row when it leaves the filtered view. */
     @Test
     void selectsFromPopup() throws Exception {
@@ -266,6 +358,7 @@ class GridLocatorCellTest extends FxTest {
         onFx(() -> {
             var choices = popupGrid();
             assertNotNull(choices);
+            assertTrue(choices.lookupAll(".grid-column-filter").isEmpty());
             assertEquals(2, choices.getItems().size());
             choices.getSelectionModel().clearAndSelect(1);
             choices.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER,

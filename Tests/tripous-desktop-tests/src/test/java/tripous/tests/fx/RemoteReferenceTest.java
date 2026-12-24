@@ -19,6 +19,10 @@ import javafx.scene.control.ComboBox;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
 import javafx.scene.input.ContextMenuEvent;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
+import javafx.stage.Popup;
+import javafx.stage.Window;
 import javafx.stage.Stage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -58,6 +62,7 @@ class RemoteReferenceTest extends FxTest {
     private TableDef lines;
     private FieldDef requested;
     private LocatorRequest request;
+    private int searchCount;
     private Source source;
     private ItemPage page;
     private Stage stage;
@@ -127,6 +132,7 @@ class RemoteReferenceTest extends FxTest {
         @Override
         public CompletionStage<LocatorResult> searchLocatorAsync(FieldDef field, LocatorRequest query) {
             requested = field;
+            searchCount++;
             request = query;
             return search;
         }
@@ -407,6 +413,43 @@ class RemoteReferenceTest extends FxTest {
             return null;
         });
         completeSearch(profile);
+    }
+    /** Filters a remote result locally and keeps its borrowed work view intact until selection. */
+    @Test
+    void filtersRemoteGridResult() throws Exception {
+        var settings = tripous.desktop.fx.Ui.settings();
+        boolean previous = settings.showLocatorGridFilterPanel();
+        try {
+            settings.setShowLocatorGridFilterPanel(true);
+            onFx(() -> {
+                EditableGridTest.editor(grid, 1, TextField.class).setText("Sel?");
+                return null;
+            });
+            var result = match();
+            result.table().loadRow(21, "Selection");
+            result.setStatus(LocatorResultStatus.MultipleResults);
+            search.complete(result);
+            awaitFx(() -> Window.getWindows().stream().anyMatch(window ->
+                    window instanceof Popup popup && popup.getOwnerWindow() == stage), "Remote choices");
+            onFx(() -> {
+                var popup = Window.getWindows().stream().filter(Popup.class::isInstance).map(Popup.class::cast)
+                        .filter(item -> item.getOwnerWindow() == stage).findFirst().orElseThrow();
+                var choices = (TableView<?>) popup.getContent().getFirst();
+                var original = result.view().current();
+                GridLocatorCellTest.filter(choices, 0, "*ion", KeyCode.ENTER);
+                assertEquals(1, choices.getItems().size());
+                assertEquals(2, result.view().count());
+                assertSame(original, result.view().current());
+                choices.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER,
+                        false, false, false, false));
+                assertEquals(1, searchCount);
+                assertEquals(21L, source.getTable(lines.name()).currentRow().get("CustomerId"));
+                assertNull(result.table());
+                return null;
+            });
+        } finally {
+            settings.setShowLocatorGridFilterPanel(previous);
+        }
     }
     /** Projected grid search uses the reference field and the projected source column. */
     @Test

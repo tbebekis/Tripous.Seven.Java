@@ -393,6 +393,25 @@ class LocatorBoxTest extends FxTest {
             return null;
         });
     }
+    /** The detail grid filter preference does not affect a standalone locator. */
+    @Test
+    void keepsStandalonePopupUnfiltered() throws Exception {
+        var settings = tripous.desktop.fx.Ui.settings();
+        boolean previous = settings.showLocatorGridFilterPanel();
+        try {
+            settings.setShowLocatorGridFilterPanel(true);
+            enter("A?");
+            pending.getFirst().complete(result(true));
+            onFx(() -> {
+                assertNull(grid().getColumns().getFirst().getGraphic());
+                press(KeyCode.ESCAPE);
+                assertNull(grid());
+                return null;
+            });
+        } finally {
+            settings.setShowLocatorGridFilterPanel(previous);
+        }
+    }
     /** Escape cancels and double-click commits the clicked match. */
     @Test
     void handlesPopupGestures() throws Exception {
