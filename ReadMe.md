@@ -3232,6 +3232,14 @@ Before saving, stop if `binder.applyPendingEdits()` returns false. Invalid numbe
 
 Closing an individual binding removes it from the read-only `bindings()` view. Use `clear()` to disconnect all fields for reuse with the same view. Call `close()` when the form closes and create a new binder when switching views. The form retains ownership of the data source.
 
+A standalone `LocatorBox` uses `setLocatorDef(definition)` and searches when
+the user ends a search field with `?`. A single match is selected immediately.
+For multiple matches, use Enter or double-click to select and Escape to cancel.
+Use `setTargetBoxValue` and `refreshTargetBoxes` for display without searching.
+A provider supplied through `setRemoteSearchAsync` transfers ownership of its
+table result to the box. Read the selected row inside the synchronous
+`addRowSelectedListener` callback. Close the box when releasing the form.
+
 Connect `page.context()` with `setModule(module)` or `bindDataSource(definition, source)`,
 then call `page.bind()` or `page.bind(columnCount)` once. Call `applyPendingEdits()`
 before saving or locking the page and stop if validation fails. `setReadOnly(false)`
