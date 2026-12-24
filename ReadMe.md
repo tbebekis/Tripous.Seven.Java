@@ -3274,6 +3274,11 @@ Each detail grid edits its table's existing work view. The generated columns
 follow field declaration order and omit the master link, hidden fields,
 memos and images. The item context releases the grid bindings on close.
 
+A detail locator projects its visible mapped fields as separate columns.
+Typing a term followed by `?` searches the corresponding source field.
+Selecting a match updates the key and mapped values on the original work
+row, even when changing the key filters that row out of view.
+
 Each generated detail section places a compact toolbar above its table.
 The buttons and Shift+Insert / Shift+Delete share the page's grid commands.
 Add uses the current parent and Delete asks for confirmation before removing

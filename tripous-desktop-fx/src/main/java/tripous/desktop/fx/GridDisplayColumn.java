@@ -29,6 +29,7 @@ import tripous.Sys;
 import tripous.Texts;
 import tripous.data.DataColumn;
 import tripous.data.DataRow;
+import tripous.data.DataView;
 import tripous.data.FieldDef;
 
 /** Projects typed values for sorting and applies formatting only when rendering a cell. */
@@ -128,6 +129,17 @@ final class GridDisplayColumn extends TableColumn<DataRow, Object> {
     }
 
     //  ● Editing
+    /** Installs a single-field locator editor while keeping sorting on the display value. */
+    void enableLocator(GridLocator locator, DataColumn<?> colKey, DataView ds) {
+        setCellFactory(column -> {
+            var cell = new GridLocatorCell(locator, colKey, ds, this::display);
+            cell.setAlignment(position(definition.alignment()));
+            return cell;
+        });
+        setOnEditCommit(null);
+        definition.setReadOnly(false);
+        setEditable(true);
+    }
     /** Installs direct Boolean toggling or a typed text editor for a writable field. */
     void enableEditing(DataColumn<?> col, FieldDef field, Locale locale) {
         if (definition.isBool()) {

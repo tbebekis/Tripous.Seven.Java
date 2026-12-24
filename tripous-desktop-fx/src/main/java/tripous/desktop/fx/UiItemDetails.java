@@ -26,7 +26,10 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import tripous.Strings;
+import tripous.data.DataRegistry;
 import tripous.data.DataRow;
+import tripous.data.FieldDef;
+import tripous.data.LocatorMapper;
 import tripous.data.TableDef;
 
 /** Builds direct one-to-one field groups and recursive one-to-many sections. */
@@ -86,6 +89,84 @@ public final class UiItemDetails {
         split.setDividerPositions(0.5);
         split.setMinHeight(firstLevel ? 2 * Ui.settings().detailGridMinHeight() + 5 : 0);
         return split;
+    }
+
+    //  ● Detail columns
+    /** Keeps display snapshots belonging to a lookup out of the locator projection. */
+    private static boolean isLookupSnapshot(TableDef table, FieldDef target) {
+        if (Strings.trim(target.snapshotOf()).isEmpty()) {
+            return false;
+        }
+        var parts = target.snapshotOf().split("\\.");
+        if (parts.length != 2 || !Strings.isSameText(Strings.trim(parts[1]), "Name")) {
+            return false;
+        }
+        for (var field : table.fields()) {
+            if (field.isLookup()) {
+                var join = table.findJoinTableByMasterKeyField(field.name());
+                var lookup = DataRegistry.lookups().find(field.lookupSource());
+                String alias = join == null ? null : join.alias();
+                if (Strings.trim(alias).isEmpty() && lookup != null) {
+                    alias = Strings.trim(lookup.tableName()).isEmpty() ? lookup.name() : lookup.tableName();
+                }
+                if (Strings.isSameText(Strings.trim(parts[0]), alias)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    /** Expands one reference in mapping order, keeping the key out of the display columns. */
+    private static List<GridBinder.ProjectedField> locatorColumns(TableDef table, FieldDef field) {
+        var definition = DataRegistry.locators().find(field.locator());
+        if (definition == null) {
+            return List.of();
+        }
+        var plan = new LocatorMapper().createPlan(definition, table, field);
+        plan.items().removeIf(item -> item.sourceField().equalsIgnoreCase(definition.keyField()));
+        var visible = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+        visible.addAll(definition.getListVisibleFields());
+        var result = new ArrayList<GridBinder.ProjectedField>();
+        for (var item : plan.items()) {
+            if (!visible.contains(item.sourceField())) {
+                continue;
+            }
+            var source = definition.fields().find(item.sourceField());
+            var target = table.findColumnField(item.targetField());
+            if (source != null && UiItemPage.isDetailGridField(target) && !target.isLookup()
+                    && !isLookupSnapshot(table, target)) {
+                result.add(new GridBinder.ProjectedField(item.targetField(),
+                        new GridLocator(field, target, definition, source.name(), plan)));
+            }
+        }
+        return result;
+    }
+    /** Preserves declaration order and prevents duplicate local, joined and snapshot columns. */
+    private static List<GridBinder.ProjectedField> detailColumns(TableDef table) {
+        var result = new ArrayList<GridBinder.ProjectedField>();
+        var positions = new TreeMap<String, Integer>(String.CASE_INSENSITIVE_ORDER);
+        for (var field : table.getBindableFields()) {
+            if (!UiItemPage.isDetailGridField(field) || table.isLocatorSnapshotField(field)
+                    || positions.containsKey(field.name())) {
+                continue;
+            }
+            var columns = field.isLocator() ? locatorColumns(table, field) : List.<GridBinder.ProjectedField>of();
+            if (columns.isEmpty()) {
+                positions.put(field.name(), result.size());
+                result.add(new GridBinder.ProjectedField(field.name(), null));
+            } else {
+                for (var column : columns) {
+                    var previous = positions.putIfAbsent(column.name(), result.size());
+                    if (previous == null) {
+                        result.add(column);
+                    } else if (result.get(previous).locator() == null) {
+                        // A local display field may precede the reference in declaration order.
+                        result.set(previous, column);
+                    }
+                }
+            }
+        }
+        return result;
     }
 
     //  ● Construction
@@ -162,15 +243,7 @@ public final class UiItemDetails {
             return;
         }
         var table = info.tableDef();
-        var names = new ArrayList<String>();
-        var added = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
-        for (var field : table.getBindableFields()) {
-            if (UiItemPage.isDetailGridField(field) && !table.isLocatorSnapshotField(field)
-                    && added.add(field.name())) {
-                names.add(field.name());
-            }
-        }
-        var binder = GridBinder.bindProjectedGrid(grid, info.table().dataView(), table, names);
+        var binder = GridBinder.bindProjectedGrid(grid, info.table().dataView(), table, detailColumns(table));
         info.attachGrid(grid, binder);
     }
 }

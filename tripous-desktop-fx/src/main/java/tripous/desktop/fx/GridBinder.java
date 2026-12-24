@@ -40,12 +40,16 @@ import tripous.data.TableDef;
 
 /** Owns the generated columns and data-view connection of one JavaFX table. */
 public final class GridBinder extends Binding {
+    /** Associates a projected work column with its optional locator editor. */
+    record ProjectedField(String name, GridLocator locator) {
+    }
+
     private final TableView<DataRow> grid;
     private final DataView DS;
     private final SelectDef select;
     private final TableDef table;
     private final List<GridColumnDef> definitions;
-    private final List<String> projectedFields;
+    private final List<ProjectedField> projectedFields;
     private final Map<String, LookupSource> sources = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private final Locale locale;
     private final GridBinding binding;
@@ -211,6 +215,23 @@ public final class GridBinder extends Binding {
         }
         result.add(column);
     }
+    /** Displays a mapped value while applying edit restrictions to the reference key. */
+    private void addLocatorColumn(List<GridDisplayColumn> result, String name, GridLocator locator) {
+        var col = DS.table().findColumn(name);
+        var colKey = DS.table().findColumn(locator.reference().name());
+        if (col == null || colKey == null) {
+            return;
+        }
+        var def = GridColumnDef.from(col, locator.target());
+        def.setName(colKey.name());
+        def.setReadOnly(true);
+        var column = new GridDisplayColumn(col, def, col.name(), locator.target().title(), locale);
+        if (editable && !colKey.readOnly() && !colKey.isComputed()
+                && !locator.reference().isReadOnly() && !locator.reference().isReadOnlyUI()) {
+            column.enableLocator(locator, colKey, DS);
+        }
+        result.add(column);
+    }
     /** Resolves a declared field, allowing a deferred schema or a later column removal. */
     private void addNamedColumns(List<GridDisplayColumn> result, String name, GridColumnDef explicit) {
         var col = DS.table().findColumn(name);
@@ -224,8 +245,12 @@ public final class GridBinder extends Binding {
     private List<GridDisplayColumn> createColumns() {
         var result = new ArrayList<GridDisplayColumn>();
         if (projectedFields != null) {
-            for (var name : projectedFields) {
-                addNamedColumns(result, name, null);
+            for (var field : projectedFields) {
+                if (field.locator() == null) {
+                    addNamedColumns(result, field.name(), null);
+                } else {
+                    addLocatorColumn(result, field.name(), field.locator());
+                }
             }
         } else if (definitions.isEmpty()) {
             for (var col : DS.table().columns()) {
@@ -296,7 +321,7 @@ public final class GridBinder extends Binding {
     /** Checks all column definitions before taking over the grid. */
     private GridBinder(TableView<DataRow> grid, DataView ds, SelectDef select, TableDef table,
                        List<GridColumnDef> definitions, Locale locale, boolean goToFirst, boolean editable,
-                       Map<String, LookupSource> sources, List<String> projectedFields) {
+                       Map<String, LookupSource> sources, List<ProjectedField> projectedFields) {
         this.projectedFields = projectedFields;
         this.grid = Objects.requireNonNull(grid, "grid");
         DS = Objects.requireNonNull(ds, "data source");
@@ -374,7 +399,8 @@ public final class GridBinder extends Binding {
         return new GridBinder(grid, ds, select, table, definitions, locale, goToFirst, true, sources, null);
     }
     /** Uses only the requested fields, even when none qualify. Preserves an existing selection. */
-    static GridBinder bindProjectedGrid(TableView<DataRow> grid, DataView ds, TableDef table, List<String> fields) {
+    static GridBinder bindProjectedGrid(TableView<DataRow> grid, DataView ds, TableDef table,
+                                          List<ProjectedField> fields) {
         return new GridBinder(grid, ds, null, table, List.of(), Locale.getDefault(Locale.Category.FORMAT),
                 ds.current() == null, true, Map.of(), List.copyOf(fields));
     }
