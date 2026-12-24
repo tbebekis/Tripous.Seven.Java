@@ -8,7 +8,10 @@
 
 package tripous.desktop.fx;
 
+import javafx.beans.binding.Bindings;
+import javafx.scene.Node;
 import javafx.scene.control.TableView;
+import javafx.scene.layout.BorderPane;
 import tripous.data.DataRow;
 import tripous.data.MemTable;
 import tripous.data.TableDef;
@@ -21,6 +24,8 @@ public class UiDetailTableInfo {
     private TableView<DataRow> grid;
     private GridBinder gridBinder;
     private DetailGridCommands commands;
+    private ToolBar toolBar;
+    private BorderPane host;
 
     //  ● Construction
     /** Creates an empty entry for UiItemInfo to populate. */
@@ -63,6 +68,13 @@ public class UiDetailTableInfo {
                 commands.close();
                 commands = null;
             }
+            if (toolBar != null) {
+                host.topProperty().unbind();
+                host.setTop(null);
+                host = null;
+                toolBar.setPanel(null);
+                toolBar = null;
+            }
             if (gridBinder != null) {
                 gridBinder.close();
                 gridBinder = null;
@@ -73,6 +85,17 @@ public class UiDetailTableInfo {
     /** Returns the generated grid binding, or null before layout or after disposal. */
     public GridBinder gridBinder() {
         return gridBinder;
+    }
+    /** Returns the generated detail toolbar, or null before layout and after disposal. */
+    public ToolBar toolBar() {
+        return toolBar;
+    }
+    /** Shows the toolbar only while it contains controls, including application-supplied items. */
+    void attachToolBar(BorderPane panel, ToolBar bar) {
+        host = panel;
+        toolBar = bar;
+        host.topProperty().bind(Bindings.when(Bindings.isEmpty(bar.panel().getItems()))
+                .then((Node) null).otherwise(bar.panel()));
     }
     /** Retains toolbar and shortcut subscriptions for the current grid. */
     void attachCommands(DetailGridCommands value) {

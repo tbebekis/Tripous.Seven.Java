@@ -12,6 +12,7 @@ import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -244,6 +245,112 @@ class DetailGridCommandsTest extends FxTest {
                 assertNull(((BorderPane) other.getParent()).getTop());
                 press(other, KeyCode.INSERT);
                 assertTrue(other.getItems().isEmpty());
+            }
+            return null;
+        });
+    }
+
+    //  ● Application toolbars
+    /** Finds nested details without regard to case and customizes only the selected toolbar. */
+    @Test
+    void customizesNestedToolbar() throws Exception {
+        onFx(() -> {
+            try (var module = def.create(); var page = new ItemPage()) {
+                assertNull(page.findDetailInfo("Address"));
+                module.insert();
+                page.context().setModule(module);
+                var phone = page.getDetailInfo("PHONE");
+                assertNull(phone.toolBar());
+                assertNull(page.findDetailInfo(null));
+                assertNull(page.findDetailInfo("Customer"));
+                assertThrows(NoSuchElementException.class, () -> page.getDetailInfo("Unknown"));
+                layout(page);
+                assertSame(phone, page.findDetailInfo("phone"));
+                var bar = phone.toolBar();
+                var address = page.getDetailInfo("address");
+                assertNotSame(address.toolBar(), bar);
+                assertSame(((BorderPane) phone.grid().getParent()).getTop(), bar.panel());
+                var btnAdd = button(phone.grid(), "Add");
+                var btnDelete = button(phone.grid(), "Delete");
+                var clicks = new AtomicInteger();
+                var btnExtra = bar.addButton("accept.png", "Check", () -> clicks.incrementAndGet());
+                bar.placeControlBefore(btnDelete, btnExtra);
+                assertEquals(List.of(btnAdd, btnExtra, btnDelete), bar.getButtons());
+                assertEquals(2, address.toolBar().getButtons().size());
+                btnExtra.fire();
+                assertEquals(1, clicks.get());
+                address.toolBar().getButtons().getFirst().fire();
+                assertFalse(btnAdd.isDisabled());
+                btnAdd.fire();
+                assertEquals(1, phone.table().rowCount());
+                var nativeBar = bar.panel();
+                page.context().close();
+                assertNull(page.findDetailInfo("Phone"));
+                assertNull(phone.toolBar());
+                assertNull(bar.panel());
+                assertTrue(nativeBar.getItems().isEmpty());
+            }
+            return null;
+        });
+    }
+    /** Adding and clearing controls shows and hides a custom-only toolbar on a live page. */
+    @Test
+    void showsCustomControlsWithoutCommands() throws Exception {
+        onFx(() -> {
+            var stage = new Stage();
+            try (var module = def.create(); var page = new ItemPage() {
+                /** Leaves all actions up to the application. */
+                @Override
+                public List<GridCommand> getGridCommands() {
+                    return List.of();
+                }
+            }) {
+                module.insert();
+                page.context().setModule(module);
+                layout(page);
+                stage.setScene(new Scene(page, 850, 810));
+                stage.show();
+                var info = page.getDetailInfo("Address");
+                var host = (BorderPane) info.grid().getParent();
+                var bar = info.toolBar();
+                assertNotNull(bar);
+                assertNull(host.getTop());
+                var clicks = new AtomicInteger();
+                var btnExtra = bar.addButton("accept.png", "Check", () -> clicks.incrementAndGet());
+                var separator = bar.addSeparator();
+                var cbo = bar.addComboBox(List.of("A", "B"));
+                page.applyCss();
+                page.layout();
+                assertSame(bar.panel(), host.getTop());
+                assertSame(stage.getScene(), btnExtra.getScene());
+                assertTrue(btnExtra.getHeight() > 0);
+                assertEquals(List.of(btnExtra, separator, cbo), bar.getControls());
+                btnExtra.fire();
+                assertEquals(1, clicks.get());
+                bar.removeAll();
+                assertNull(host.getTop());
+                bar.addLabel("Status");
+                assertSame(bar.panel(), host.getTop());
+                assertNull(((BorderPane) page.getDetailInfo("Phone").grid().getParent()).getTop());
+            } finally {
+                stage.close();
+            }
+            return null;
+        });
+    }
+    /** Keeps application controls available on hosts that omit the entire grid handler. */
+    @Test
+    void supportsHandlerFreeDetails() throws Exception {
+        onFx(() -> {
+            try (var module = def.create(); var page = new ItemPage()) {
+                page.context().setModule(module);
+                page.context().setGridHandler(null);
+                layout(page);
+                var detail = page.getDetailInfo("Address");
+                var bar = detail.toolBar();
+                assertTrue(bar.getButtons().isEmpty());
+                bar.addButton("accept.png", "Custom");
+                assertSame(bar.panel(), ((BorderPane) detail.grid().getParent()).getTop());
             }
             return null;
         });

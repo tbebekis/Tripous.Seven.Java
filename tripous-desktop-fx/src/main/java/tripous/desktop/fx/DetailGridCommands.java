@@ -15,10 +15,8 @@ import java.util.function.Consumer;
 
 import javafx.beans.value.ChangeListener;
 import javafx.event.EventHandler;
-import javafx.geometry.Insets;
 import javafx.scene.control.Button;
 import javafx.scene.input.KeyEvent;
-import javafx.scene.layout.BorderPane;
 import tripous.data.DataView;
 import tripous.data.MemTable;
 
@@ -26,8 +24,6 @@ import tripous.data.MemTable;
 final class DetailGridCommands implements AutoCloseable {
     private final UiItemContext context;
     private final UiDetailTableInfo info;
-    private final BorderPane panel;
-    private final ToolBar bar = new ToolBar();
     private final Map<DetailGridCommandContext, Button> buttons = new LinkedHashMap<>();
     private final EventHandler<KeyEvent> keyHandler = this::keyPressed;
     private final Runnable refresh = this::refresh;
@@ -115,11 +111,11 @@ final class DetailGridCommands implements AutoCloseable {
     }
 
     //  ● Construction
-    /** Places the native toolbar above the table and observes the two work views. */
-    DetailGridCommands(UiItemContext context, UiDetailTableInfo info, BorderPane panel) {
+    /** Adds the standard actions to the detail toolbar and observes the two work views. */
+    DetailGridCommands(UiItemContext context, UiDetailTableInfo info) {
         this.context = context;
         this.info = info;
-        this.panel = panel;
+        var bar = info.toolBar();
         dsDetail = info.table().dataView();
         for (var command : context.gridHandler().getGridCommands()) {
             if (command.isVisible()) {
@@ -133,10 +129,6 @@ final class DetailGridCommands implements AutoCloseable {
                 }
                 buttons.put(target, btn);
             }
-        }
-        if (!buttons.isEmpty()) {
-            bar.panel().setPadding(new Insets(2, 4, 2, 4));
-            panel.setTop(bar.panel());
         }
         context.gridBusy().addListener(busyChanged);
         var grid = info.grid();
@@ -172,10 +164,7 @@ final class DetailGridCommands implements AutoCloseable {
             }
             context.gridBusy().removeListener(busyChanged);
             setBusy(false);
-            panel.setTop(null);
             buttons.values().forEach(btn -> btn.setOnAction(null));
-            bar.removeAll();
-            bar.setPanel(null);
         }
     }
 }

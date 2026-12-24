@@ -13,6 +13,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
+import java.util.NoSuchElementException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 
@@ -154,6 +155,28 @@ public class ItemPage extends BorderPane implements IGridHandler, AutoCloseable 
         }
         editor.setMaxWidth(Double.MAX_VALUE);
         return editor;
+    }
+
+    //  ● Detail grids
+    /** Finds a one-to-many detail at any depth by table name, ignoring case. Returns null if absent. */
+    public UiDetailTableInfo findDetailInfo(String tableName) {
+        var root = context.topTableUiInfo();
+        if (root != null && !Strings.trim(tableName).isEmpty()) {
+            for (var info : root.detailList()) {
+                if (Strings.isSameText(info.tableDef().name(), tableName)) {
+                    return info;
+                }
+            }
+        }
+        return null;
+    }
+    /** Returns the requested detail or throws when the page has no such table. */
+    public UiDetailTableInfo getDetailInfo(String tableName) {
+        var info = findDetailInfo(tableName);
+        if (info == null) {
+            throw new NoSuchElementException("Detail table not found: " + tableName);
+        }
+        return info;
     }
 
     //  ● Grid commands

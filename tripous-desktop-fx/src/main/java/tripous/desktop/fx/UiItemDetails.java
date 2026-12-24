@@ -75,7 +75,7 @@ public final class UiItemDetails {
         var descendants = children(context, info.tableDef());
         var panel = createDetail(info, firstLevel && descendants.isEmpty());
         if (context.gridHandler() != null) {
-            info.attachCommands(new DetailGridCommands(context, info, panel));
+            info.attachCommands(new DetailGridCommands(context, info));
         }
         if (descendants.isEmpty()) {
             return panel;
@@ -151,6 +151,9 @@ public final class UiItemDetails {
         var panel = new BorderPane(grid);
         panel.setPadding(new Insets(8, 0, 8, 0));
         bindDetailGrid(grid, info);
+        var bar = new ToolBar();
+        bar.panel().setPadding(new Insets(2, 4, 2, 4));
+        info.attachToolBar(panel, bar);
         return panel;
     }
     /** Projects editable detail columns in declaration order, independently of the physical schema. */

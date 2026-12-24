@@ -3261,6 +3261,11 @@ Add uses the current parent and Delete asks for confirmation before removing
 the selected work row. Override `ItemPage.getGridCommands()` to customize
 the actions and `canExecute()` to restrict their availability.
 
+After layout, use `page.getDetailInfo("OrderLines").toolBar()` to add controls
+to one detail, even when it has no standard commands. The toolbar appears
+with its first control and hides when empty. Use `findDetailInfo(name)` for
+optional details. It returns null if the table is absent.
+
 ### Applying field definitions
 
 Pass a `FieldDef` as the last argument to any `ItemBinder` field overload. The binder reads the metadata at binding time. Rebind the field after changing its definition.
