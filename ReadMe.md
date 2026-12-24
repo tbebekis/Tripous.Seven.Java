@@ -2993,6 +2993,8 @@ availability on every selection change, including programmatic changes.
 The helper observes asynchronous failures through `DesktopExceptionHandler`.
 
 Pass a predicate to `addDropDownButton()` to allow or cancel menu opening.
+Hovering over a disabled button in the toolbar shows its tooltip. The
+button stays disabled and keeps its original position and action handler.
 Combo boxes follow an `ObservableList` directly and copy other iterables.
 Use `placeControlBefore(pivot, item)` or `placeControlAfter(pivot, item)`
 to reorder existing items. Switching panels clears the old panel.

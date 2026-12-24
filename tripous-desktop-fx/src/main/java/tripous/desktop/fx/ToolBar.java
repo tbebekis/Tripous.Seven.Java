@@ -17,6 +17,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
+import javafx.beans.InvalidationListener;
 import javafx.beans.value.ChangeListener;
 import javafx.collections.ObservableList;
 import javafx.event.ActionEvent;
@@ -36,6 +37,7 @@ import javafx.scene.control.Tooltip;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.input.ContextMenuEvent;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.text.Text;
 import tripous.CommandDef;
 import tripous.TripousImages;
@@ -43,6 +45,71 @@ import tripous.TripousImages;
 /** Builds and arranges controls in a native JavaFX toolbar on the application thread. */
 public class ToolBar {
     private javafx.scene.control.ToolBar panel;
+    private final EventHandler<MouseEvent> trackTooltip = this::trackDisabledButton;
+    private final InvalidationListener resetTooltip = property -> clearTooltip();
+    private ButtonBase hoveredButton;
+    private Tooltip activeTooltip;
+
+    //  ● Disabled button tooltips
+    /** Tracks the native toolbar without changing the controls or their mouse handling. */
+    private void attachPanel(javafx.scene.control.ToolBar value) {
+        panel = value;
+        if (panel != null) {
+            panel.addEventFilter(MouseEvent.MOUSE_MOVED, trackTooltip);
+            panel.addEventFilter(MouseEvent.MOUSE_EXITED, trackTooltip);
+        }
+    }
+    /** Releases the previous panel and cancels any pending tooltip. */
+    private void detachPanel() {
+        clearTooltip();
+        if (panel != null) {
+            panel.removeEventFilter(MouseEvent.MOUSE_MOVED, trackTooltip);
+            panel.removeEventFilter(MouseEvent.MOUSE_EXITED, trackTooltip);
+        }
+    }
+    /** JavaFX picks the containing layout instead of a disabled button. */
+    private void trackDisabledButton(MouseEvent event) {
+        if (event.getEventType() != MouseEvent.MOUSE_MOVED) {
+            clearTooltip();
+            return;
+        }
+        for (var item : panel.getItems()) {
+            if (item instanceof ButtonBase btn && btn.getParent() == event.getTarget()
+                    && btn.isDisabled() && btn.isVisible() && btn.getTooltip() != null
+                    && btn.contains(btn.sceneToLocal(event.getSceneX(), event.getSceneY()))) {
+                if (hoveredButton != btn) {
+                    clearTooltip();
+                    hoveredButton = btn;
+                    activeTooltip = btn.getTooltip();
+                    btn.disabledProperty().addListener(resetTooltip);
+                    btn.visibleProperty().addListener(resetTooltip);
+                    btn.parentProperty().addListener(resetTooltip);
+                    btn.tooltipProperty().addListener(resetTooltip);
+                    if (panel.getTooltip() != null) {
+                        Tooltip.uninstall(panel, panel.getTooltip());
+                    }
+                    Tooltip.install(panel, activeTooltip);
+                }
+                return;
+            }
+        }
+        clearTooltip();
+    }
+    /** Removes the temporary installation without touching the button's own tooltip. */
+    private void clearTooltip() {
+        if (hoveredButton != null) {
+            hoveredButton.disabledProperty().removeListener(resetTooltip);
+            hoveredButton.visibleProperty().removeListener(resetTooltip);
+            hoveredButton.parentProperty().removeListener(resetTooltip);
+            hoveredButton.tooltipProperty().removeListener(resetTooltip);
+            Tooltip.uninstall(panel, activeTooltip);
+            if (panel.getTooltip() != null) {
+                Tooltip.install(panel, panel.getTooltip());
+            }
+            hoveredButton = null;
+            activeTooltip = null;
+        }
+    }
 
     //  ● Internal helpers
     /** Requires an attached panel before changing its contents. */
@@ -76,7 +143,7 @@ public class ToolBar {
     }
     /** Uses an existing native panel without clearing its items. */
     public ToolBar(javafx.scene.control.ToolBar panel) {
-        this.panel = panel;
+        attachPanel(panel);
     }
 
     //  ● Customization
@@ -120,7 +187,8 @@ public class ToolBar {
     public void setPanel(javafx.scene.control.ToolBar value) {
         if (panel != value) {
             panelChanging();
-            panel = value;
+            detachPanel();
+            attachPanel(value);
             panelChanged();
         }
     }

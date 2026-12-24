@@ -18,11 +18,16 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javafx.collections.FXCollections;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBase;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.ToggleButton;
+import javafx.scene.control.Tooltip;
 import javafx.scene.input.ContextMenuEvent;
+import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
 import javafx.stage.Stage;
+import javafx.util.Duration;
 import org.junit.jupiter.api.Test;
 import tripous.CommandDef;
 import tripous.desktop.fx.ToolBar;
@@ -31,6 +36,86 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Exercises toolbar controls and dispatch with the JavaFX toolkit. */
 class ToolBarTest extends FxTest {
+    //  ● Disabled tooltips
+    /** Reproduces JavaFX picking the button's parent without moving the user's pointer. */
+    private static void hover(ButtonBase btn) {
+        var point = btn.localToScene(btn.getWidth() / 2, btn.getHeight() / 2);
+        var screen = btn.localToScreen(btn.getWidth() / 2, btn.getHeight() / 2);
+        btn.getParent().fireEvent(new MouseEvent(MouseEvent.MOUSE_MOVED, point.getX(), point.getY(),
+                screen.getX(), screen.getY(), MouseButton.NONE, 0, false, false, false, false,
+                false, false, false, false, false, false, null));
+    }
+    /** Checks native tooltip transitions, re-enabling, removal and panel replacement. */
+    @Test
+    void showsDisabledButtonTooltips() throws Exception {
+        var stage = onFx(Stage::new);
+        try {
+            var bar = onFx(() -> {
+                var toolbar = new ToolBar();
+                toolbar.panel().setTooltip(new Tooltip("Tools"));
+                toolbar.addButton("folder.png", "Open");
+                toolbar.addToggleButton(null, "Pin");
+                toolbar.addDropDownButton(null, "Options");
+                for (var btn : toolbar.getButtons()) {
+                    btn.setDisable(true);
+                    btn.getTooltip().setShowDelay(Duration.millis(20));
+                }
+                stage.setScene(new Scene(toolbar.panel(), 420, 70));
+                stage.show();
+                return toolbar;
+            });
+            var buttons = onFx(bar::getButtons);
+            for (var btn : buttons) {
+                onFx(() -> {
+                    hover(btn);
+                    return null;
+                });
+                awaitFx(() -> btn.getTooltip().isShowing(), "Expected disabled button tooltip");
+                onFx(() -> {
+                    assertTrue(btn.isDisabled());
+                    assertFalse(bar.panel().getTooltip().isShowing());
+                    assertEquals(1, buttons.stream().filter(b -> b.getTooltip().isShowing()).count());
+                    return null;
+                });
+            }
+            onFx(() -> {
+                var btn = buttons.getLast();
+                btn.setDisable(false);
+                assertFalse(btn.getTooltip().isShowing());
+                hover(buttons.getFirst());
+                return null;
+            });
+            awaitFx(() -> buttons.getFirst().getTooltip().isShowing(), "Expected Open tooltip");
+            onFx(() -> {
+                bar.panel().getItems().remove(buttons.getFirst());
+                bar.panel().layout();
+                assertFalse(buttons.getFirst().getTooltip().isShowing());
+                hover(buttons.get(1));
+                return null;
+            });
+            awaitFx(() -> buttons.get(1).getTooltip().isShowing(), "Expected Pin tooltip");
+            onFx(() -> {
+                bar.panel().fireEvent(new MouseEvent(MouseEvent.MOUSE_EXITED, 0, 0, 0, 0,
+                        MouseButton.NONE, 0, false, false, false, false, false, false, false, false, false, false, null));
+                assertFalse(buttons.get(1).getTooltip().isShowing());
+                assertEquals("Tools", bar.panel().getTooltip().getText());
+                hover(buttons.get(1));
+                return null;
+            });
+            awaitFx(() -> buttons.get(1).getTooltip().isShowing(), "Expected Pin tooltip after re-entry");
+            onFx(() -> {
+                bar.setPanel(null);
+                assertFalse(buttons.get(1).getTooltip().isShowing());
+                return null;
+            });
+        } finally {
+            onFx(() -> {
+                stage.close();
+                return null;
+            });
+        }
+    }
+
     //  ● Controls
     /** Checks packaged icons, fallback text, initial values and the button subset. */
     @Test
