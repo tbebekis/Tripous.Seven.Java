@@ -3232,6 +3232,12 @@ Before saving, stop if `binder.applyPendingEdits()` returns false. Invalid numbe
 
 Closing an individual binding removes it from the read-only `bindings()` view. Use `clear()` to disconnect all fields for reuse with the same view. Call `close()` when the form closes and create a new binder when switching views. The form retains ownership of the data source.
 
+For an item page, connect a new `UiItemContext` once with `setModule(module)`
+or `bindDataSource(definition, source)`. Its `topTableUiInfo()` lists visible
+one-to-one tables and detail grids separately. Closing the context releases
+the main binder and all binders created by `createOneToOneBinder()`. The
+caller retains the module and its work views.
+
 ### Applying field definitions
 
 Pass a `FieldDef` as the last argument to any `ItemBinder` field overload. The binder reads the metadata at binding time. Rebind the field after changing its definition.
