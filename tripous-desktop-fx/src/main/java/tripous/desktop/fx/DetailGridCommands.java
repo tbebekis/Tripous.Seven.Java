@@ -28,7 +28,8 @@ final class DetailGridCommands implements AutoCloseable {
     private final EventHandler<KeyEvent> keyHandler = this::keyPressed;
     private final Runnable refresh = this::refresh;
     private final ChangeListener<Object> stateChanged = (observable, oldValue, value) -> refresh();
-    private final ChangeListener<Boolean> busyChanged = (observable, wasBusy, busy) -> setBusy(busy);
+    private final ChangeListener<GridCommandContext> busyChanged = (observable, previous, pending) ->
+            setBusy(pending != null && pending.command().actionType() != GridActionType.Delete);
     private final Consumer<MemTable.MasterChangedArgs> masterChanged = args -> followMaster();
     private final DataView dsDetail;
     private DataView dsMaster;
@@ -48,7 +49,7 @@ final class DetailGridCommands implements AutoCloseable {
         }
         refresh();
     }
-    /** Leaves the tab content under JavaFX control and preserves an already disabled grid. */
+    /** Modal deletion blocks dispatch only, so a host disable remains observable after Yes. */
     private void setBusy(boolean busy) {
         var grid = info.grid();
         if (busy && !grid.isDisable() && !grid.disableProperty().isBound()) {
@@ -76,13 +77,13 @@ final class DetailGridCommands implements AutoCloseable {
     /** Blocks repeated dispatch while the host is awaiting confirmation or a remote result. */
     private void execute(DetailGridCommandContext target) {
         var handler = context.gridHandler();
-        if (closed || context.gridBusy().get() || handler == null || !handler.canExecute(target)) {
+        if (closed || context.gridBusy() || handler == null || !handler.canExecute(target)) {
             return;
         }
         try {
             var operation = handler.execute(target);
             if (!operation.toCompletableFuture().isDone()) {
-                context.gridBusy().set(true);
+                context.pendingCommand().set(target);
             }
             operation.whenCompleteAsync((result, failure) -> finish(failure), ItemPage::onFx);
         } catch (RuntimeException failure) {
@@ -91,7 +92,7 @@ final class DetailGridCommands implements AutoCloseable {
     }
     /** Restores all sibling grids and reports asynchronous failures on the application thread. */
     private void finish(Throwable failure) {
-        context.gridBusy().set(false);
+        context.pendingCommand().set(null);
         if (!closed) {
             refresh();
             if (failure != null) {
@@ -105,7 +106,7 @@ final class DetailGridCommands implements AutoCloseable {
     private void refresh() {
         var handler = context.gridHandler();
         if (!closed) {
-            buttons.forEach((target, btn) -> btn.setDisable(context.gridBusy().get()
+            buttons.forEach((target, btn) -> btn.setDisable(context.gridBusy()
                     || handler == null || !handler.canExecute(target)));
         }
     }
@@ -130,7 +131,7 @@ final class DetailGridCommands implements AutoCloseable {
                 buttons.put(target, btn);
             }
         }
-        context.gridBusy().addListener(busyChanged);
+        context.pendingCommand().addListener(busyChanged);
         var grid = info.grid();
         grid.addEventFilter(KeyEvent.KEY_PRESSED, keyHandler);
         grid.editableProperty().addListener(stateChanged);
@@ -162,7 +163,7 @@ final class DetailGridCommands implements AutoCloseable {
             if (dsMaster != null) {
                 dsMaster.removeChangeListener(refresh);
             }
-            context.gridBusy().removeListener(busyChanged);
+            context.pendingCommand().removeListener(busyChanged);
             setBusy(false);
             buttons.values().forEach(btn -> btn.setOnAction(null));
         }

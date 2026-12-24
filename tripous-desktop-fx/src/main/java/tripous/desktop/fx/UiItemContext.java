@@ -14,8 +14,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
-import javafx.beans.property.BooleanProperty;
-import javafx.beans.property.SimpleBooleanProperty;
+import javafx.beans.property.ObjectProperty;
+import javafx.beans.property.SimpleObjectProperty;
 import javafx.scene.Node;
 import tripous.data.DataModule;
 import tripous.data.DataRow;
@@ -44,7 +44,7 @@ public class UiItemContext implements AutoCloseable {
     private ICreateEditor createEditorFunc;
     private int columnCount = 2;
     private IGridHandler gridHandler;
-    private final BooleanProperty gridBusy = new SimpleBooleanProperty();
+    private final ObjectProperty<GridCommandContext> pendingCommand = new SimpleObjectProperty<>();
     private Runnable detachPage;
     private boolean closed;
 
@@ -159,8 +159,12 @@ public class UiItemContext implements AutoCloseable {
         gridHandler = value;
     }
     /** Shares the pending operation across all detail levels of this page. */
-    BooleanProperty gridBusy() {
-        return gridBusy;
+    ObjectProperty<GridCommandContext> pendingCommand() {
+        return pendingCommand;
+    }
+    /** Blocks additional commands and form commits while a detail operation is pending. */
+    boolean gridBusy() {
+        return pendingCommand.get() != null;
     }
     /** Returns the active source for both local and asynchronous detail insertion. */
     IDataModule dataSource() {

@@ -20,6 +20,7 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
@@ -44,6 +45,7 @@ import tripous.data.DataColumn;
 import tripous.data.DataMode;
 import tripous.data.DataModule;
 import tripous.data.DataRow;
+import tripous.data.DataRowState;
 import tripous.data.DataView;
 import tripous.data.FieldDef;
 import tripous.data.LookupItem;
@@ -180,9 +182,24 @@ public class ItemPage extends BorderPane implements IGridHandler, AutoCloseable 
                 && detail.detailInfo().grid() == target.grid() && detail.detailInfo().table() == target.table()
                 && detail.detailInfo().gridBinder() != null && context.gridHandler() == this;
     }
+    /** Checks visibility through the entire parent chain, including tabs and the host page. */
+    private boolean isShowingDetail(TableView<DataRow> grid) {
+        var scene = getScene();
+        if (scene == null || scene != grid.getScene() || scene.getWindow() == null || !scene.getWindow().isShowing()) {
+            return false;
+        }
+        boolean foundPage = false;
+        for (Node node = grid; node != null; node = node.getParent()) {
+            if (!node.isVisible()) {
+                return false;
+            }
+            foundPage |= node == this;
+        }
+        return foundPage;
+    }
     /** Restores keyboard navigation after the work view has applied its filter and sort. */
-    private void selectRow(GridCommandContext target, DataRow row) {
-        if (!isCurrent(target)) {
+    private void selectRow(GridCommandContext target, DataRow row, BooleanSupplier active) {
+        if (!active.getAsBoolean()) {
             return;
         }
         var grid = target.grid();
@@ -190,7 +207,7 @@ public class ItemPage extends BorderPane implements IGridHandler, AutoCloseable 
             grid.scrollTo(row);
         }
         Ui.post(() -> {
-            if (isCurrent(target)) {
+            if (active.getAsBoolean()) {
                 grid.requestFocus();
             }
         });
@@ -274,7 +291,7 @@ public class ItemPage extends BorderPane implements IGridHandler, AutoCloseable 
     }
     /** Validates and posts field and grid drafts, stopping at the first rejection. */
     public boolean applyPendingEdits() {
-        if (!isBindingDone() || context.gridBusy().get()) {
+        if (!isBindingDone() || context.gridBusy()) {
             return false;
         }
         for (var binder : binders()) {
@@ -435,7 +452,8 @@ public class ItemPage extends BorderPane implements IGridHandler, AutoCloseable 
     /** Checks the current parent or selection before allowing a detail action. */
     @Override
     public boolean canExecute(GridCommandContext target) {
-        if (readOnly || !isCurrent(target) || context.gridBusy().get() || isDisabled()
+        if (readOnly || !isCurrent(target) || isDisabled()
+                || (context.gridBusy() && context.pendingCommand().get() != target)
                 || target.grid().isDisabled() || !target.grid().isEditable()
                 || !target.command().isEnabled() || !target.command().isVisible()) {
             return false;
@@ -444,7 +462,7 @@ public class ItemPage extends BorderPane implements IGridHandler, AutoCloseable 
         return switch (target.command().actionType()) {
             case Add -> context.module() != null ? context.module().canAddDetailLine(tbl)
                     : tbl.master() != null && tbl.master().currentRow() != null;
-            case Delete -> tbl.currentRow() != null
+            case Delete -> tbl.currentRow() != null && target.grid().getSelectionModel() != null
                     && target.grid().getSelectionModel().getSelectedItem() == tbl.currentRow();
             default -> true;
         };
@@ -452,7 +470,7 @@ public class ItemPage extends BorderPane implements IGridHandler, AutoCloseable 
     /** Posts the active cell before dispatching a command to its specific operation. */
     @Override
     public CompletionStage<?> execute(GridCommandContext target) {
-        if (!(target instanceof DetailGridCommandContext detail) || !canExecute(target)) {
+        if (context.gridBusy() || !(target instanceof DetailGridCommandContext detail) || !canExecute(target)) {
             return CompletableFuture.completedFuture(null);
         }
         var selected = target.table().currentRow();
@@ -468,34 +486,55 @@ public class ItemPage extends BorderPane implements IGridHandler, AutoCloseable 
     }
     /** Adds through IDataModule so defaults and inherited keys are applied by the source. */
     public CompletionStage<DataRow> executeGridAdd(GridCommandContext target) {
-        if (!canExecute(target) || target.command().actionType() != GridActionType.Add) {
+        if (context.gridBusy() || !canExecute(target) || target.command().actionType() != GridActionType.Add) {
             return CompletableFuture.completedFuture(null);
         }
         var tblMaster = target.table().master();
         var parent = tblMaster.currentRow();
         return context.dataSource().addDetailAsync(target.table()).thenApplyAsync(row -> {
             if (isCurrent(target) && target.table().master() == tblMaster && tblMaster.currentRow() == parent) {
-                selectRow(target, row);
+                selectRow(target, row, () -> isCurrent(target));
             }
             return row;
         }, ItemPage::onFx);
     }
     /** Confirms deletion of the selected work row and keeps the nearest visible row selected. */
     public CompletionStage<Void> executeGridDelete(GridCommandContext target) {
-        if (!canExecute(target) || target.command().actionType() != GridActionType.Delete) {
+        if (context.gridBusy() || !(target instanceof DetailGridCommandContext detail)
+                || target.command().actionType() != GridActionType.Delete || !isCurrent(target) || !canExecute(target)) {
             return CompletableFuture.completedFuture(null);
         }
+        var grid = target.grid();
         var tbl = target.table();
+        var ds = tbl.dataView();
         var row = tbl.currentRow();
-        return MessageBox.yesNo(Texts.L("Delete selected row?"), target.grid()).thenAcceptAsync(yes -> {
-            if (!yes || readOnly || !isCurrent(target) || isDisabled() || !target.grid().isEditable()
-                    || row == null || tbl.currentRow() != row || target.grid().getSelectionModel().getSelectedItem() != row) {
+        var binder = detail.detailInfo().gridBinder();
+        var scene = getScene();
+        var selection = grid.getSelectionModel();
+        if (row == null || selection == null || selection.getSelectedItem() != row || !isShowingDetail(grid)) {
+            return CompletableFuture.completedFuture(null);
+        }
+        var window = scene.getWindow();
+        BooleanSupplier active = () -> isCurrent(target) && getScene() == scene && scene.getWindow() == window
+                && isShowingDetail(grid) && grid.getSelectionModel() == selection
+                && detail.detailInfo().gridBinder() == binder && binder.isBoundTo(grid, ds) && tbl.dataView() == ds;
+        if (!active.getAsBoolean()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        return MessageBox.yesNo(Texts.L("Delete selected row?"), grid).thenAcceptAsync(yes -> {
+            if (!yes || !active.getAsBoolean() || readOnly || grid.isDisabled() || !grid.isEditable()
+                    || !target.command().isEnabled() || !target.command().isVisible() || !canExecute(target)) {
                 return;
             }
-            var ds = tbl.dataView();
-            int index = ds.rows().indexOf(row);
-            if (index >= 0 && tbl.deleteRow(row)) {
-                selectRow(target, ds.count() == 0 ? null : ds.rows().get(Math.min(index, ds.count() - 1)));
+            int index = selection.getSelectedIndex();
+            if (row.state() == DataRowState.Deleted || row.state() == DataRowState.Detached
+                    || tbl.currentRow() != row || selection.getSelectedItem() != row
+                    || index < 0 || !selection.isSelected(index) || index >= ds.count() || ds.rows().get(index) != row
+                    || index >= grid.getItems().size() || grid.getItems().get(index) != row) {
+                return;
+            }
+            if (tbl.deleteRow(row) && active.getAsBoolean()) {
+                selectRow(target, ds.count() == 0 ? null : ds.rows().get(Math.min(index, ds.count() - 1)), active);
             }
         }, ItemPage::onFx);
     }

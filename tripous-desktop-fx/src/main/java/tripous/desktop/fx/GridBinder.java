@@ -49,6 +49,7 @@ public final class GridBinder extends Binding {
     private final Map<String, LookupSource> sources = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private final Locale locale;
     private final GridBinding binding;
+    private final List<DataRow> boundItems;
     private final boolean editable;
     private final boolean initiallyEditable;
     private List<DataColumn<?>> schema;
@@ -311,6 +312,7 @@ public final class GridBinder extends Binding {
             grid.setEditable(true);
         }
         binding = new GridBinding(grid, ds, this);
+        boundItems = grid.getItems();
         if (goToFirst && DS.count() > 0) {
             DS.first();
         }
@@ -378,6 +380,10 @@ public final class GridBinder extends Binding {
     }
 
     //  ● Synchronization
+    /** Checks that the original view and its JavaFX projection are still attached. */
+    boolean isBoundTo(TableView<DataRow> target, DataView view) {
+        return !closed && grid == target && DS == view && grid.getItems() == boundItems;
+    }
     /** Applies the page mode while preserving a grid that was already locked. */
     void setPageReadOnly(boolean value, boolean insertMode) {
         checkOpen();

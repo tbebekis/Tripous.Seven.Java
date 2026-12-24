@@ -17,6 +17,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import javafx.collections.FXCollections;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.TableView;
@@ -39,6 +40,7 @@ import tripous.data.IDataModule;
 import tripous.data.ModuleDef;
 import tripous.data.SqlStore;
 import tripous.desktop.fx.GridCommand;
+import tripous.desktop.fx.GridCommandContext;
 import tripous.desktop.fx.ItemPage;
 import tripous.desktop.fx.MessageBox;
 
@@ -104,9 +106,12 @@ class DetailGridCommandsTest extends FxTest {
     @Test
     void editsNestedRows() throws Exception {
         onFx(() -> {
+            var stage = new Stage();
             try (var module = def.create(); var page = new ItemPage()) {
                 page.context().setModule(module);
                 page.bind();
+                stage.setScene(new Scene(page, 850, 810));
+                stage.show();
                 var details = page.context().topTableUiInfo().detailList();
                 var gridAddress = details.getFirst().grid();
                 var gridPhone = details.getLast().grid();
@@ -150,6 +155,8 @@ class DetailGridCommandsTest extends FxTest {
                 btnAdd.fire();
                 press(gridAddress, KeyCode.INSERT);
                 assertEquals(0, tblAddress.rowCount());
+            } finally {
+                stage.close();
             }
             return null;
         });
@@ -189,10 +196,13 @@ class DetailGridCommandsTest extends FxTest {
     @Test
     void ignoresStaleConfirmation() throws Exception {
         onFx(() -> {
+            var stage = new Stage();
             try (var module = def.create(); var page = new ItemPage()) {
                 module.insert();
                 page.context().setModule(module);
                 page.bind();
+                stage.setScene(new Scene(page, 850, 810));
+                stage.show();
                 var grid = page.context().topTableUiInfo().detailList().getFirst().grid();
                 var tbl = module.getTable("Address");
                 press(grid, KeyCode.INSERT);
@@ -210,6 +220,144 @@ class DetailGridCommandsTest extends FxTest {
                 page.context().close();
                 answer("Yes");
                 assertEquals(2, tbl.rowCount());
+            } finally {
+                stage.close();
+            }
+            return null;
+        });
+    }
+    /** Rechecks the host veto and the actual grid state after a modal confirmation. */
+    @Test
+    void rechecksDeletePermission() throws Exception {
+        onFx(() -> {
+            var stage = new Stage();
+            try (var module = def.create(); var page = new ItemPage() {
+                private boolean allowed = true;
+
+                /** Simulates an application permission that changes while the question is open. */
+                @Override
+                public boolean canExecute(GridCommandContext target) {
+                    return allowed && super.canExecute(target);
+                }
+            }) {
+                module.insert();
+                page.context().setModule(module);
+                page.bind();
+                stage.setScene(new Scene(page, 850, 810));
+                stage.show();
+                var grid = page.getDetailInfo("Address").grid();
+                var tbl = module.getTable("Address");
+                press(grid, KeyCode.INSERT);
+                var row = tbl.currentRow();
+                press(grid, KeyCode.DELETE);
+                page.allowed = false;
+                assertTrue(button(grid, "Delete").isDisabled());
+                press(grid, KeyCode.INSERT);
+                assertEquals(1, tbl.rowCount());
+                answer("Yes");
+                assertSame(row, tbl.currentRow());
+                page.allowed = true;
+                press(grid, KeyCode.DELETE);
+                grid.setDisable(true);
+                answer("Yes");
+                assertTrue(grid.isDisable());
+                assertSame(row, tbl.currentRow());
+                grid.setDisable(false);
+                press(grid, KeyCode.DELETE);
+                page.setDisable(true);
+                answer("Yes");
+                assertSame(row, tbl.currentRow());
+                page.setDisable(false);
+                press(grid, KeyCode.DELETE);
+                page.setReadOnly(true);
+                answer("Yes");
+                assertSame(row, tbl.currentRow());
+                page.setReadOnly(false);
+                press(grid, KeyCode.DELETE);
+                grid.getParent().setVisible(false);
+                answer("Yes");
+                assertSame(row, tbl.currentRow());
+                grid.getParent().setVisible(true);
+                press(grid, KeyCode.DELETE);
+                page.setCenter(null);
+                answer("Yes");
+                assertSame(row, tbl.currentRow());
+            } finally {
+                stage.close();
+            }
+            return null;
+        });
+    }
+    /** Replacing the list invalidates confirmation even when the new list selects the same row. */
+    @Test
+    void rejectsReboundGrid() throws Exception {
+        onFx(() -> {
+            var stage = new Stage();
+            try (var module = def.create(); var page = new ItemPage()) {
+                module.insert();
+                page.context().setModule(module);
+                page.bind();
+                stage.setScene(new Scene(page, 850, 810));
+                stage.show();
+                var grid = page.getDetailInfo("Address").grid();
+                var tbl = module.getTable("Address");
+                press(grid, KeyCode.INSERT);
+                var row = tbl.currentRow();
+                press(grid, KeyCode.DELETE);
+                grid.setItems(FXCollections.observableArrayList(row));
+                grid.getSelectionModel().clearAndSelect(0);
+                assertSame(row, grid.getSelectionModel().getSelectedItem());
+                assertSame(row, tbl.currentRow());
+                answer("Yes");
+                assertSame(row, tbl.currentRow());
+            } finally {
+                stage.close();
+            }
+            return null;
+        });
+    }
+    /** A filter can remove the original row while another row takes its index. */
+    @Test
+    void checksVisibilityAndSelectsSuccessor() throws Exception {
+        onFx(() -> {
+            var stage = new Stage();
+            try (var module = def.create(); var page = new ItemPage()) {
+                module.insert();
+                page.context().setModule(module);
+                page.bind();
+                stage.setScene(new Scene(page, 850, 810));
+                stage.show();
+                var grid = page.getDetailInfo("Address").grid();
+                var tbl = module.getTable("Address");
+                for (int i = 1; i <= 3; i++) {
+                    press(grid, KeyCode.INSERT);
+                    tbl.currentRow().set("Qty", i);
+                }
+                var middle = grid.getItems().get(1);
+                var last = grid.getItems().getLast();
+                tbl.trySetCurrentRow(middle);
+                press(grid, KeyCode.DELETE);
+                grid.getSelectionModel().clearSelection();
+                answer("Yes");
+                assertEquals(3, tbl.rowCount());
+                grid.getSelectionModel().clearAndSelect(1);
+                press(grid, KeyCode.DELETE);
+                tbl.dataView().setRowFilter("Qty <> 2");
+                answer("Yes");
+                assertEquals(3, tbl.rowCount());
+                tbl.dataView().setRowFilter("");
+                tbl.trySetCurrentRow(middle);
+                press(grid, KeyCode.DELETE);
+                answer("Yes");
+                assertEquals(2, tbl.rowCount());
+                assertSame(last, tbl.currentRow());
+                assertSame(last, grid.getSelectionModel().getSelectedItem());
+                press(grid, KeyCode.DELETE);
+                tbl.deleteRow(last);
+                answer("Yes");
+                assertEquals(1, tbl.rowCount());
+            } finally {
+                stage.close();
             }
             return null;
         });
