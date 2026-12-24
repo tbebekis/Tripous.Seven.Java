@@ -11,25 +11,34 @@ package tripous.desktop.fx;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 
+import javafx.application.Platform;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.DatePicker;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyCodeCombination;
+import javafx.scene.input.KeyCombination;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import tripous.Strings;
+import tripous.Texts;
 import tripous.data.DataColumn;
+import tripous.data.DataRow;
 import tripous.data.FieldDef;
 import tripous.data.LookupItem;
 
 /** Hosts an item layout and supplies its overridable editor factory. */
-public class ItemPage extends BorderPane implements AutoCloseable {
+public class ItemPage extends BorderPane implements IGridHandler, AutoCloseable {
     private final UiItemContext context = new UiItemContext();
 
     //  ● Editor helpers
@@ -69,9 +78,41 @@ public class ItemPage extends BorderPane implements AutoCloseable {
         };
     }
 
+    //  ● Grid helpers
+    /** Runs local completions immediately and marshals remote completions to JavaFX. */
+    static void onFx(Runnable action) {
+        if (Platform.isFxApplicationThread()) {
+            action.run();
+        } else {
+            Platform.runLater(action);
+        }
+    }
+    /** Rejects commands retained after the page or the originating grid was replaced. */
+    private boolean isCurrent(GridCommandContext target) {
+        return target instanceof DetailGridCommandContext detail && detail.itemContext() == context
+                && detail.detailInfo().grid() == target.grid() && detail.detailInfo().table() == target.table()
+                && detail.detailInfo().gridBinder() != null && context.gridHandler() == this;
+    }
+    /** Restores keyboard navigation after the work view has applied its filter and sort. */
+    private void selectRow(GridCommandContext target, DataRow row) {
+        if (!isCurrent(target)) {
+            return;
+        }
+        var grid = target.grid();
+        if (row != null && target.table().dataView().rows().contains(row) && target.table().trySetCurrentRow(row)) {
+            grid.scrollTo(row);
+        }
+        Ui.post(() -> {
+            if (isCurrent(target)) {
+                grid.requestFocus();
+            }
+        });
+    }
+
     //  ● Construction
     /** Connects the layout callback without opening a data source. */
     public ItemPage() {
+        context.setGridHandler(this);
         context.setCreateEditorFunc(this::createEditor);
     }
 
@@ -113,6 +154,84 @@ public class ItemPage extends BorderPane implements AutoCloseable {
         }
         editor.setMaxWidth(Double.MAX_VALUE);
         return editor;
+    }
+
+    //  ● Grid commands
+    /** Supplies the standard detail actions in toolbar order. */
+    @Override
+    public List<GridCommand> getGridCommands() {
+        return List.of(
+                new GridCommand(GridActionType.Add, "Add", Texts.L("Add"), Texts.L("Add row (Shift+Insert)"),
+                        "table_add.png", new KeyCodeCombination(KeyCode.INSERT, KeyCombination.SHIFT_DOWN)),
+                new GridCommand(GridActionType.Delete, "Delete", Texts.L("Delete"), Texts.L("Delete row (Shift+Delete)"),
+                        "table_delete.png", new KeyCodeCombination(KeyCode.DELETE, KeyCombination.SHIFT_DOWN)));
+    }
+    /** Checks the current parent or selection before allowing a detail action. */
+    @Override
+    public boolean canExecute(GridCommandContext target) {
+        if (!isCurrent(target) || context.gridBusy().get() || isDisabled()
+                || target.grid().isDisabled() || !target.grid().isEditable()
+                || !target.command().isEnabled() || !target.command().isVisible()) {
+            return false;
+        }
+        var tbl = target.table();
+        return switch (target.command().actionType()) {
+            case Add -> context.module() != null ? context.module().canAddDetailLine(tbl)
+                    : tbl.master() != null && tbl.master().currentRow() != null;
+            case Delete -> tbl.currentRow() != null
+                    && target.grid().getSelectionModel().getSelectedItem() == tbl.currentRow();
+            default -> true;
+        };
+    }
+    /** Posts the active cell before dispatching a command to its specific operation. */
+    @Override
+    public CompletionStage<?> execute(GridCommandContext target) {
+        if (!(target instanceof DetailGridCommandContext detail) || !canExecute(target)) {
+            return CompletableFuture.completedFuture(null);
+        }
+        var selected = target.table().currentRow();
+        if (!detail.detailInfo().gridBinder().applyPendingEdits()
+                || (target.command().actionType() == GridActionType.Delete && selected != target.table().currentRow())) {
+            return CompletableFuture.completedFuture(null);
+        }
+        return switch (target.command().actionType()) {
+            case Add -> executeGridAdd(target);
+            case Delete -> executeGridDelete(target);
+            default -> CompletableFuture.completedFuture(null);
+        };
+    }
+    /** Adds through IDataModule so defaults and inherited keys are applied by the source. */
+    public CompletionStage<DataRow> executeGridAdd(GridCommandContext target) {
+        if (!canExecute(target) || target.command().actionType() != GridActionType.Add) {
+            return CompletableFuture.completedFuture(null);
+        }
+        var tblMaster = target.table().master();
+        var parent = tblMaster.currentRow();
+        return context.dataSource().addDetailAsync(target.table()).thenApplyAsync(row -> {
+            if (isCurrent(target) && target.table().master() == tblMaster && tblMaster.currentRow() == parent) {
+                selectRow(target, row);
+            }
+            return row;
+        }, ItemPage::onFx);
+    }
+    /** Confirms deletion of the selected work row and keeps the nearest visible row selected. */
+    public CompletionStage<Void> executeGridDelete(GridCommandContext target) {
+        if (!canExecute(target) || target.command().actionType() != GridActionType.Delete) {
+            return CompletableFuture.completedFuture(null);
+        }
+        var tbl = target.table();
+        var row = tbl.currentRow();
+        return MessageBox.yesNo(Texts.L("Delete selected row?"), target.grid()).thenAcceptAsync(yes -> {
+            if (!yes || !isCurrent(target) || isDisabled() || !target.grid().isEditable()
+                    || row == null || tbl.currentRow() != row || target.grid().getSelectionModel().getSelectedItem() != row) {
+                return;
+            }
+            var ds = tbl.dataView();
+            int index = ds.rows().indexOf(row);
+            if (index >= 0 && tbl.deleteRow(row)) {
+                selectRow(target, ds.count() == 0 ? null : ds.rows().get(Math.min(index, ds.count() - 1)));
+            }
+        }, ItemPage::onFx);
     }
 
     //  ● Lifetime

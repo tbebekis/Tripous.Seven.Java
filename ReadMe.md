@@ -3255,6 +3255,12 @@ Each detail grid edits its table's existing work view. The generated columns
 follow field declaration order and omit the master link, hidden fields,
 memos and images. The item context releases the grid bindings on close.
 
+Each generated detail section places a compact toolbar above its table.
+The buttons and Shift+Insert / Shift+Delete share the page's grid commands.
+Add uses the current parent and Delete asks for confirmation before removing
+the selected work row. Override `ItemPage.getGridCommands()` to customize
+the actions and `canExecute()` to restrict their availability.
+
 ### Applying field definitions
 
 Pass a `FieldDef` as the last argument to any `ItemBinder` field overload. The binder reads the metadata at binding time. Rebind the field after changing its definition.

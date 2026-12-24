@@ -1,0 +1,325 @@
+/*
+ * Tripous.Seven
+ * Copyright (c) 2026 Theodoros Bebekis
+ *
+ * SPDX-License-Identifier: MIT
+ * See LICENSE for details.
+ */
+
+package tripous.tests.fx;
+
+import java.lang.reflect.Proxy;
+import java.nio.file.Path;
+import java.sql.SQLException;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import javafx.scene.Scene;
+import javafx.scene.control.Button;
+import javafx.scene.control.TableView;
+import javafx.scene.control.TextField;
+import javafx.scene.control.ToolBar;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.layout.BorderPane;
+import javafx.stage.Stage;
+import javafx.stage.Window;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import tripous.data.DataRow;
+import tripous.data.Db;
+import tripous.data.DbConnectionInfo;
+import tripous.data.DbSchemas;
+import tripous.data.IDataModule;
+import tripous.data.ModuleDef;
+import tripous.data.SqlStore;
+import tripous.desktop.fx.GridCommand;
+import tripous.desktop.fx.ItemPage;
+import tripous.desktop.fx.MessageBox;
+import tripous.desktop.fx.UiItemPage;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Exercises detail actions through JavaFX buttons, shortcuts and modal confirmation. */
+class DetailGridCommandsTest extends FxTest {
+    private final DbConnectionInfo connection = new DbConnectionInfo();
+    private final ModuleDef def = new ModuleDef();
+
+    //  ● Fixtures
+    /** Defines a local module with two levels of detail. */
+    @BeforeEach
+    void prepare(@TempDir Path directory) throws SQLException {
+        connection.setName("GridActions." + UUID.randomUUID());
+        connection.setConnectionString("Database=" + directory.resolve("commands.db"));
+        Db.connections().add(connection);
+        var store = new SqlStore(connection);
+        store.execSql("create table Customer(Id text primary key, Name text)");
+        store.execSql("create table Address(Id text primary key, CustomerId text, Qty integer)");
+        store.execSql("create table Phone(Id text primary key, AddressId text, Number text)");
+        def.setName("Customers");
+        def.setConnectionName(connection.name());
+        def.table().setName("Customer");
+        def.table().addStringId();
+        def.table().addString("Name");
+        var address = def.table().addDetail("Address", "Id", "CustomerId");
+        address.addStringId();
+        address.addString("CustomerId", 40);
+        address.addInteger("Qty");
+        var phone = address.addDetail("Phone", "Id", "AddressId");
+        phone.addStringId();
+        phone.addString("AddressId", 40);
+        phone.addString("Number");
+    }
+    /** Releases only this test's connection and schema. */
+    @AfterEach
+    void restore() {
+        Db.connections().remove(connection.name());
+        DbSchemas.remove(connection.name());
+    }
+    /** Returns the requested action from the toolbar beside the specified grid. */
+    private static Button button(TableView<DataRow> grid, String name) {
+        var panel = (BorderPane) grid.getParent();
+        var bar = (ToolBar) panel.getTop();
+        return bar.getItems().stream().filter(item -> name.equals(item.getId()))
+                .map(Button.class::cast).findFirst().orElseThrow();
+    }
+    /** Sends a command through the actual key filters. */
+    private static void press(TableView<DataRow> grid, KeyCode key) {
+        grid.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", key, true, false, false, false));
+    }
+    /** Answers the one currently visible Tripous dialog. */
+    private static void answer(String caption) {
+        var dialog = Window.getWindows().stream().filter(MessageBox.class::isInstance)
+                .map(MessageBox.class::cast).findFirst().orElseThrow();
+        dialog.getScene().getRoot().lookupAll(".button").stream().map(Button.class::cast)
+                .filter(btn -> caption.equals(btn.getText())).findFirst().orElseThrow().fire();
+    }
+    /** Builds a real form around the module's current work views. */
+    private static void layout(ItemPage page) throws SQLException {
+        page.context().setParentControl(page);
+        UiItemPage.createTabbedTopLayout(page.context());
+    }
+
+    //  ● Local actions
+    /** Checks parent availability, inherited keys, independent toolbars and selection after removal. */
+    @Test
+    void editsNestedRows() throws Exception {
+        onFx(() -> {
+            try (var module = def.create(); var page = new ItemPage()) {
+                page.context().setModule(module);
+                layout(page);
+                var details = page.context().topTableUiInfo().detailList();
+                var gridAddress = details.getFirst().grid();
+                var gridPhone = details.getLast().grid();
+                var btnAdd = button(gridAddress, "Add");
+                var btnDelete = button(gridAddress, "Delete");
+                assertNotNull(btnAdd.getGraphic());
+                assertNotNull(btnDelete.getGraphic());
+                assertTrue(btnAdd.isDisabled());
+                assertTrue(btnDelete.isDisabled());
+                module.insert();
+                assertFalse(btnAdd.isDisabled());
+                assertTrue(button(gridPhone, "Add").isDisabled());
+                btnAdd.fire();
+                var tblAddress = module.getTable("Address");
+                var first = tblAddress.currentRow();
+                assertEquals(module.id(), first.get("CustomerId"));
+                assertSame(first, gridAddress.getSelectionModel().getSelectedItem());
+                assertFalse(button(gridPhone, "Add").isDisabled());
+                press(gridPhone, KeyCode.INSERT);
+                assertEquals(first.get("Id"), module.getTable("Phone").currentRow().get("AddressId"));
+                press(gridAddress, KeyCode.INSERT);
+                assertEquals(2, tblAddress.rowCount());
+                assertTrue(gridPhone.getItems().isEmpty());
+                press(gridAddress, KeyCode.DELETE);
+                answer("No");
+                assertEquals(2, tblAddress.rowCount());
+                btnDelete.fire();
+                answer("Yes");
+                assertEquals(1, tblAddress.rowCount());
+                assertSame(first, tblAddress.currentRow());
+                assertSame(first, gridAddress.getSelectionModel().getSelectedItem());
+                press(gridPhone, KeyCode.DELETE);
+                answer("Yes");
+                assertTrue(button(gridPhone, "Delete").isDisabled());
+                press(gridAddress, KeyCode.DELETE);
+                answer("Yes");
+                assertNull(tblAddress.currentRow());
+                assertTrue(btnDelete.isDisabled());
+                assertTrue(button(gridPhone, "Add").isDisabled());
+                page.context().close();
+                btnAdd.fire();
+                press(gridAddress, KeyCode.INSERT);
+                assertEquals(0, tblAddress.rowCount());
+            }
+            return null;
+        });
+    }
+    /** Invalid drafts veto insertion. Valid drafts are posted before the next row is added. */
+    @Test
+    void validatesBeforeAdd() throws Exception {
+        onFx(() -> {
+            var stage = new Stage();
+            try (var module = def.create(); var page = new ItemPage()) {
+                module.insert();
+                page.context().setModule(module);
+                layout(page);
+                stage.setScene(new Scene(page, 850, 810));
+                stage.show();
+                var grid = page.context().topTableUiInfo().detailList().getFirst().grid();
+                button(grid, "Add").fire();
+                var original = grid.getItems().getFirst();
+                var column = grid.getColumns().stream().filter(col -> col.getId().equals("Qty")).findFirst().orElseThrow();
+                var edt = EditableGridTest.editor(grid, grid.getVisibleLeafIndex(column), TextField.class);
+                edt.setText("bad");
+                press(grid, KeyCode.INSERT);
+                assertEquals(1, grid.getItems().size());
+                assertEquals("bad", edt.getText());
+                edt.setText("42");
+                button(grid, "Add").fire();
+                assertEquals(42, original.get("Qty"));
+                assertEquals(2, grid.getItems().size());
+            } finally {
+                stage.close();
+            }
+            return null;
+        });
+    }
+    /** A later Yes cannot delete a different selection or modify a closed page. */
+    @Test
+    void ignoresStaleConfirmation() throws Exception {
+        onFx(() -> {
+            try (var module = def.create(); var page = new ItemPage()) {
+                module.insert();
+                page.context().setModule(module);
+                layout(page);
+                var grid = page.context().topTableUiInfo().detailList().getFirst().grid();
+                var tbl = module.getTable("Address");
+                press(grid, KeyCode.INSERT);
+                press(grid, KeyCode.INSERT);
+                press(grid, KeyCode.DELETE);
+                tbl.dataView().first();
+                answer("Yes");
+                assertEquals(2, tbl.rowCount());
+                press(grid, KeyCode.DELETE);
+                grid.setEditable(false);
+                answer("Yes");
+                assertEquals(2, tbl.rowCount());
+                grid.setEditable(true);
+                press(grid, KeyCode.DELETE);
+                page.context().close();
+                answer("Yes");
+                assertEquals(2, tbl.rowCount());
+            }
+            return null;
+        });
+    }
+    /** A host may omit all commands. Read-only grids reject buttons and shortcuts alike. */
+    @Test
+    void respectsHostPolicy() throws Exception {
+        onFx(() -> {
+            try (var module = def.create(); var page = new ItemPage();
+                 var custom = new ItemPage() {
+                     /** Suppresses toolbar actions. */
+                     @Override
+                     public List<GridCommand> getGridCommands() {
+                         return List.of();
+                     }
+                 }) {
+                module.insert();
+                page.context().setModule(module);
+                layout(page);
+                var grid = page.context().topTableUiInfo().detailList().getFirst().grid();
+                grid.setEditable(false);
+                assertTrue(button(grid, "Add").isDisabled());
+                press(grid, KeyCode.INSERT);
+                assertTrue(grid.getItems().isEmpty());
+                custom.context().setModule(module);
+                layout(custom);
+                var other = custom.context().topTableUiInfo().detailList().getFirst().grid();
+                assertNull(((BorderPane) other.getParent()).getTop());
+                press(other, KeyCode.INSERT);
+                assertTrue(other.getItems().isEmpty());
+            }
+            return null;
+        });
+    }
+
+    //  ● Asynchronous actions
+    /** A failed source reports its error and allows a second attempt. */
+    @Test
+    void recoversFromFailedAdd() throws Exception {
+        onFx(() -> {
+            try (var module = def.create(); var page = new ItemPage()) {
+                module.insert();
+                var attempts = new AtomicInteger();
+                var source = (IDataModule) Proxy.newProxyInstance(IDataModule.class.getClassLoader(),
+                        new Class<?>[]{IDataModule.class}, (proxy, method, args) -> {
+                            if (method.getName().equals("addDetailAsync") && attempts.incrementAndGet() == 1) {
+                                return CompletableFuture.failedFuture(new IllegalStateException("Insertion failed"));
+                            }
+                            return method.invoke(module, args);
+                        });
+                page.context().bindDataSource(def, source);
+                layout(page);
+                var grid = page.context().topTableUiInfo().detailList().getFirst().grid();
+                button(grid, "Add").fire();
+                answer("Close");
+                assertFalse(grid.isDisabled());
+                assertTrue(grid.getItems().isEmpty());
+                button(grid, "Add").fire();
+                assertEquals(1, grid.getItems().size());
+                assertEquals(2, attempts.get());
+            }
+            return null;
+        });
+    }
+    /** Blocks repeated dispatch until an asynchronous source completes on a worker thread. */
+    @Test
+    void awaitsRemoteAdd() throws Exception {
+        var pending = new CompletableFuture<DataRow>();
+        var attempts = new AtomicInteger();
+        try (var module = def.create()) {
+            module.insert();
+            var source = (IDataModule) Proxy.newProxyInstance(IDataModule.class.getClassLoader(),
+                    new Class<?>[]{IDataModule.class}, (proxy, method, args) -> {
+                        if (method.getName().equals("addDetailAsync")) {
+                            attempts.incrementAndGet();
+                            return pending;
+                        }
+                        return method.invoke(module, args);
+                    });
+            var page = onFx(() -> {
+                var item = new ItemPage();
+                item.context().bindDataSource(def, source);
+                layout(item);
+                var grid = item.context().topTableUiInfo().detailList().getFirst().grid();
+                press(grid, KeyCode.INSERT);
+                press(grid, KeyCode.INSERT);
+                assertTrue(grid.isDisabled());
+                assertEquals(1, attempts.get());
+                return item;
+            });
+            try {
+                var row = onFx(() -> module.getTable("Address").addNewRow());
+                pending.complete(row);
+                awaitFx(() -> !page.context().topTableUiInfo().detailList().getFirst().grid().isDisabled(),
+                        "Waiting for asynchronous row selection");
+                onFx(() -> {
+                    var grid = page.context().topTableUiInfo().detailList().getFirst().grid();
+                    assertSame(row, grid.getSelectionModel().getSelectedItem());
+                    return null;
+                });
+            } finally {
+                onFx(() -> {
+                    page.close();
+                    return null;
+                });
+            }
+        }
+    }
+}

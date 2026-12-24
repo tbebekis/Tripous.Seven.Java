@@ -20,6 +20,7 @@ public class UiDetailTableInfo {
     private TableDef parentTableDef;
     private TableView<DataRow> grid;
     private GridBinder gridBinder;
+    private DetailGridCommands commands;
 
     //  ● Construction
     /** Creates an empty entry for UiItemInfo to populate. */
@@ -58,6 +59,10 @@ public class UiDetailTableInfo {
     /** Replacing a generated grid detaches its view without closing the work table. */
     public void setGrid(TableView<DataRow> value) {
         if (grid != value) {
+            if (commands != null) {
+                commands.close();
+                commands = null;
+            }
             if (gridBinder != null) {
                 gridBinder.close();
                 gridBinder = null;
@@ -68,6 +73,10 @@ public class UiDetailTableInfo {
     /** Returns the generated grid binding, or null before layout or after disposal. */
     public GridBinder gridBinder() {
         return gridBinder;
+    }
+    /** Retains toolbar and shortcut subscriptions for the current grid. */
+    void attachCommands(DetailGridCommands value) {
+        commands = value;
     }
     /** Publishes a fully initialized grid together with its binding. */
     void attachGrid(TableView<DataRow> value, GridBinder binder) {

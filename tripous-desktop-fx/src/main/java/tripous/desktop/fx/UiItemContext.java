@@ -14,6 +14,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
+import javafx.beans.property.BooleanProperty;
+import javafx.beans.property.SimpleBooleanProperty;
 import javafx.scene.Node;
 import tripous.data.DataModule;
 import tripous.data.DataRow;
@@ -41,6 +43,8 @@ public class UiItemContext implements AutoCloseable {
     private Node parentControl;
     private ICreateEditor createEditorFunc;
     private int columnCount = 2;
+    private IGridHandler gridHandler;
+    private final BooleanProperty gridBusy = new SimpleBooleanProperty();
     private boolean closed;
 
     //  ● State
@@ -144,6 +148,25 @@ public class UiItemContext implements AutoCloseable {
         createEditorFunc = value;
     }
 
+    //  ● Grid commands
+    /** Returns the handler used when generating detail toolbars. */
+    public IGridHandler gridHandler() {
+        return gridHandler;
+    }
+    /** Supplies the handler before the detail layout is built. */
+    public void setGridHandler(IGridHandler value) {
+        gridHandler = value;
+    }
+    /** Shares the pending operation across all detail levels of this page. */
+    BooleanProperty gridBusy() {
+        return gridBusy;
+    }
+    /** Returns the active source for both local and asynchronous detail insertion. */
+    IDataModule dataSource() {
+        checkBound();
+        return source;
+    }
+
     //  ● Lifetime
     /** Detaches generated grids in reverse order, keeping the underlying work views open. */
     void releaseDetailGrids() {
@@ -160,6 +183,7 @@ public class UiItemContext implements AutoCloseable {
             return;
         }
         closed = true;
+        gridHandler = null;
         source = null;
         module = null;
         moduleDef = null;

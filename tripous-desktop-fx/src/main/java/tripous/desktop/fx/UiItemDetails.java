@@ -74,6 +74,9 @@ public final class UiItemDetails {
     private static Region createBranch(UiItemContext context, UiDetailTableInfo info, boolean firstLevel) {
         var descendants = children(context, info.tableDef());
         var panel = createDetail(info, firstLevel && descendants.isEmpty());
+        if (context.gridHandler() != null) {
+            info.attachCommands(new DetailGridCommands(context, info, panel));
+        }
         if (descendants.isEmpty()) {
             return panel;
         }
