@@ -86,6 +86,9 @@ public class UiItemContext implements AutoCloseable {
         moduleDef = definition;
         source = dataSource;
         topTableUiInfo = root;
+        for (var info : root.detailList()) {
+            info.setReferenceServices(finder, detailReferences());
+        }
     }
     /** Returns the table's existing work view, including its current position. */
     public DataView getRowProvider(TableDef definition) {
@@ -213,6 +216,11 @@ public class UiItemContext implements AutoCloseable {
         module = null;
         moduleDef = null;
         releaseDetailGrids();
+        if (topTableUiInfo != null) {
+            for (var info : topTableUiInfo.detailList()) {
+                info.setReferenceServices(StaticRegistryItemFinder.INSTANCE, null);
+            }
+        }
         topTableUiInfo = null;
         parentControl = null;
         createEditorFunc = null;

@@ -24,6 +24,7 @@ import tripous.data.LocatorMapper;
 /** Binds a locator to one reference key and the display columns of its work row. */
 final class LocatorBinding<T> extends FieldBinding<T> {
     private final LocatorBox box;
+    private final boolean ownsSearch;
     private final DataView DS;
     private final DataColumn<T> col;
     private final LocatorMapper mapper = new LocatorMapper();
@@ -61,8 +62,10 @@ final class LocatorBinding<T> extends FieldBinding<T> {
 
     //  ● Construction
     /** Resolves the display plan once and borrows the binder's view. */
-    LocatorBinding(LocatorBox box, DataView ds, DataColumn<T> col, FieldDef field, LocatorDef definition) {
+    LocatorBinding(LocatorBox box, DataView ds, DataColumn<T> col, FieldDef field, LocatorDef definition,
+                   IDetailReferenceSource provider) {
         super(box, ds, col);
+        ownsSearch = provider != null;
         this.box = box;
         this.DS = ds;
         this.col = col;
@@ -76,6 +79,9 @@ final class LocatorBinding<T> extends FieldBinding<T> {
         box.setContextRowProvider(ds);
         initialize();
         box.addRowSelectedListener(selected);
+        if (ownsSearch) {
+            box.setRemoteSearchAsync(request -> provider.searchLocatorAsync(field, request));
+        }
     }
 
     //  ● Reference menu
@@ -83,7 +89,7 @@ final class LocatorBinding<T> extends FieldBinding<T> {
     @Override
     ReferenceContextMenu.Target referenceTarget() {
         return new ReferenceContextMenu.Target(this, box.menuButton(), field(), col, DS, box.locatorDef(), null,
-                () -> canWrite() && !box.isReadOnly() && box.contextRowProvider() == DS, command -> select(null), this::refresh);
+                () -> canWrite() && !box.isReadOnly() && box.contextRowProvider() == DS, command -> select(null), null);
     }
 
     //  ● Display
@@ -117,6 +123,9 @@ final class LocatorBinding<T> extends FieldBinding<T> {
     void detachControl() {
         box.removeRowSelectedListener(selected);
         if (box.contextRowProvider() == DS) {
+            if (ownsSearch) {
+                box.setRemoteSearchAsync(null);
+            }
             box.setContextRowProvider(null);
         }
     }

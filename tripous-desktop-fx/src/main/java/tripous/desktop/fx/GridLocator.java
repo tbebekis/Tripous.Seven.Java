@@ -17,7 +17,7 @@ import tripous.data.LocatorMapper;
 
 /** Describes a projected locator column and the reference shared by its sibling columns. */
 record GridLocator(FieldDef reference, FieldDef target, LocatorDef definition, String sourceField,
-                   LocatorMapPlan displayPlan) {
+                   LocatorMapPlan displayPlan, IDetailReferenceSource references) {
     /** Posts the typed key before applying mappings to the same row, even if filtering moves it. */
     void apply(DataRow row, DataColumn<?> colKey, Object key, DataRow source) {
         row.set(colKey.name(), key);

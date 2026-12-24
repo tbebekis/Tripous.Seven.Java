@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -73,6 +74,32 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
         if (!field.isReadOnly() && !field.isReadOnlyUI()) {
             createReferenceContextMenu().initialize(this, binding);
         }
+    }
+    /** Checks the original editor and its owner after an asynchronous reload. */
+    private boolean acceptsReload(ReferenceMenuCommandContext command, IDetailReferenceSource provider) {
+        if (!isBindingDone() || context.detailReferences() != provider || !command.isCurrent()
+                || !isShowingEditor(command.caller()) || !canExecute(command)) {
+            return false;
+        }
+        var target = command.menu().target();
+        if (target.binding() instanceof GridBinder gridBinder) {
+            return context.topTableUiInfo().detailList().stream().anyMatch(info ->
+                    info.gridBinder() == gridBinder && gridBinder.isBoundTo(info.grid(), target.DS()));
+        }
+        return binders().stream().anyMatch(binder -> binder.dataSource() == target.DS()
+                && binder.bindings().contains(target.binding()));
+    }
+    /** Returns to JavaFX before checking the page or changing choices. */
+    private CompletionStage<Void> reloadRemote(ReferenceMenuCommandContext command, IDetailReferenceSource provider) {
+        return provider.reloadLookupAsync(command.field()).handleAsync((source, failure) -> {
+            if (acceptsReload(command, provider)) {
+                if (failure != null) {
+                    throw new CompletionException(failure);
+                }
+                command.menu().target().refresh().accept(Objects.requireNonNull(source, "Missing reloaded lookup"));
+            }
+            return null;
+        }, Platform::runLater);
     }
 
     //  ● Page lifetime
@@ -192,13 +219,13 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
                 && detail.detailInfo().gridBinder() != null && context.gridHandler() == this;
     }
     /** Checks visibility through the entire parent chain, including tabs and the host page. */
-    private boolean isShowingDetail(TableView<DataRow> grid) {
+    private boolean isShowingEditor(Node editor) {
         var scene = getScene();
-        if (scene == null || scene != grid.getScene() || scene.getWindow() == null || !scene.getWindow().isShowing()) {
+        if (scene == null || scene != editor.getScene() || scene.getWindow() == null || !scene.getWindow().isShowing()) {
             return false;
         }
         boolean foundPage = false;
-        for (Node node = grid; node != null; node = node.getParent()) {
+        for (Node node = editor; node != null; node = node.getParent()) {
             if (!node.isVisible()) {
                 return false;
             }
@@ -356,9 +383,14 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
             switch (command.actionType()) {
                 case Clear -> target.clear().accept(command);
                 case Reload -> {
-                    target.source().reload();
+                    var provider = context.detailReferences();
+                    if (provider != null) {
+                        return reloadRemote(command, provider);
+                    }
+                    var source = target.source().get();
+                    source.reload();
                     if (command.isCurrent()) {
-                        target.refresh().run();
+                        target.refresh().accept(source);
                     }
                 }
                 default -> { }
@@ -409,9 +441,10 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
     protected Node createEditor(FieldDef field, ItemBinder binder) throws SQLException {
         var col = UiFactory.getColumn(field, binder);
         Region editor;
+        var provider = context.detailReferences();
         if (field.isLocator()) {
             var box = new LocatorBox();
-            var locatorBinding = binder.bind(box, field);
+            var locatorBinding = binder.bind(box, field, provider);
             if (field.isReadOnly() || field.isReadOnlyUI()) {
                 box.menuButton().setVisible(false);
                 box.menuButton().setManaged(false);
@@ -421,7 +454,9 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
             editor = box;
         } else if (field.isLookup()) {
             var cbo = new ComboBox<LookupItem>();
-            attachReferenceMenu(field, binder.bindLookup(cbo, col, field));
+            var lookupBinding = provider == null ? binder.bindLookup(cbo, col, field)
+                    : binder.bindLookup(cbo, col, provider.getLookup(field), field);
+            attachReferenceMenu(field, lookupBinding);
             editor = cbo;
         } else if (field.isDateTime() && col.type() == LocalDateTime.class) {
             editor = createDateTimeEditor(field, binder, UiFactory.typed(col, LocalDateTime.class));
@@ -581,12 +616,12 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
         var binder = detail.detailInfo().gridBinder();
         var scene = getScene();
         var selection = grid.getSelectionModel();
-        if (row == null || selection == null || selection.getSelectedItem() != row || !isShowingDetail(grid)) {
+        if (row == null || selection == null || selection.getSelectedItem() != row || !isShowingEditor(grid)) {
             return CompletableFuture.completedFuture(null);
         }
         var window = scene.getWindow();
         BooleanSupplier active = () -> isCurrent(target) && getScene() == scene && scene.getWindow() == window
-                && isShowingDetail(grid) && grid.getSelectionModel() == selection
+                && isShowingEditor(grid) && grid.getSelectionModel() == selection
                 && detail.detailInfo().gridBinder() == binder && binder.isBoundTo(grid, ds) && tbl.dataView() == ds;
         if (!active.getAsBoolean()) {
             return CompletableFuture.completedFuture(null);

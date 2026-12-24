@@ -12,6 +12,7 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import javafx.event.ActionEvent;
 import javafx.event.EventHandler;
@@ -33,8 +34,8 @@ import tripous.data.LookupSource;
 public class ReferenceContextMenu implements AutoCloseable {
     /** Adapts the original binding to the editor lifetime and its own posting rules. */
     record Target(Binding binding, Control caller, FieldDef field, DataColumn<?> col, DataView DS,
-                  LocatorDef locator, LookupSource source, BooleanSupplier writable,
-                  Consumer<ReferenceMenuCommandContext> clear, Runnable refresh) {
+                  LocatorDef locator, Supplier<LookupSource> source, BooleanSupplier writable,
+                  Consumer<ReferenceMenuCommandContext> clear, Consumer<LookupSource> refresh) {
     }
 
     private final ContextMenu menu = new ContextMenu();
@@ -159,7 +160,8 @@ public class ReferenceContextMenu implements AutoCloseable {
     /** Checks the original work row and the current action mask. */
     boolean accepts(ReferenceMenuCommandContext command, Object key) {
         return canOpen() && target.DS().current() == command.row()
-                && Objects.equals(key, command.row().get(target.col()))
+                && command.row().findColumn(target.col().name()) == target.col()
+                && LookupValues.retainsKey(command.row(), target.col(), key)
                 && ReferenceMenuCommandContext.isAllowed(target.locator(), command.actionType())
                 && (command.actionType() != ReferenceMenuActionType.Clear
                     || FieldBinding.allowsNull(target.col(), target.field()));

@@ -3257,7 +3257,11 @@ Use `bindDataSource(definition, source, finder)` to supply an
 binders resolve lookup and locator definitions through that finder.
 The default finder reads `DesktopRegistry` and `DataRegistry`.
 `detailReferences()` returns the source when it implements
-`IDetailReferenceSource`, or null otherwise.
+`IDetailReferenceSource`, or null otherwise. Master, one-to-one and detail
+editors use the provider's preloaded choices per field and delegate locator
+searches to it. Return a loaded lookup source from `reloadLookupAsync()`.
+The page applies it on the JavaFX thread only while the original editor,
+work row, key and edit permissions are still current.
 
 The context's `topTableUiInfo()` lists visible
 one-to-one tables and detail grids separately. Closing the context releases

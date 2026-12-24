@@ -20,6 +20,7 @@ import java.util.function.Supplier;
 import javafx.application.Platform;
 import javafx.beans.value.ChangeListener;
 import javafx.event.EventHandler;
+import javafx.scene.Node;
 import javafx.scene.control.TableRow;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
@@ -94,6 +95,13 @@ final class LocatorSearch implements AutoCloseable {
                 || scene == null || scene.getWindow() == null || !scene.getWindow().isShowing()
                 || query.editor().getScene() != scene || !query.editor().isEditable() || query.editor().isDisabled()) {
             return false;
+        }
+        if (remoteSearch != null) {
+            for (Node node = owner; node != null; node = node.getParent()) {
+                if (!node.isVisible()) {
+                    return false;
+                }
+            }
         }
         try {
             return query.row() == currentRow.get();

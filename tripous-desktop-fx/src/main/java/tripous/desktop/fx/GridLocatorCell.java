@@ -44,6 +44,7 @@ final class GridLocatorCell extends TableCell<DataRow, Object> {
         var column = getTableColumn();
         var position = grid == null ? null : grid.getEditingCell();
         return editingRow != null && isEditing() && !isDisabled() && isEditable() && grid != null
+                && !colKey.readOnly() && !colKey.isComputed() && editingRow.findColumn(colKey.name()) == colKey
                 && grid.isEditable() && column != null && column.isEditable() && column.isVisible()
                 && position != null && position.getTableColumn() == column && position.getRow() == getIndex()
                 && getTableRow() != null && getTableRow().getItem() == editingRow
@@ -174,6 +175,9 @@ final class GridLocatorCell extends TableCell<DataRow, Object> {
         edt.setMaxWidth(Double.MAX_VALUE);
         error = new GridEditorError(this, edt);
         search = new LocatorSearch(this, DS::current, this::active, this::select);
+        if (locator.references() != null) {
+            search.setRemoteSearchAsync(request -> locator.references().searchLocatorAsync(locator.reference(), request));
+        }
         search.attach(edt, locator.definition(), locator.sourceField());
         search.display(edt, display.apply(getItem()));
         initialText = edt.getText();

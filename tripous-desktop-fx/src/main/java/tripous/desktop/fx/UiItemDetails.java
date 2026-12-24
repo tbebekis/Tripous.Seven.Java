@@ -26,7 +26,6 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import tripous.Strings;
-import tripous.data.DataRegistry;
 import tripous.data.DataRow;
 import tripous.data.FieldDef;
 import tripous.data.LocatorMapper;
@@ -96,7 +95,7 @@ public final class UiItemDetails {
 
     //  ● Detail columns
     /** Keeps display snapshots belonging to a lookup out of the locator projection. */
-    private static boolean isLookupSnapshot(TableDef table, FieldDef target) {
+    private static boolean isLookupSnapshot(TableDef table, FieldDef target, IRegistryItemFinder finder) {
         if (Strings.trim(target.snapshotOf()).isEmpty()) {
             return false;
         }
@@ -107,7 +106,7 @@ public final class UiItemDetails {
         for (var field : table.fields()) {
             if (field.isLookup()) {
                 var join = table.findJoinTableByMasterKeyField(field.name());
-                var lookup = DataRegistry.lookups().find(field.lookupSource());
+                var lookup = finder.findLookup(field.lookupSource());
                 String alias = join == null ? null : join.alias();
                 if (Strings.trim(alias).isEmpty() && lookup != null) {
                     alias = Strings.trim(lookup.tableName()).isEmpty() ? lookup.name() : lookup.tableName();
@@ -120,8 +119,9 @@ public final class UiItemDetails {
         return false;
     }
     /** Expands one reference in mapping order, keeping the key out of the display columns. */
-    private static List<GridBinder.ProjectedField> locatorColumns(TableDef table, FieldDef field) {
-        var definition = DataRegistry.locators().find(field.locator());
+    private static List<GridBinder.ProjectedField> locatorColumns(UiDetailTableInfo info, FieldDef field) {
+        var table = info.tableDef();
+        var definition = info.registryFinder().findLocator(field.locator());
         if (definition == null) {
             return List.of();
         }
@@ -137,15 +137,16 @@ public final class UiItemDetails {
             var source = definition.fields().find(item.sourceField());
             var target = table.findColumnField(item.targetField());
             if (source != null && UiItemPage.isDetailGridField(target) && !target.isLookup()
-                    && !isLookupSnapshot(table, target)) {
+                    && !isLookupSnapshot(table, target, info.registryFinder())) {
                 result.add(new GridBinder.ProjectedField(item.targetField(),
-                        new GridLocator(field, target, definition, source.name(), plan)));
+                        new GridLocator(field, target, definition, source.name(), plan, info.detailReferences())));
             }
         }
         return result;
     }
     /** Preserves declaration order and prevents duplicate local, joined and snapshot columns. */
-    private static List<GridBinder.ProjectedField> detailColumns(TableDef table) {
+    private static List<GridBinder.ProjectedField> detailColumns(UiDetailTableInfo info) {
+        var table = info.tableDef();
         var result = new ArrayList<GridBinder.ProjectedField>();
         var positions = new TreeMap<String, Integer>(String.CASE_INSENSITIVE_ORDER);
         for (var field : table.getBindableFields()) {
@@ -153,7 +154,7 @@ public final class UiItemDetails {
                     || positions.containsKey(field.name())) {
                 continue;
             }
-            var columns = field.isLocator() ? locatorColumns(table, field) : List.<GridBinder.ProjectedField>of();
+            var columns = field.isLocator() ? locatorColumns(info, field) : List.<GridBinder.ProjectedField>of();
             if (columns.isEmpty()) {
                 positions.put(field.name(), result.size());
                 result.add(new GridBinder.ProjectedField(field.name(), null));
@@ -245,8 +246,7 @@ public final class UiItemDetails {
         if (info.grid() == grid && info.gridBinder() != null) {
             return;
         }
-        var table = info.tableDef();
-        var binder = GridBinder.bindProjectedGrid(grid, info.table().dataView(), table, detailColumns(table));
+        var binder = GridBinder.bindProjectedGrid(grid, info, detailColumns(info));
         info.attachGrid(grid, binder);
     }
 }

@@ -17,6 +17,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
@@ -32,7 +33,6 @@ import tripous.Sys;
 import tripous.Texts;
 import tripous.data.DataColumn;
 import tripous.data.DataColumnType;
-import tripous.data.DataRegistry;
 import tripous.data.DataRow;
 import tripous.data.DataView;
 import tripous.data.DateTimeDisplayMode;
@@ -47,12 +47,16 @@ public final class GridBinder extends Binding {
     record ProjectedField(String name, GridLocator locator) {
     }
 
+    /** Keeps the definition and data providers for schema rebuilds. */
+    private record Projection(List<ProjectedField> fields, IRegistryItemFinder finder, IDetailReferenceSource references) {
+    }
+
     private final TableView<DataRow> grid;
     private final DataView DS;
     private final SelectDef select;
     private final TableDef table;
     private final List<GridColumnDef> definitions;
-    private final List<ProjectedField> projectedFields;
+    private final Projection projection;
     private final Map<String, LookupSource> sources = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private final Locale locale;
     private final GridBinding binding;
@@ -136,6 +140,20 @@ public final class GridBinder extends Binding {
                 && !field.isImagePath() && (field.snapshotOf() == null || field.snapshotOf().isBlank())
                 && (field.tableDef() == null || !field.tableDef().isJoin());
     }
+    /** Remote choices belong to a field. Local columns share sources by lookup name. */
+    private LookupSource lookupSource(FieldDef field, String name) {
+        if (projection != null && projection.references() != null) {
+            return Objects.requireNonNull(projection.references().getLookup(field), "Missing field lookup: " + name);
+        }
+        return sources.computeIfAbsent(name, key -> {
+            var finder = projection == null ? StaticRegistryItemFinder.INSTANCE : projection.finder();
+            var definition = finder.findLookup(key);
+            if (definition == null) {
+                throw new NoSuchElementException("Descriptor not found: " + key);
+            }
+            return definition.create();
+        });
+    }
     /** Combines metadata on a private copy and projects split date-time fields into two columns. */
     private void addColumns(List<GridDisplayColumn> result, DataColumn<?> col, GridColumnDef explicit) {
         FieldDef field = table == null ? null : table.findColumnField(col.name());
@@ -158,7 +176,7 @@ public final class GridBinder extends Binding {
             def.setVisibleIndex(-1);
         }
         if (editable && def.hasLookup()) {
-            var source = sources.computeIfAbsent(def.lookupSource(), name -> DataRegistry.lookups().get(name).create());
+            var source = lookupSource(field, def.lookupSource());
             var lookup = new GridLookup(col, field, source);
             result.add(new GridDisplayColumn(col, def, col.name(), header(def.titleKey()), locale, lookup, writable));
             return;
@@ -248,8 +266,8 @@ public final class GridBinder extends Binding {
     /** Builds a stable projection in schema order or the supplied visible order. */
     private List<GridDisplayColumn> createColumns() {
         var result = new ArrayList<GridDisplayColumn>();
-        if (projectedFields != null) {
-            for (var field : projectedFields) {
+        if (projection != null) {
+            for (var field : projection.fields()) {
                 if (field.locator() == null) {
                     addNamedColumns(result, field.name(), null);
                 } else {
@@ -326,8 +344,8 @@ public final class GridBinder extends Binding {
     /** Checks all column definitions before taking over the grid. */
     private GridBinder(TableView<DataRow> grid, DataView ds, SelectDef select, TableDef table,
                        List<GridColumnDef> definitions, Locale locale, boolean goToFirst, boolean editable,
-                       Map<String, LookupSource> sources, List<ProjectedField> projectedFields) {
-        this.projectedFields = projectedFields;
+                       Map<String, LookupSource> sources, Projection projection) {
+        this.projection = projection;
         this.grid = Objects.requireNonNull(grid, "grid");
         DS = Objects.requireNonNull(ds, "data source");
         this.select = select;
@@ -404,10 +422,11 @@ public final class GridBinder extends Binding {
         return new GridBinder(grid, ds, select, table, definitions, locale, goToFirst, true, sources, null);
     }
     /** Uses only the requested fields, even when none qualify. Preserves an existing selection. */
-    static GridBinder bindProjectedGrid(TableView<DataRow> grid, DataView ds, TableDef table,
-                                          List<ProjectedField> fields) {
-        return new GridBinder(grid, ds, null, table, List.of(), Locale.getDefault(Locale.Category.FORMAT),
-                ds.current() == null, true, Map.of(), List.copyOf(fields));
+    static GridBinder bindProjectedGrid(TableView<DataRow> grid, UiDetailTableInfo info, List<ProjectedField> fields) {
+        var ds = info.table().dataView();
+        var projection = new Projection(List.copyOf(fields), info.registryFinder(), info.detailReferences());
+        return new GridBinder(grid, ds, null, info.tableDef(), List.of(), Locale.getDefault(Locale.Category.FORMAT),
+                ds.current() == null, true, Map.of(), projection);
     }
 
     //  ● Synchronization
@@ -488,22 +507,23 @@ public final class GridBinder extends Binding {
         var row = cell.getTableRow().getItem();
         var menu = menuHost.createReferenceContextMenu();
         menu.attach(menuHost, new ReferenceContextMenu.Target(this, caller, field, col, DS,
-                locator == null ? null : locator.definition(), source,
+                locator == null ? null : locator.definition(), () -> source,
                 () -> isBoundTo(cell.getTableView(), DS) && grid.isEditable() && !grid.isDisabled()
                         && cell.isEditing() && cell.isEditable() && !cell.isDisabled() && column.isEditable() && column.isVisible()
                         && column.getTableView() == grid && cell.getTableRow() != null
                         && cell.getTableRow().getItem() == row
                         && grid.getSelectionModel().getSelectedItem() == row && DS.current() == row,
-                clear, () -> refreshLookup(source)));
+                clear, replacement -> refreshLookup(column, source, replacement)));
         return menu;
     }
-    /** All columns sharing this source need new labels, choices and sort keys. */
-    private void refreshLookup(LookupSource source) {
+    /** Updates only the requested remote field, or all local columns sharing the source. */
+    private void refreshLookup(GridDisplayColumn origin, LookupSource source, LookupSource replacement) {
+        boolean remote = projection != null && projection.references() != null;
         cancelPendingEdits();
         for (var column : columns) {
             var lookup = column.lookup();
-            if (lookup != null && lookup.source() == source) {
-                lookup.refresh();
+            if (lookup != null && (remote ? column == origin : lookup.source() == source)) {
+                lookup.refresh(replacement);
                 column.setComparator(lookup.comparator(locale));
             }
         }

@@ -23,6 +23,8 @@ public class UiDetailTableInfo {
     private TableDef parentTableDef;
     private TableView<DataRow> grid;
     private GridBinder gridBinder;
+    private IRegistryItemFinder finder = StaticRegistryItemFinder.INSTANCE;
+    private IDetailReferenceSource references;
     private DetailGridCommands commands;
     private ToolBar toolBar;
     private BorderPane host;
@@ -31,6 +33,21 @@ public class UiDetailTableInfo {
     //  ● Construction
     /** Creates an empty entry for UiItemInfo to populate. */
     public UiDetailTableInfo() {
+    }
+
+    //  ● Reference services
+    /** Carries the opening's services through layout and grid replacement. */
+    void setReferenceServices(IRegistryItemFinder finder, IDetailReferenceSource references) {
+        this.finder = finder;
+        this.references = references;
+    }
+    /** Resolves definitions without falling back to another opening. */
+    IRegistryItemFinder registryFinder() {
+        return finder;
+    }
+    /** Returns the optional provider for field-specific remote data. */
+    IDetailReferenceSource detailReferences() {
+        return references;
     }
 
     //  ● Properties

@@ -82,6 +82,6 @@ public final class ReferenceMenuCommandContext {
     /** Returns the form declared by the lookup or locator. */
     public String formName() {
         var target = menu.target();
-        return target.locator() == null ? target.source().lookupDef().form() : target.locator().form();
+        return target.locator() == null ? target.source().get().lookupDef().form() : target.locator().form();
     }
 }

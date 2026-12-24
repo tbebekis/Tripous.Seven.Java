@@ -204,6 +204,10 @@ public final class ItemBinder implements AutoCloseable {
     //  ● Locators
     /** Binds a registered locator to the reference key and its mapped work columns. */
     public Binding bind(LocatorBox box, FieldDef field) {
+        return bind(box, field, null);
+    }
+    /** Installs a page-provided search only for the lifetime of this binding. */
+    Binding bind(LocatorBox box, FieldDef field, IDetailReferenceSource provider) {
         checkOpen();
         Objects.requireNonNull(box, "box");
         Objects.requireNonNull(field, "field");
@@ -214,7 +218,7 @@ public final class ItemBinder implements AutoCloseable {
         if (definition == null) {
             throw new NoSuchElementException("Descriptor not found: " + field.locator());
         }
-        return own(field, new LocatorBinding<>(box, DS, UiFactory.getColumn(field, this), field, definition));
+        return own(field, new LocatorBinding<>(box, DS, UiFactory.getColumn(field, this), field, definition, provider));
     }
 
     //  ● Lookup sources

@@ -32,7 +32,7 @@ final class GridLookup {
     private final String alias;
     private final Map<Object, LookupItem> choices = new HashMap<>();
     private List<LookupItem> items;
-    private final LookupSource source;
+    private LookupSource source;
     private final boolean nullable;
 
     //  ● Construction
@@ -42,8 +42,7 @@ final class GridLookup {
         table = field == null ? null : field.tableDef();
         alias = LookupValues.snapshotAlias(field, source);
         nullable = FieldBinding.allowsNull(col, field);
-        this.source = source;
-        refresh();
+        refresh(source);
     }
 
     //  ● Source
@@ -52,7 +51,7 @@ final class GridLookup {
         return source;
     }
     /** Replaces the cached choices only after checking every incoming key. */
-    void refresh() {
+    void refresh(LookupSource source) {
         var replacements = new HashMap<Object, LookupItem>();
         var available = new ArrayList<LookupItem>();
         try {
@@ -68,6 +67,7 @@ final class GridLookup {
         } catch (ArithmeticException | IllegalArgumentException exception) {
             throw new IllegalArgumentException("Invalid lookup key for " + col.name(), exception);
         }
+        this.source = source;
         choices.clear();
         choices.putAll(replacements);
         items = List.copyOf(available);

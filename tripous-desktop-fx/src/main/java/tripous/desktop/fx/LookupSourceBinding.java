@@ -27,15 +27,15 @@ final class LookupSourceBinding<T> extends FieldBinding<T> {
     private final ComboBox<LookupItem> cbo;
     private final DataView DS;
     private final DataColumn<T> col;
-    private final LookupSource source;
-    private final List<LookupItem> items;
+    private LookupSource source;
+    private List<LookupItem> items;
     private final TableDef table;
     private final String alias;
     private final ChangeListener<LookupItem> listener = (sender, previous, item) -> select(item);
 
     //  ● Private methods
     /** Rejects incompatible sources before exposing choices to a JavaFX selection listener. */
-    private void checkKeys() {
+    private void checkKeys(LookupSource source, List<LookupItem> items) {
         for (LookupItem item : items) {
             if (!item.isNullItem()) {
                 try {
@@ -45,6 +45,18 @@ final class LookupSourceBinding<T> extends FieldBinding<T> {
                             + "' for " + col.type().getSimpleName(), exception);
                 }
             }
+        }
+    }
+    /** Validates replacement choices before exposing them or notifying selection listeners. */
+    private void replaceSource(LookupSource replacement) {
+        try {
+            var choices = replacement.getList();
+            checkKeys(replacement, choices);
+            source = replacement;
+            items = choices;
+            refresh();
+        } catch (SQLException failure) {
+            throw new IllegalStateException("Cannot load replacement choices for " + col.name(), failure);
         }
     }
     /** Updates snapshots on the original edited row even if posting changes the current position. */
@@ -80,7 +92,7 @@ final class LookupSourceBinding<T> extends FieldBinding<T> {
         table = field == null ? null : field.tableDef();
         alias = LookupValues.snapshotAlias(field, source);
         items = source.getList();
-        checkKeys();
+        checkKeys(source, items);
         cbo.setEditable(false);
         cbo.setItems(FXCollections.observableArrayList(items));
         initialize();
@@ -91,8 +103,8 @@ final class LookupSourceBinding<T> extends FieldBinding<T> {
     /** Reuses the selection path so clearing also clears the original row's snapshots. */
     @Override
     ReferenceContextMenu.Target referenceTarget() {
-        return new ReferenceContextMenu.Target(this, cbo, field(), col, DS, null, source,
-                this::canWrite, command -> select(null), this::refresh);
+        return new ReferenceContextMenu.Target(this, cbo, field(), col, DS, null, () -> source,
+                this::canWrite, command -> select(null), this::replaceSource);
     }
 
     //  ● Display
@@ -100,7 +112,7 @@ final class LookupSourceBinding<T> extends FieldBinding<T> {
     @Override
     void showValue(T value) {
         if (choicesChanged()) {
-            checkKeys();
+            checkKeys(source, items);
             cbo.getItems().setAll(items);
         }
         try {
