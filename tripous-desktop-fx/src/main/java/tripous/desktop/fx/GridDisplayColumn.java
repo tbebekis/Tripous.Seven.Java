@@ -90,10 +90,6 @@ final class GridDisplayColumn extends TableColumn<DataRow, Object> {
             case Left, Stretch -> Pos.CENTER_LEFT;
         };
     }
-    /** Renders null values as empty cells. */
-    private String display(Object value) {
-        return value == null ? "" : format.apply(value);
-    }
 
     //  ● Construction
     /** Creates a read-only column with a stable identifier and a grid-local descriptor. */
@@ -208,6 +204,10 @@ final class GridDisplayColumn extends TableColumn<DataRow, Object> {
     }
 
     //  ● Presentation
+    /** Renders null values as empty cells. */
+    String display(Object value) {
+        return value == null ? "" : format.apply(value);
+    }
     /** Returns the grid-local metadata for ordering and sorting. */
     GridColumnDef definition() {
         return definition;

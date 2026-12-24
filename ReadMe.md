@@ -1332,6 +1332,14 @@ The item summary preserves the key type. The structure provider describes
 all detail levels, including hidden tables, and reports separate visibility
 counts. Joins contribute to the join count of their owning table.
 
+Desktop renderers extend `ItemFactBoxControl`. Use `bindFactBox(context, data)`
+for local values and `bindRemoteFactBox(context, packet.data())` for decoded
+packets. `ItemInfoFactBoxControl` accepts a summary map or an
+`ItemStandardInfoFactBoxData` with an optional structure.
+`ItemStructureFactBoxControl` displays the table tree on its own.
+`getClipboardText()` returns aligned plain text including collapsed sections
+and leaves the system clipboard untouched.
+
 ## Saving an item with DataModule
 
 Call `commit(false)` to save the tree and return its primary key. Use
