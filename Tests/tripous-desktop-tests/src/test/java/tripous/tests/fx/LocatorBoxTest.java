@@ -316,6 +316,83 @@ class LocatorBoxTest extends FxTest {
             });
         }
     }
+    /** Rebuilding detaches the old editor even when the new field searches for the same term. */
+    @Test
+    void rejectsReplacedEditor() throws Exception {
+        enter("GR?");
+        onFx(() -> {
+            var edtOld = edtCode;
+            box.rebuild();
+            edtCode = (TextField) box.getChildren().getFirst();
+            edtCode.setText("GR?");
+            edtOld.setText("Obsolete?");
+            return null;
+        });
+        var old = result(true);
+        onFx(() -> {
+            assertEquals(2, requests.size());
+            assertEquals("GR", requests.getLast().searchTerm());
+            return null;
+        });
+        pending.getFirst().complete(old);
+        pending.getLast().complete(result(false));
+        onFx(() -> {
+            assertNull(old.table());
+            assertNull(grid());
+            assertEquals(List.of("Greece"), selected);
+            return null;
+        });
+    }
+    /** The most recent editor wins even if a different field issued an identical search. */
+    @Test
+    void switchesSearchFields() throws Exception {
+        onFx(() -> {
+            box.locatorDef().addSearchFields("Name");
+            box.rebuild();
+            edtCode = (TextField) box.getChildren().getFirst();
+            edtName = (TextField) box.getChildren().get(1);
+            return null;
+        });
+        enter("GR?");
+        onFx(() -> {
+            edtName.setText("GR?");
+            return null;
+        });
+        onFx(() -> {
+            assertEquals("Code", requests.getFirst().searchField());
+            assertEquals("Name", requests.getLast().searchField());
+            return null;
+        });
+        var matches = result(true);
+        pending.getLast().complete(matches);
+        pending.getFirst().complete(result(false));
+        onFx(() -> {
+            assertNotNull(grid());
+            assertTrue(selected.isEmpty());
+            edtName.setEditable(false);
+            assertNull(grid());
+            assertNull(matches.table());
+            return null;
+        });
+    }
+    /** Losing editability invalidates the search even if the editor is immediately reused. */
+    @Test
+    void rejectsEndedEdit() throws Exception {
+        enter("GR?");
+        onFx(() -> {
+            edtCode.setEditable(false);
+            edtCode.setEditable(true);
+            return null;
+        });
+        var late = result(false);
+        pending.getFirst().complete(late);
+        onFx(() -> {
+            assertNull(late.table());
+            assertTrue(selected.isEmpty());
+            assertNull(box.keyValue());
+            return null;
+        });
+    }
     /** Escape cancels and double-click commits the clicked match. */
     @Test
     void handlesPopupGestures() throws Exception {
