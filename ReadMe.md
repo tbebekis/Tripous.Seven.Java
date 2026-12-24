@@ -3252,6 +3252,13 @@ restores field and grid restrictions. Call `refresh()` after changing modes.
 Override `isInsertMode()` for sources without a local module. Close the page
 when the form is released.
 
+Use `bindDataSource(definition, source, finder)` to supply an
+`IRegistryItemFinder` for one opening. The primary and one-to-one item
+binders resolve lookup and locator definitions through that finder.
+The default finder reads `DesktopRegistry` and `DataRegistry`.
+`detailReferences()` returns the source when it implements
+`IDetailReferenceSource`, or null otherwise.
+
 The context's `topTableUiInfo()` lists visible
 one-to-one tables and detail grids separately. Closing the context releases
 the main binder and all binders created by `createOneToOneBinder()`. The

@@ -39,6 +39,7 @@ public class UiItemContext implements AutoCloseable {
     private DataModule module;
     private ModuleDef moduleDef;
     private IDataModule source;
+    private IRegistryItemFinder registryFinder = StaticRegistryItemFinder.INSTANCE;
     private UiTableInfo topTableUiInfo;
     private Node parentControl;
     private ICreateEditor createEditorFunc;
@@ -67,15 +68,21 @@ public class UiItemContext implements AutoCloseable {
         bindDataSource(value.moduleDef(), value);
         module = value;
     }
-    /** Connects once, resolving all visible tables before publishing any binding. */
+    /** Uses the application registries for an ordinary desktop opening. */
     public void bindDataSource(ModuleDef definition, IDataModule dataSource) {
+        bindDataSource(definition, dataSource, StaticRegistryItemFinder.INSTANCE);
+    }
+    /** Resolves visible tables once and shares the supplied finder across the page's binders. */
+    public void bindDataSource(ModuleDef definition, IDataModule dataSource, IRegistryItemFinder finder) {
         if (closed || source != null) {
             throw new IllegalStateException("The item context is closed or already bound.");
         }
         Objects.requireNonNull(definition, "definition");
         Objects.requireNonNull(dataSource, "dataSource");
+        Objects.requireNonNull(finder, "finder");
         var root = UiItemInfo.createTopTableUiInfo(definition.table(), dataSource);
-        binders.add(new ItemBinder(root.table().dataView()));
+        binders.add(new ItemBinder(root.table().dataView(), finder));
+        registryFinder = finder;
         moduleDef = definition;
         source = dataSource;
         topTableUiInfo = root;
@@ -87,7 +94,7 @@ public class UiItemContext implements AutoCloseable {
     }
     /** Creates a binder for a one-to-one table and registers it for cleanup. */
     public ItemBinder createOneToOneBinder(TableDef definition) {
-        var binder = new ItemBinder(getRowProvider(definition));
+        var binder = new ItemBinder(getRowProvider(definition), registryFinder);
         binders.add(binder);
         return binder;
     }
@@ -112,6 +119,14 @@ public class UiItemContext implements AutoCloseable {
     }
 
     //  ● Properties
+    /** Returns the definition finder for this opening. */
+    public IRegistryItemFinder registryFinder() {
+        return registryFinder;
+    }
+    /** Returns the active source's optional reference service, or null for local bindings. */
+    public IDetailReferenceSource detailReferences() {
+        return source instanceof IDetailReferenceSource references ? references : null;
+    }
     /** Returns the local module assigned with setModule, if any. */
     public DataModule module() {
         return module;
@@ -194,6 +209,7 @@ public class UiItemContext implements AutoCloseable {
         closed = true;
         gridHandler = null;
         source = null;
+        registryFinder = StaticRegistryItemFinder.INSTANCE;
         module = null;
         moduleDef = null;
         releaseDetailGrids();

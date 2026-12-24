@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.function.Supplier;
 
@@ -26,7 +27,6 @@ import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.image.ImageView;
 import tripous.data.DataColumn;
-import tripous.data.DataRegistry;
 import tripous.data.DataRow;
 import tripous.data.DataView;
 import tripous.data.DateTimeDisplayMode;
@@ -37,6 +37,7 @@ import tripous.data.LookupSource;
 /** Owns the field bindings for one item view on the JavaFX application thread. */
 public final class ItemBinder implements AutoCloseable {
     private final DataView DS;
+    private final IRegistryItemFinder registryFinder;
     private final List<FieldBinding<?>> fields = new ArrayList<>();
     private final List<Binding> bindings = Collections.unmodifiableList(fields);
     private boolean closed;
@@ -65,7 +66,12 @@ public final class ItemBinder implements AutoCloseable {
     //  ● Construction
     /** Uses the supplied view for the lifetime of this binder. */
     public ItemBinder(DataView ds) {
+        this(ds, StaticRegistryItemFinder.INSTANCE);
+    }
+    /** Uses the same definition finder as the owning item context. */
+    ItemBinder(DataView ds, IRegistryItemFinder finder) {
         DS = Objects.requireNonNull(ds, "data source");
+        registryFinder = Objects.requireNonNull(finder, "finder");
     }
 
     //  ● Properties
@@ -204,12 +210,15 @@ public final class ItemBinder implements AutoCloseable {
         if (!field.isLocator() || field.tableDef() == null) {
             throw new IllegalArgumentException("Expected a table field with a locator: " + field.name());
         }
-        var definition = DataRegistry.locators().get(field.locator());
+        var definition = registryFinder.findLocator(field.locator());
+        if (definition == null) {
+            throw new NoSuchElementException("Descriptor not found: " + field.locator());
+        }
         return own(field, new LocatorBinding<>(box, DS, UiFactory.getColumn(field, this), field, definition));
     }
 
     //  ● Lookup sources
-    /** Resolves the lookup named by the field in the data registry. */
+    /** Resolves the lookup named by the field through this opening's finder. */
     public <T> Binding bindLookup(ComboBox<LookupItem> cbo, DataColumn<T> col, FieldDef field) throws SQLException {
         Objects.requireNonNull(field, "field");
         if (!field.isLookup()) {
@@ -228,7 +237,11 @@ public final class ItemBinder implements AutoCloseable {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("A lookup name is required.");
         }
-        return bindLookup(cbo, col, DataRegistry.lookups().get(name).create(), field);
+        var definition = registryFinder.findLookup(name);
+        if (definition == null) {
+            throw new NoSuchElementException("Descriptor not found: " + name);
+        }
+        return bindLookup(cbo, col, definition.create(), field);
     }
     /** Binds an existing source, including a list loaded by the application. */
     public <T> Binding bindLookup(ComboBox<LookupItem> cbo, DataColumn<T> col, LookupSource source) throws SQLException {
