@@ -63,6 +63,23 @@ class LocalLanguageTest extends FxTest {
             return null;
         });
     }
+    /** Pasted nonbreaking spaces are ignored at the edges of values and individual lines. */
+    @Test
+    void trimsPastedValues() throws Exception {
+        onFx(() -> {
+            var edtNumber = new TextField("\u00A0123\u202F");
+            assertEquals(123, TripousFxExtensions.asInt(edtNumber, -1));
+            var edtLines = new TextArea("A\u00A0B\u2007\n\u00A0\n\u202FC");
+            assertArrayEquals(new String[] {"A\u00A0B", "C"}, TripousFxExtensions.getTextAsLines(edtLines));
+            var cbo = new ComboBox<String>();
+            cbo.setValue("\u2007One\u00A0");
+            assertEquals("One", TripousFxExtensions.getText(cbo));
+            cbo.setEditable(true);
+            cbo.getEditor().setText("\u202FTwo\u2007");
+            assertEquals("Two", TripousFxExtensions.getText(cbo));
+            return null;
+        });
+    }
     /** Reads current editor text, nonempty lines and determinate check values. */
     @Test
     void readsControls() throws Exception {

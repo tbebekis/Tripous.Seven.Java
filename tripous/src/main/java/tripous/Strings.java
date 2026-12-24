@@ -14,14 +14,17 @@ import java.util.List;
 /** Text comparisons and English caption helpers shared by Tripous applications. */
 public final class Strings {
     //  ● Internal helpers
-    /** Matches the whitespace recognized by .NET, including nonbreaking spaces and next line. */
+    /** Matches .NET whitespace, including nonbreaking spaces and next line. */
+    private static boolean isWhitespace(char ch) {
+        return ch >= '\t' && ch <= '\r' || ch == '\u0085' || Character.isSpaceChar(ch);
+    }
+    /** Tests whether the text is missing or consists entirely of whitespace. */
     private static boolean isBlank(String text) {
         if (text == null) {
             return true;
         }
         for (int i = 0; i < text.length(); i++) {
-            char ch = text.charAt(i);
-            if (!(ch >= '\t' && ch <= '\r') && ch != '\u0085' && !Character.isSpaceChar(ch)) {
+            if (!isWhitespace(text.charAt(i))) {
                 return false;
             }
         }
@@ -31,6 +34,23 @@ public final class Strings {
     //  ● Construction
     /** Prevents instantiation. */
     private Strings() {
+    }
+
+    //  ● Whitespace
+    /** Trims both ends using .NET whitespace rules. Null returns an empty string. */
+    public static String trim(String text) {
+        if (text == null) {
+            return "";
+        }
+        int start = 0;
+        int end = text.length();
+        while (start < end && isWhitespace(text.charAt(start))) {
+            start++;
+        }
+        while (end > start && isWhitespace(text.charAt(end - 1))) {
+            end--;
+        }
+        return text.substring(start, end);
     }
 
     //  ● Comparisons

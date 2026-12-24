@@ -12,15 +12,12 @@ import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.TextInputControl;
 import javafx.scene.text.TextAlignment;
+import tripous.Strings;
 import tripous.data.DataFieldType;
 
 /** Common text, value and alignment operations for JavaFX controls. */
 public final class TripousFxExtensions {
     //  ● Private methods
-    /** Normalizes missing and whitespace-only text to an empty string. */
-    private static String trimmed(String text) {
-        return text == null ? "" : text.strip();
-    }
     /** Reads the selected value through the same converter used for display. */
     private static <T> String selectedText(ComboBox<T> cbo) {
         T value = cbo.getValue();
@@ -28,7 +25,7 @@ public final class TripousFxExtensions {
             return "";
         }
         var converter = cbo.getConverter();
-        return trimmed(converter == null ? value.toString() : converter.toString(value));
+        return Strings.trim(converter == null ? value.toString() : converter.toString(value));
     }
 
     //  ● Construction
@@ -39,7 +36,7 @@ public final class TripousFxExtensions {
     //  ● Values
     /** Returns trimmed editor text or an empty string. */
     public static String getText(TextInputControl edt) {
-        return edt == null ? "" : trimmed(edt.getText());
+        return edt == null ? "" : Strings.trim(edt.getText());
     }
     /** Reads pending edits for editable combos and the displayed value otherwise. */
     public static String getText(ComboBox<?> cbo) {
@@ -66,7 +63,7 @@ public final class TripousFxExtensions {
     }
     /** Returns nonempty trimmed lines in their original order. */
     public static String[] getTextAsLines(TextInputControl edt) {
-        return getText(edt).lines().map(String::strip).filter(line -> !line.isEmpty()).toArray(String[]::new);
+        return getText(edt).lines().map(Strings::trim).filter(line -> !line.isEmpty()).toArray(String[]::new);
     }
 
     //  ● Alignment

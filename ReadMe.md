@@ -2719,6 +2719,11 @@ For separate user sessions, pass a session-specific culture supplier to
 
 ### Reading JavaFX controls
 
+`Strings.trim(text)` removes leading and trailing whitespace using the same
+rules as .NET `String.Trim()`, including nonbreaking spaces. It preserves
+internal spacing and returns an empty string for null. Both `InputBox` and
+`TripousFxExtensions` use this helper.
+
 `TripousFxExtensions.getText()` trims text and reads pending edits in editable
 combo boxes. `getTextAsLines()` skips empty lines. `asInt(edt, fallback)`
 returns the fallback for missing, invalid or overflowing input and preserves

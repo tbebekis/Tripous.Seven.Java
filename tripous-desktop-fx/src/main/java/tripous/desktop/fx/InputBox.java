@@ -10,7 +10,6 @@ package tripous.desktop.fx;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
-import java.util.regex.Pattern;
 
 import javafx.event.EventTarget;
 import javafx.geometry.Insets;
@@ -23,11 +22,10 @@ import javafx.scene.control.TextField;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import javafx.stage.WindowEvent;
+import tripous.Strings;
 
 /** Prompts for a nonblank string and preserves the initial value on cancellation. */
 public class InputBox extends DialogWindow {
-    // Match each Unicode whitespace run only at its start, including nonbreaking spaces.
-    private static final Pattern whitespace = Pattern.compile("(?U)^\\s++|(?<!\\s)\\s++$");
     private final Label lblMessage = new Label();
     private final TextField edtValue = new TextField();
     private final Button btnOK = new Button("OK");
@@ -81,7 +79,7 @@ public class InputBox extends DialogWindow {
     /** Trims Unicode whitespace and accepts only a nonempty value. */
     @Override
     protected CompletionStage<Void> controlsToItem() {
-        String value = whitespace.matcher(edtValue.getText(0, edtValue.getLength())).replaceAll("");
+        String value = Strings.trim(edtValue.getText(0, edtValue.getLength()));
         if (!value.isEmpty()) {
             data.setValue(value);
             setModalResult(ModalResult.Ok);
