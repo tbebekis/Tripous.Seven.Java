@@ -39,6 +39,7 @@ public class AppForm extends BorderPane implements IBroadcasterListener {
     private FormContext context;
     private String titleText;
     private boolean setupDone;
+    private boolean broadcasterRegistered;
     private boolean initialized;
     private boolean closableByUser = true;
     private ModalResult pendingModalResult = ModalResult.None;
@@ -87,10 +88,27 @@ public class AppForm extends BorderPane implements IBroadcasterListener {
             }
         }
     }
-    /** Ends subscriptions even when a subclass does not override its cleanup hook. */
+    /** Removes the default listener even when an overriding cleanup hook fails. */
+    private void removeListener() {
+        if (broadcasterRegistered) {
+            Broadcaster.remove(this);
+            broadcasterRegistered = false;
+        }
+    }
+    /** Ends the opening independently of temporary changes to the visual tree. */
     private void release() {
         disposed = true;
-        Broadcaster.remove(this);
+        try {
+            if (setupDone) {
+                unregisterBroadcaster();
+            }
+        } finally {
+            removeListener();
+            detachHost();
+        }
+    }
+    /** Releases the host even when custom subscription cleanup fails. */
+    private void detachHost() {
         var tab = parentTabPage();
         var stage = parentWindow();
         if (tab != null) {
@@ -118,7 +136,10 @@ public class AppForm extends BorderPane implements IBroadcasterListener {
             return;
         }
         setupDone = true;
-        Broadcaster.add(this);
+        registerBroadcaster();
+        if (disposed) {
+            return;
+        }
         attachHost();
         if (!disposed) {
             formInitializing();
@@ -208,6 +229,19 @@ public class AppForm extends BorderPane implements IBroadcasterListener {
     /** Starts asynchronous work without blocking the JavaFX thread. */
     protected CompletionStage<Void> start() {
         return CompletableFuture.completedFuture(null);
+    }
+
+    //  ● Subscriptions
+    /** Registers once after setup. An inactive tab remains subscribed until the opening ends. */
+    protected void registerBroadcaster() {
+        if (setupDone && !disposed && !broadcasterRegistered) {
+            Broadcaster.add(this);
+            broadcasterRegistered = true;
+        }
+    }
+    /** Releases the subscription on final closure or failed startup after setup. */
+    protected void unregisterBroadcaster() {
+        removeListener();
     }
 
     //  ● Notifications and keyboard

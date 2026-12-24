@@ -28,6 +28,7 @@ import javafx.stage.Stage;
 import javafx.stage.WindowEvent;
 import org.junit.jupiter.api.Test;
 import tripous.Broadcaster;
+import tripous.BroadcasterArgs;
 import tripous.TypeStore;
 import tripous.UserContext;
 import tripous.desktop.fx.AppForm;
@@ -362,6 +363,85 @@ public class AppFormTest extends FxTest {
             return null;
         });
     }
+    /** A hidden tab keeps one registration through switches, temporary removal and a veto. */
+    @Test
+    void keepsSubscriptionUntilFinalClosure() throws Exception {
+        onFx(() -> {
+            var tab = new Tab();
+            var other = new Tab("Other");
+            var pager = new TabPane(tab, other);
+            var stage = new Stage();
+            stage.setScene(new Scene(pager, 420, 230));
+            var context = FormContext.create(ProbeForm.class, FormDisplayMode.TabItem).setParentControl(tab);
+            var form = open(context);
+            try {
+                stage.show();
+                form.setup(context).toCompletableFuture().join();
+                form.calls.clear();
+                for (int i = 0; i < 3; i++) {
+                    pager.getSelectionModel().select(other);
+                    Broadcaster.send("DataModule.Saved", null, Map.of("ModuleName", "Sales", "Id", i));
+                    pager.getSelectionModel().select(tab);
+                }
+                tab.setContent(null);
+                Broadcaster.send("Probe", null, Map.of("Id", 3));
+                tab.setContent(form);
+                assertFalse(form.closeForm());
+                Broadcaster.send("Probe", null, Map.of("Id", 4));
+                assertEquals(List.of("message:0", "message:1", "message:2", "message:3", "message:4"), form.calls);
+                assertEquals(1, form.registrations);
+                assertEquals(0, form.removals);
+                form.allow = true;
+                assertTrue(form.closeForm());
+                assertFalse(form.closeForm());
+                assertEquals(1, form.removals);
+                Broadcaster.send("Probe", null, Map.of("Id", 5));
+                assertEquals("closed", form.calls.getLast());
+            } finally {
+                form.allow = true;
+                form.closeForm();
+                stage.close();
+            }
+            return null;
+        });
+    }
+    /** A failing override must not leave the default listener or its host attached. */
+    @Test
+    void releasesListenerDespiteCleanupFailure() throws Exception {
+        onFx(() -> {
+            var tab = new Tab();
+            var pager = new TabPane(tab);
+            var context = FormContext.create(AppForm.class, FormDisplayMode.TabItem).setParentControl(tab);
+            var failure = new IllegalStateException("Cleanup failed");
+            var form = new AppForm() {
+                private int deliveries;
+
+                //  ● Subscriptions
+                /** Counts raw calls before the disposed guard. */
+                @Override
+                public void processBroadcasterMessage(BroadcasterArgs args) {
+                    deliveries++;
+                }
+                /** Simulates an override that fails before calling the base hook. */
+                @Override
+                protected void unregisterBroadcaster() {
+                    throw failure;
+                }
+            };
+            try {
+                form.setup(context).toCompletableFuture().join();
+                Broadcaster.send("Probe", null);
+                assertEquals(1, form.deliveries);
+                assertSame(failure, assertThrows(IllegalStateException.class, form::closeForm));
+                assertTrue(pager.getTabs().isEmpty());
+                Broadcaster.send("Probe", null);
+                assertEquals(1, form.deliveries);
+            } finally {
+                Broadcaster.remove(form);
+            }
+            return null;
+        });
+    }
     /** A failed startup releases the host and a late completion cannot reopen a closed form. */
     @Test
     void endsFailedAndAbandonedOpenings() throws Exception {
@@ -386,6 +466,8 @@ public class AppFormTest extends FxTest {
                 assertTrue(form.isDisposed());
                 assertTrue(pager.getTabs().isEmpty());
                 assertEquals("closed", form.calls.getLast());
+                assertEquals(1, form.registrations);
+                assertEquals(1, form.removals);
             }
             return null;
         });
@@ -399,6 +481,8 @@ public class AppFormTest extends FxTest {
         private boolean failCheck;
         private boolean allow;
         private int checks;
+        private int registrations;
+        private int removals;
 
         //  ● Construction
         /** Allows creation by TypeStore. */
@@ -436,6 +520,18 @@ public class AppFormTest extends FxTest {
         protected CompletionStage<Void> start() {
             calls.add("start");
             return pending;
+        }
+        /** Counts registration requests independently of actual deliveries. */
+        @Override
+        protected void registerBroadcaster() {
+            registrations++;
+            super.registerBroadcaster();
+        }
+        /** Counts final cleanup requests. */
+        @Override
+        protected void unregisterBroadcaster() {
+            removals++;
+            super.unregisterBroadcaster();
         }
         /** Records notifications delivered on the correct thread. */
         @Override

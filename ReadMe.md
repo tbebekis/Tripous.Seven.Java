@@ -2657,6 +2657,12 @@ opening releases its host and listener. Switching tabs preserves the
 form and its subscriptions. Notifications from other threads are dispatched
 on the JavaFX thread and ignored after closure.
 
+Override `registerBroadcaster()` and `unregisterBroadcaster()` to customize
+subscriptions. Call the base methods to retain the default listener.
+Registration follows successful `setup()`. Temporary visual detachment
+and rejected close requests leave the subscription active. Final closure
+or a subsequent startup failure ends it.
+
 Use `closeForm()` to request closure. All close requests pass through
 this overridable method. Delegate to `super.closeForm()` for the single
 `canCloseForm()` check and cleanup. Inside `canCloseForm()`, inspect
