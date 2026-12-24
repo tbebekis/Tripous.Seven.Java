@@ -43,17 +43,21 @@ abstract class FieldBinding<T> extends Binding {
     //  ● Private methods
     /** Updates the control when the current row changes. */
     private void positionChanged(DataView.PositionChangedArgs args) {
-        if (args.previousRow() != args.row()) {
+        if (!closed && args.previousRow() != args.row()) {
             refresh(false);
         }
     }
     /** Updates the control for relevant edits or a table-wide change. */
     private void dataChanged(DataTableEvent event) {
-        if (event.kind() == DataTableEvent.Kind.ColumnChanged
-                && (event.row() != DS.current()
-                || (event.column() != null
-                && !event.column().name().equalsIgnoreCase(col.name())))) {
+        if (closed) {
             return;
+        }
+        if (event.kind() == DataTableEvent.Kind.ColumnChanged) {
+            var changed = event.column();
+            if (event.row() != DS.current() || (changed != null
+                    && !changed.name().equalsIgnoreCase(col.name()) && !usesColumn(changed))) {
+                return;
+            }
         }
         refresh(false);
     }
@@ -67,13 +71,13 @@ abstract class FieldBinding<T> extends Binding {
     private void refresh(boolean forced) {
         DataRow row = boundRow();
         T value = row == null ? null : row.get(col);
-        if (forced || displayedRow != row || !Objects.equals(displayedValue, value)) {
+        if (forced || displayedRow != row || !Objects.equals(displayedValue, value) || displayChanged(row)) {
             displayedRow = row;
             displayedValue = value;
             updateControl(() -> {
                 showValue(value);
                 if (!isDisplayOnly()) {
-                    boolean disable = readOnly && !(control instanceof TextInputControl);
+                    boolean disable = readOnly && !(control instanceof TextInputControl) && !(control instanceof LocatorBox);
                     control.setDisable(initiallyDisabled || row == null || disable);
                 }
             });
@@ -133,7 +137,15 @@ abstract class FieldBinding<T> extends Binding {
             return;
         }
         readOnly = locked;
-        if (control instanceof TextInputControl edt) {
+        if (control instanceof LocatorBox box) {
+            if (locked) {
+                restoreEditable = !box.isReadOnly();
+                box.setReadOnly(true);
+            } else if (restoreEditable) {
+                box.setReadOnly(false);
+                restoreEditable = false;
+            }
+        } else if (control instanceof TextInputControl edt) {
             if (locked) {
                 restoreEditable = edt.isEditable();
                 if (restoreEditable) {
@@ -197,6 +209,14 @@ abstract class FieldBinding<T> extends Binding {
     }
 
     //  ● Display
+    /** Reports whether a secondary column contributes to the displayed value. */
+    boolean usesColumn(DataColumn<?> column) {
+        return false;
+    }
+    /** Checks additional display values after a column or batch update. */
+    boolean displayChanged(DataRow row) {
+        return false;
+    }
     /** Reports whether the node only renders data and has no editor state to manage. */
     boolean isDisplayOnly() {
         return false;
@@ -231,6 +251,9 @@ abstract class FieldBinding<T> extends Binding {
                 onClose = null;
             }
             detachControl();
+            if (restoreEditable && control instanceof LocatorBox box) {
+                box.setReadOnly(false);
+            }
             if (restoreEditable && control instanceof TextInputControl edt) {
                 edt.setEditable(true);
             }

@@ -3240,6 +3240,11 @@ A provider supplied through `setRemoteSearchAsync` transfers ownership of its
 table result to the box. Read the selected row inside the synchronous
 `addRowSelectedListener` callback. Close the box when releasing the form.
 
+Use `binder.bind(box, field)` for a registered locator. `ItemPage` creates this
+binding automatically. Selection writes the reference key and mapped fields
+to the original work row. The box follows the current row and its mapped
+values, including snapshot changes that leave the key unchanged.
+
 Connect `page.context()` with `setModule(module)` or `bindDataSource(definition, source)`,
 then call `page.bind()` or `page.bind(columnCount)` once. Call `applyPendingEdits()`
 before saving or locking the page and stop if validation fails. `setReadOnly(false)`

@@ -53,7 +53,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Exercises automatic detail layout with real work views and JavaFX controls. */
 class UiItemDetailsTest extends FxTest {
     /** Supplies a distinct work table for each definition without requiring a database. */
-    private static final class Source extends DataModule {
+    static final class Source extends DataModule {
         private final TreeMap<String, MemTable> tables = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 
         //  ● Construction

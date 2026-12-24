@@ -195,6 +195,19 @@ public final class ItemBinder implements AutoCloseable {
         return bindField(field, () -> new DatePartsBinding(picker, edtTime, DS, col));
     }
 
+    //  ● Locators
+    /** Binds a registered locator to the reference key and its mapped work columns. */
+    public Binding bind(LocatorBox box, FieldDef field) {
+        checkOpen();
+        Objects.requireNonNull(box, "box");
+        Objects.requireNonNull(field, "field");
+        if (!field.isLocator() || field.tableDef() == null) {
+            throw new IllegalArgumentException("Expected a table field with a locator: " + field.name());
+        }
+        var definition = DataRegistry.locators().get(field.locator());
+        return own(field, new LocatorBinding<>(box, DS, UiFactory.getColumn(field, this), field, definition));
+    }
+
     //  ● Lookup sources
     /** Resolves the lookup named by the field in the data registry. */
     public <T> Binding bindLookup(ComboBox<LookupItem> cbo, DataColumn<T> col, FieldDef field) throws SQLException {

@@ -348,7 +348,9 @@ public class ItemPage extends BorderPane implements IGridHandler, AutoCloseable 
         var col = UiFactory.getColumn(field, binder);
         Region editor;
         if (field.isLocator()) {
-            throw new UnsupportedOperationException("Locator editor unavailable for " + field.name());
+            var box = new LocatorBox();
+            binder.bind(box, field);
+            editor = box;
         } else if (field.isLookup()) {
             var cbo = new ComboBox<LookupItem>();
             binder.bindLookup(cbo, col, field);
