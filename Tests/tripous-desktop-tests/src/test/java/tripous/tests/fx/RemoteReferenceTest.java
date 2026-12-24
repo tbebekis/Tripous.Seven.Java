@@ -440,6 +440,12 @@ class RemoteReferenceTest extends FxTest {
                 assertEquals(1, choices.getItems().size());
                 assertEquals(2, result.view().count());
                 assertSame(original, result.view().current());
+                assertTrue(choices.getSelectionModel().isEmpty());
+                choices.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER,
+                        false, false, false, false));
+                assertTrue(popup.isShowing());
+                assertNotNull(result.table());
+                choices.getSelectionModel().clearAndSelect(0);
                 choices.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER,
                         false, false, false, false));
                 assertEquals(1, searchCount);

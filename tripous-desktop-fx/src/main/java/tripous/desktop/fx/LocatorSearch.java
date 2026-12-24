@@ -244,12 +244,15 @@ final class LocatorSearch implements AutoCloseable {
     private void finishPopup(boolean accept) {
         var query = current;
         var row = grid.getSelectionModel().getSelectedItem();
+        if (accept && row == null) {
+            return;
+        }
         var result = displayed;
         displayed = null;
         popup.hide();
         try (result) {
             if (result != null && isCurrent(query)) {
-                if (accept && row != null) {
+                if (accept) {
                     selected.accept(row);
                 }
                 if (!closed && active.getAsBoolean() && query.editor().getScene() != null) {

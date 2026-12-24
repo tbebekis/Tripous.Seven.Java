@@ -110,7 +110,7 @@ final class GridFilterPanel implements AutoCloseable {
         String[] parts = text.toLowerCase(locale).split("[%*]", -1);
         return value -> matches(column.display(value).toLowerCase(locale), parts);
     }
-    /** Keeps a surviving selection or chooses the first remaining match. */
+    /** Keeps the selected row only if it survives filtering, regardless of its new index. */
     private void apply(GridDisplayColumn column, DataColumn<?> col, String text) {
         var selected = grid.getSelectionModel().getSelectedItem();
         if (text.isEmpty()) {
@@ -126,9 +126,10 @@ final class GridFilterPanel implements AutoCloseable {
             }
             return true;
         });
-        int index = Math.max(0, sorted.indexOf(selected));
-        if (sorted.isEmpty()) {
+        int index = selected == null ? -1 : sorted.indexOf(selected);
+        if (index < 0) {
             grid.getSelectionModel().clearSelection();
+            grid.getFocusModel().focus(-1);
         } else {
             grid.getSelectionModel().clearAndSelect(index);
             grid.scrollTo(index);

@@ -258,6 +258,7 @@ class GridLocatorCellTest extends FxTest {
             return null;
         });
     }
+
     //  ● Local result filters
     /** Sorts the local projection without changing the locator result order. */
     private static <T> void sortByCode(TableView<T> grid) {
@@ -272,6 +273,47 @@ class GridLocatorCellTest extends FxTest {
         press(edt, code, false);
         assertSame(grid, grid.getScene().getFocusOwner());
         return edt;
+    }
+    /** Enter cannot accept a result until the user highlights a visible row. */
+    private void checkUnselected(TableView<?> choices) {
+        assertTrue(choices.getSelectionModel().isEmpty());
+        choices.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER,
+                false, false, false, false));
+        assertSame(choices, popupGrid());
+        assertTrue(choices.getSelectionModel().isEmpty());
+        assertEquals(1L, first.get("ProductId"));
+    }
+    /** A single remaining match must not silently replace the filtered-out selection. */
+    @Test
+    void requiresSelectionAfterFiltering() throws Exception {
+        boolean previous = Ui.settings().showLocatorGridFilterPanel();
+        try {
+            Ui.settings().setShowLocatorGridFilterPanel(true);
+            open();
+            search(1, "?");
+            onFx(() -> {
+                var choices = popupGrid();
+                assertEquals(0, choices.getSelectionModel().getSelectedIndex());
+                filter(choices, 0, "Red", KeyCode.ENTER);
+                assertEquals(1, choices.getItems().size());
+                checkUnselected(choices);
+                filter(choices, 0, "", KeyCode.DELETE);
+                assertEquals(2, choices.getItems().size());
+                checkUnselected(choices);
+                choices.getSelectionModel().clearAndSelect(1);
+                var selected = choices.getSelectionModel().getSelectedItem();
+                filter(choices, 0, "Red", KeyCode.ENTER);
+                assertSame(selected, choices.getSelectionModel().getSelectedItem());
+                assertEquals(0, choices.getSelectionModel().getSelectedIndex());
+                choices.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER,
+                        false, false, false, false));
+                assertNull(popupGrid());
+                assertEquals(20L, first.get("ProductId"));
+                return null;
+            });
+        } finally {
+            Ui.settings().setShowLocatorGridFilterPanel(previous);
+        }
     }
     /** Combines filters without querying SQLite again or assigning a key until the row is accepted. */
     @Test
@@ -297,11 +339,11 @@ class GridLocatorCellTest extends FxTest {
                 assertEquals(1, choices.getItems().size());
                 filter(choices, 1, "g*e%n", KeyCode.ENTER);
                 assertTrue(choices.getItems().isEmpty());
-                assertNull(choices.getSelectionModel().getSelectedItem());
+                checkUnselected(choices);
                 filter(choices, 0, "", KeyCode.DELETE);
                 assertEquals("Red", choices.getColumns().getFirst().getCellData(0));
-                assertSame(choices, popupGrid());
-                assertEquals(1L, first.get("ProductId"));
+                checkUnselected(choices);
+                choices.getSelectionModel().clearAndSelect(0);
                 choices.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER,
                         false, false, false, false));
                 assertNull(popupGrid());

@@ -3320,7 +3320,9 @@ Enable `Ui.settings().setShowLocatorGridFilterPanel(true)` to filter detail
 locator results locally. Each column accepts a substring, a wildcard pattern
 (`*` or `%`) or a comparison such as `>=10`. All active filters must match.
 In a filter, Enter applies, Escape cancels the draft and Delete clears that
-column. In the results, Enter selects and Escape dismisses the popup.
+column. Filtering keeps the selected row if it remains visible. Otherwise,
+select a row before pressing Enter, even if only one match remains.
+Without a selection, Enter leaves the popup open. Escape dismisses it.
 Standalone locators keep their usual layout.
 
 Right-click a lookup or use the locator's `...` button in a form or active
