@@ -1829,6 +1829,12 @@ JSON stores the declaration and omits both runtime values. Supply two
 values for `Between`, an iterable or array for `In`, and no value for
 `Null`. Validation checks the shape of the input for `In` without iterating it.
 
+In JavaFX, pass a dedicated `VBox` to `SqlFilterPanelHandler` and call
+`createFilterControls(filters)`. Pass the result of `collectValues()` to
+`DataModule.listSelectAsync(select, values)`. Only complete criteria are
+returned. Hidden upper bounds are ignored. Use `clear()` to reset the
+editors or `createFilterControls(null)` to remove them.
+
 ## Formatting SQL filters
 
 Use application-defined field names and operators. Bind search values through
