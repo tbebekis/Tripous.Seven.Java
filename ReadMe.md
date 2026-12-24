@@ -2660,8 +2660,12 @@ on the JavaFX thread and ignored after closure.
 Override `registerBroadcaster()` and `unregisterBroadcaster()` to customize
 subscriptions. Call the base methods to retain the default listener.
 Registration follows successful `setup()`. Temporary visual detachment
-and rejected close requests leave the subscription active. Final closure
-or a subsequent startup failure ends it.
+and rejected close requests leave the subscription active. Final closure,
+a subsequent startup failure or hiding the host window ends it. JavaFX
+reports both window closure and an explicit `hide()` as `WINDOW_HIDDEN`.
+When a tab is removed directly, the form checks membership on the next
+JavaFX event turn. Reinserting it synchronously preserves the opening,
+including when moving it to another window.
 
 Use `closeForm()` to request closure. All close requests pass through
 this overridable method. Delegate to `super.closeForm()` for the single

@@ -45,8 +45,6 @@ public class AppFormDialog extends Stage {
         form.setup(context);
         if (!form.isDisposed()) {
             try {
-                // Hiding the owner can remove the window without a close request.
-                addEventHandler(WindowEvent.WINDOW_HIDDEN, event -> form.hostHidden());
                 form.getStyleClass().add("modal-dialog");
                 show();
             } catch (RuntimeException failure) {

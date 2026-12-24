@@ -26,7 +26,9 @@ import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.BorderPane;
 import javafx.stage.Stage;
+import javafx.stage.Window;
 import javafx.stage.WindowEvent;
+import javafx.util.Subscription;
 import tripous.Broadcaster;
 import tripous.BroadcasterArgs;
 import tripous.IBroadcasterListener;
@@ -36,6 +38,9 @@ public class AppForm extends BorderPane implements IBroadcasterListener {
     private final CompletableFuture<Void> startup = new CompletableFuture<>();
     private final CompletableFuture<Void> closure = new CompletableFuture<>();
     private final EventHandler<Event> closeRequest = this::handleCloseRequest;
+    private final EventHandler<WindowEvent> windowHidden = event -> hostHidden();
+    private Subscription tabSubscription = Subscription.EMPTY;
+    private Window observedWindow;
     private FormContext context;
     private String titleText;
     private boolean setupDone;
@@ -62,15 +67,47 @@ public class AppForm extends BorderPane implements IBroadcasterListener {
             }
         }
     }
+    /** Follows a host transfer while retaining the last window during temporary visual detachment. */
+    private void observeWindow(Window window) {
+        if (window != null && window != observedWindow) {
+            releaseWindow();
+            observedWindow = window;
+            window.addEventHandler(WindowEvent.WINDOW_HIDDEN, windowHidden);
+        }
+    }
+    /** Stops observing the window before releasing any host controls. */
+    private void releaseWindow() {
+        if (observedWindow != null) {
+            observedWindow.removeEventHandler(WindowEvent.WINDOW_HIDDEN, windowHidden);
+            observedWindow = null;
+        }
+    }
+    /** Waits for synchronous tab reordering to finish before treating removal as final. */
+    private void observeTab(Tab tab) {
+        var membership = tab.tabPaneProperty().subscribe((previous, current) -> {
+            if (current == null) {
+                Platform.runLater(() -> {
+                    if (tab.getTabPane() == null) {
+                        hostHidden();
+                    }
+                });
+            }
+        });
+        var window = tab.tabPaneProperty().flatMap(TabPane::sceneProperty)
+                .flatMap(Scene::windowProperty).subscribe(this::observeWindow);
+        tabSubscription = membership.and(window);
+    }
     /** Installs the form and routes host close requests through the same veto. */
     private void attachHost() {
         var tab = parentTabPage();
         var stage = parentWindow();
         if (tab != null) {
+            observeTab(tab);
             tab.setClosable(closableByUser);
             tab.addEventFilter(Tab.TAB_CLOSE_REQUEST_EVENT, closeRequest);
             tab.setContent(this);
         } else if (stage != null) {
+            observeWindow(stage);
             stage.addEventFilter(WindowEvent.WINDOW_CLOSE_REQUEST, closeRequest);
             if (stage.getScene() == null) {
                 stage.setScene(new Scene(this));
@@ -109,6 +146,9 @@ public class AppForm extends BorderPane implements IBroadcasterListener {
     }
     /** Releases the host even when custom subscription cleanup fails. */
     private void detachHost() {
+        tabSubscription.unsubscribe();
+        tabSubscription = Subscription.EMPTY;
+        releaseWindow();
         var tab = parentTabPage();
         var stage = parentWindow();
         if (tab != null) {
@@ -121,7 +161,7 @@ public class AppForm extends BorderPane implements IBroadcasterListener {
             }
         } else if (stage != null) {
             stage.removeEventFilter(WindowEvent.WINDOW_CLOSE_REQUEST, closeRequest);
-            if (stage.getScene() != null && stage.getScene().getRoot() == this) {
+            if (stage.isShowing() && stage.getScene() != null && stage.getScene().getRoot() == this) {
                 stage.close();
             }
         }
@@ -287,7 +327,7 @@ public class AppForm extends BorderPane implements IBroadcasterListener {
         return closure.minimalCompletionStage();
     }
     /** Lets an in-progress close finish before handling a forced window hide. */
-    final void hostHidden() {
+    private void hostHidden() {
         if (!disposed) {
             if (checkingClose || closing) {
                 Platform.runLater(() -> endOpening(null));
