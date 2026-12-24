@@ -95,11 +95,17 @@ public final class UiFactory {
     }
     /** Adds an initially expanded field group to the supplied parent. */
     public static TitledPane createExpander(Node parent, String caption) {
+        var group = createExpander(caption);
+        addChild(parent, group);
+        return group;
+    }
+    /** Prepares an unattached group for a layout assembled in one operation. */
+    static TitledPane createExpander(String caption) {
         var group = new TitledPane();
+        group.setMinWidth(0);
         group.setText(caption);
         group.setMaxWidth(Double.MAX_VALUE);
         VBox.setMargin(group, new Insets(0, 0, 8, 0));
-        addChild(parent, group);
         return group;
     }
     /** Creates permanent item tabs. */

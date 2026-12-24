@@ -3242,6 +3242,12 @@ caller retains the module and its work views.
 to customize ordinary fields. `UiFactory` provides field labels, large memo
 editors and display-only images from byte arrays or local paths.
 
+`UiItemPage` groups bindable fields in definition order and opens General
+by default. Each group fits one to three columns using `formColumnWidth()`
+and the requested column count. Fields flow down each column before moving
+right. Resizing keeps the same editors and pending input. Large memos
+appear in their own collapsed groups.
+
 ### Applying field definitions
 
 Pass a `FieldDef` as the last argument to any `ItemBinder` field overload. The binder reads the metadata at binding time. Rebind the field after changing its definition.

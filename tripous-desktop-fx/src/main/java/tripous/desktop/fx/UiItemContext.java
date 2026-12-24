@@ -127,7 +127,7 @@ public class UiItemContext implements AutoCloseable {
     }
     /** Limits the layout to one through three columns. */
     public void setColumnCount(int value) {
-        columnCount = Math.clamp(value, 1, 3);
+        columnCount = UiItemPage.normalizeColumnCount(value);
     }
     /** Returns the page's editor callback. */
     public ICreateEditor createEditorFunc() {
