@@ -1348,6 +1348,12 @@ custom renderer with \`TypeStore\` and set \`desktopControlClassName\` on its
 definition. Call \`getFactBoxText()\` to collect the current sections even
 when the pane is hidden.
 
+A remote item source implements `IFactBoxDataSource.loadFactBoxesAsync(rowId)`
+to return the saved item's packets in one request. The page keeps Info local,
+matches custom sections by name and loads only while visible. A hidden pane
+retains results for the same row and clears them when the row changes.
+Renderers should clear their content on `bindFactBox(context, null)`.
+
 ## Saving an item with DataModule
 
 Call `commit(false)` to save the tree and return its primary key. Use

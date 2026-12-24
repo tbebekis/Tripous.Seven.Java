@@ -58,6 +58,7 @@ import tripous.data.ItemFactBoxContext;
 import tripous.data.ItemFactBoxDef;
 import tripous.data.ItemInfoFactBoxProvider;
 import tripous.data.LookupItem;
+import tripous.data.JsonItemFactBox;
 import tripous.data.MemTable;
 
 /** Hosts an item layout and supplies its overridable editor factory. */
@@ -77,7 +78,10 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
     private final Map<Tab, ItemFactBoxDef> factBoxes = new LinkedHashMap<>();
     private SplitPane split;
     private TabPane tabs;
+    private Tab infoTab;
     private Tab dataTab;
+    private long remoteFactBoxVersion;
+    private Object remoteFactBoxKey;
     private double paneWidth = 280;
     private boolean binding;
     private boolean closed;
@@ -134,6 +138,8 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
     /** Removes the page's view subscriptions and releases the generated controls. */
     private void detachPage() {
         closed = true;
+        remoteFactBoxVersion++;
+        remoteFactBoxKey = null;
         if (dsMaster != null) {
             dsMaster.removePositionChangingListener(beforeChange);
             dsMaster.removePositionListener(afterChange);
@@ -143,6 +149,7 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
         changed.clear();
         if (tabs != null) {
             removeDataTab();
+            infoTab = null;
             factBoxes.clear();
             tabs.getTabs().clear();
             split.getItems().clear();
@@ -286,7 +293,8 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
         tabs.setMinWidth(220);
         tabs.setPrefWidth(paneWidth);
         SplitPane.setResizableWithParent(tabs, false);
-        factBoxes.put(new Tab(Texts.L("Info")), null);
+        infoTab = new Tab(Texts.L("Info"));
+        tabs.getTabs().add(infoTab);
         for (var def : getVisibleFactBoxes()) {
             if (Strings.isSameText(def.name(), "Structure") && Strings.isSameText(def.providerClassName(),
                     DataModuleStructureFactBoxProvider.class.getName())) {
@@ -319,18 +327,105 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
         }
     }
     /** Reuses a successful control and replaces failed content so a previous row cannot leak. */
-    private void bindFactBox(Tab tab, ItemFactBoxDef def) {
+    private void bindFactBox(Tab tab, Object data) {
+        var def = factBoxes.get(tab);
+        boolean remote = def != null && context.dataSource() instanceof IFactBoxDataSource;
         try {
             var request = createFactBoxContext(def);
             var control = tab.getContent() instanceof ItemFactBoxControl existing ? existing : createFactBoxControl(def);
-            Object data = def == null ? createStandardInfoFactBoxData(request) : getFactBoxData(def, request);
-            control.bindFactBox(request, data);
+            if (remote && data != null) {
+                control.bindRemoteFactBox(request, data);
+            } else if (remote) {
+                control.bindFactBox(request, null);
+            } else {
+                control.bindFactBox(request, def == null ? createStandardInfoFactBoxData(request) : getFactBoxData(def, request));
+            }
             tab.setContent(control);
         } catch (SQLException | RuntimeException ex) {
             var lbl = new Label(Objects.toString(ex.getMessage(), ex.getClass().getSimpleName()));
             lbl.setWrapText(true);
             tab.setContent(lbl);
         }
+    }
+
+    //  ● Remote FactBoxes
+    /** Preserves the key type and excludes rows without a saved identity. */
+    private Object savedKey(DataRow row) {
+        if (row == null || (row.state() != DataRowState.Unchanged && row.state() != DataRowState.Modified)) {
+            return null;
+        }
+        String key = context.moduleDef().table().keyField();
+        return key != null && row.containsColumn(key) ? row.get(key) : null;
+    }
+    /** Checks the queued request both before dispatch and after asynchronous completion. */
+    private boolean acceptsFactBoxes(long version, DataRow row, Object key) {
+        return version == remoteFactBoxVersion && isFactBoxPaneVisible() && row == currentRow()
+                && Objects.equals(key, savedKey(row));
+    }
+    /** Clears obsolete data even while hidden. A same-row hide keeps the last successful result. */
+    private void queueRemoteFactBoxes(IFactBoxDataSource source) {
+        long version = ++remoteFactBoxVersion;
+        var row = currentRow();
+        Object key = savedKey(row);
+        boolean reset = key == null || !Objects.equals(key, remoteFactBoxKey);
+        remoteFactBoxKey = key;
+        boolean hasControls = false;
+        for (var entry : factBoxes.entrySet()) {
+            var tab = entry.getKey();
+            if (reset || !(tab.getContent() instanceof ItemFactBoxControl control)
+                    || control.context() == null || control.context().row() != row) {
+                bindFactBox(tab, null);
+            }
+            hasControls |= tab.getContent() instanceof ItemFactBoxControl;
+        }
+        if (hasControls && key != null && isFactBoxPaneVisible()) {
+            Platform.runLater(() -> loadRemoteFactBoxes(source, version, row, key));
+        }
+    }
+    /** Starts one request for all custom tabs and marshals its result back to JavaFX. */
+    private void loadRemoteFactBoxes(IFactBoxDataSource source, long version, DataRow row, Object key) {
+        if (!acceptsFactBoxes(version, row, key)) {
+            return;
+        }
+        try {
+            source.loadFactBoxesAsync(key).whenCompleteAsync((packets, failure) -> {
+                if (!acceptsFactBoxes(version, row, key)) {
+                    return;
+                }
+                if (failure != null) {
+                    logFactBoxFailure(failure);
+                    return;
+                }
+                for (var entry : factBoxes.entrySet()) {
+                    if (!acceptsFactBoxes(version, row, key)) {
+                        return;
+                    }
+                    bindFactBox(entry.getKey(), packetData(packets, entry.getValue().name()));
+                }
+            }, Platform::runLater);
+        } catch (RuntimeException ex) {
+            if (acceptsFactBoxes(version, row, key)) {
+                logFactBoxFailure(ex);
+            }
+        }
+    }
+    /** Uses the first matching packet and clears missing or empty sections. */
+    private static Object packetData(List<JsonItemFactBox> packets, String name) {
+        if (packets != null) {
+            for (var packet : packets) {
+                if (packet != null && Strings.isSameText(name, packet.name())) {
+                    return packet.data();
+                }
+            }
+        }
+        return null;
+    }
+    /** Reports current request failures without interrupting editing. */
+    private static void logFactBoxFailure(Throwable failure) {
+        if (failure instanceof CompletionException && failure.getCause() != null) {
+            failure = failure.getCause();
+        }
+        LogBox.appendLine("FactBox: " + failure.getMessage());
     }
 
     //  ● Construction
@@ -487,7 +582,12 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
     protected void refreshFactBoxes() {
         if (tabs != null) {
             refreshDataFactBox();
-            factBoxes.forEach(this::bindFactBox);
+            bindFactBox(infoTab, null);
+            if (context.dataSource() instanceof IFactBoxDataSource source) {
+                queueRemoteFactBoxes(source);
+            } else {
+                factBoxes.keySet().forEach(tab -> bindFactBox(tab, null));
+            }
         }
     }
     /** Returns whether the page has created its inspector. */
@@ -518,6 +618,9 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
                 ((ItemDataFactBox) dataTab.getContent()).close();
             }
         }
+        if (context.dataSource() instanceof IFactBoxDataSource source) {
+            queueRemoteFactBoxes(source);
+        }
     }
     /** Honors the desktop setting when invoked by a form command. */
     public void toggleFactBoxPane() {
@@ -536,7 +639,9 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
                     text.append(tbl.name()).append('\n').append(FactBoxText.formatTable(tbl)).append("\n\n");
                 }
             } else if (tab.getContent() instanceof ItemFactBoxControl control
-                    && control.context() != null && control.context().row() == currentRow()) {
+                    && control.context() != null && control.context().row() == currentRow()
+                    && (tab == infoTab || !(context.dataSource() instanceof IFactBoxDataSource)
+                        || Objects.equals(remoteFactBoxKey, savedKey(currentRow())))) {
                 String section = control.getClipboardText();
                 if (!Strings.trim(section).isEmpty()) {
                     text.append(tab.getText()).append('\n').append(section).append("\n\n");
