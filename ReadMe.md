@@ -3059,6 +3059,10 @@ to hide local connection testing. The preview masks passwords and extra
 option values. `showInfo(name, provider, timeout, caller)` displays a
 read-only summary without receiving the connection string.
 
+`DatabaseWorkbenchForm` hosts `connectionExplorer()` and `interactiveSql()`.
+The console follows the initial and subsequent selections in the explorer.
+The form refuses close requests while a SQL batch is active.
+
 Use `DbConnectionExplorerControl.setConnections` to display named connections
 and their already loaded schemas. Call `reload()` after changing the assigned
 list to rebuild the tree without querying the database. Connect and Refresh

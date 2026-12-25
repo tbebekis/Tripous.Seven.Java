@@ -22,6 +22,7 @@ import tripous.UserContext;
 public class FormContext {
     static {
         TypeStore.register(AppForm.class);
+        TypeStore.register(DatabaseWorkbenchForm.class);
         TypeStore.register(ResourceTranslationsForm.class);
     }
 

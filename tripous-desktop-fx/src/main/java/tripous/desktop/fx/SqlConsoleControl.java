@@ -276,6 +276,10 @@ public class SqlConsoleControl extends BorderPane {
     }
 
     //  ● SQL execution
+    /** Includes pending confirmations and error reporting in the workbench close guard. */
+    boolean isExecuting() {
+        return executing;
+    }
     /** Returns the optional confirmation callback for non-SELECT statements. */
     public Function<SqlConsoleStatementItem, CompletionStage<Boolean>> confirmExecStatementAsync() {
         return confirmExecStatementAsync;
