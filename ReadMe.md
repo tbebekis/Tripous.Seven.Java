@@ -3463,6 +3463,10 @@ Use `bindDataSource(definition, source, finder)` to supply an
 `IRegistryItemFinder` for one opening. The primary and one-to-one item
 binders resolve lookup and locator definitions through that finder.
 The default finder reads `DesktopRegistry` and `DataRegistry`.
+For an independent session, pass `DesktopRegistryPacket.exportLocalJson()`
+or a server packet to `DesktopSessionRegistry.loadJson(text)`. Supply the
+returned finder to `DataFormContext.createWithDataSource`. The loader
+preserves class names and resolves form modules within the packet.
 `detailReferences()` returns the source when it implements
 `IDetailReferenceSource`, or null otherwise. Master, one-to-one and detail
 editors use the provider's preloaded choices per field and delegate locator

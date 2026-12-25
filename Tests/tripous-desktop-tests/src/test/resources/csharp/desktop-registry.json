@@ -1,0 +1,103 @@
+{
+  "Forms": [
+    {
+      "ClassName": "Tripous.Avalon.Desktop.DataForm",
+      "ItemClassName": "Tripous.Avalon.Desktop.ItemPage",
+      "ReferenceMenuClassName": "Tripous.Avalon.Desktop.ReferenceContextMenu",
+      "Module": "Order",
+      "Group": "Sales",
+      "IsReadOnly": false,
+      "SecurityLevel": "None",
+      "FactBoxes": [
+        {
+          "IsVisible": true,
+          "Name": "Summary",
+          "TitleKey": "Summary"
+        }
+      ],
+      "Name": "SalesOrders",
+      "TitleKey": "Sales Orders"
+    }
+  ],
+  "Modules": [
+    {
+      "SecurityLevel": "None",
+      "Group": "General",
+      "IsSingleSelect": false,
+      "UseFilters": true,
+      "ItemCaptionField": "Notes",
+      "DetailOrder": {},
+      "RequireRowVersionOnDelete": false,
+      "SelectList": [],
+      "Stocks": [],
+      "FactBoxes": [],
+      "CascadeDeletes": true,
+      "ClassName": "Tripous.Data.DataModule",
+      "ConnectionName": "DEFAULT",
+      "Table": {
+        "Alias": "Orders",
+        "Joins": [],
+        "KeyField": "Id",
+        "DetailField": "",
+        "IsOneToOne": false,
+        "IsUiVisible": true,
+        "FieldGroups": [],
+        "Fields": [
+          {
+            "Group": "General",
+            "IsNullable": true,
+            "DisplayWidth": 0,
+            "Decimals": -1,
+            "ToolTip": "Notes",
+            "DataType": "String",
+            "MaxLength": -1,
+            "Flags": "None",
+            "Name": "Notes"
+          }
+        ],
+        "Details": [],
+        "Name": "Orders",
+        "TitleKey": "Orders"
+      },
+      "Name": "Order",
+      "TitleKey": "Order"
+    }
+  ],
+  "Lookups": [
+    {
+      "UseNullItem": false,
+      "ValueField": "Id",
+      "DisplayField": "Name",
+      "ConnectionName": "DEFAULT",
+      "ClassName": "Tripous.Data.LookupSource",
+      "Form": "City",
+      "Name": "City",
+      "TitleKey": "City"
+    }
+  ],
+  "Locators": [
+    {
+      "ClassName": "Tripous.Data.Locator",
+      "Source": "Customer",
+      "KeyField": "Id",
+      "AllowedActions": "All",
+      "Form": "Customer",
+      "WebForm": "Customer",
+      "Fields": [
+        {
+          "DataType": "String",
+          "Name": "Title",
+          "TitleKey": "Title"
+        }
+      ],
+      "SingleRowSearchFields": [],
+      "MultiRowSearchFields": [],
+      "ResultFields": [],
+      "ListVisibleFields": [],
+      "MinimumSearchLength": 3,
+      "MaximumResultCount": 75,
+      "Name": "Customer",
+      "TitleKey": "Customer"
+    }
+  ]
+}
