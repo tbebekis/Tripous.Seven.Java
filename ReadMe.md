@@ -2676,6 +2676,11 @@ and filter panels and the registered `ItemPage`. Override `createToolBar()`,
 `createSelectListToolBar()` or `createItemPanel()` to customize the layout.
 Closing the form releases its bindings and work table listeners.
 
+List focuses Refresh List. Insert and Edit focus the first visible editable
+field. Override `isEditableFocusControl()` to recognize a custom editor.
+Tab and Shift+Tab wrap inside the item panel. Detail grids finish their
+own cell navigation before focus leaves the grid.
+
 Use `canExecute(action)` and `execute(action)` on the JavaFX thread. A blocked
 request does nothing. An unavailable initial List, Insert or Edit fails setup.
 Override `executing()` to veto an action and `executed()` to observe success.

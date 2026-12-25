@@ -27,12 +27,14 @@ import javafx.application.Platform;
 import javafx.event.Event;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.DatePicker;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TextField;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
+import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 import javafx.stage.WindowEvent;
@@ -153,6 +155,10 @@ public class DataFormContextTest extends FxTest {
             checkMenu(false, false);
         }
 
+        /** Checks the actual toolbar button independently of its localized caption. */
+        void checkListFocus() {
+            assertSame(btnRefreshList, getScene().getFocusOwner());
+        }
         /** Supplies deterministic answers to discard and delete prompts. */
         @Override
         protected CompletionStage<Boolean> confirm(String message) {
@@ -475,6 +481,147 @@ public class DataFormContextTest extends FxTest {
                 }
                 return null;
             });
+        }
+    }
+    /** Sends an unmodified Tab or Shift+Tab through the current scene owner. */
+    private static void tab(Scene scene, boolean reverse) {
+        scene.getFocusOwner().fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.TAB,
+                reverse, false, false, false));
+    }
+    /** Verifies native JavaFX traversal around a closed date picker without a form handler. */
+    @Test
+    void traversesDatePicker() throws Exception {
+        onFx(() -> {
+            var stage = new Stage();
+            var edtBefore = new TextField();
+            var picker = new DatePicker();
+            var edtAfter = new TextField();
+            var scene = new Scene(new VBox(edtBefore, picker, edtAfter));
+            try {
+                stage.setScene(scene);
+                stage.show();
+                picker.requestFocus();
+                assertSame(picker, scene.getFocusOwner());
+                tab(scene, true);
+                assertSame(edtBefore, scene.getFocusOwner());
+                tab(scene, false);
+                assertSame(picker, scene.getFocusOwner());
+                tab(scene, false);
+                assertSame(edtAfter, scene.getFocusOwner());
+            } finally {
+                stage.close();
+            }
+            return null;
+        });
+    }
+    /** Cycles the generated page without taking Tab from an editable grid or its active editor. */
+    @Test
+    void cyclesGeneratedItem(@TempDir Path directory) throws Exception {
+        prepareDetails(directory);
+        new SqlStore(connection).execSql("alter table Customer add City text");
+        definition.table().findField("Name").setFlags(FieldFlags.ReadOnlyEdit);
+        definition.table().addString("City", 40);
+        var opening = DataFormContext.create(name);
+        try (var module = opening.module()) {
+            var created = onFx(ListForm::new);
+            var stage = onFx(Stage::new);
+            try {
+                onFx(() -> {
+                    created.setup(opening).toCompletableFuture().join();
+                    stage.setScene(new Scene(created, 900, 600));
+                    stage.show();
+                    return null;
+                });
+                onFx(() -> {
+                    created.checkListFocus();
+                    created.runAction(DataFormAction.Edit);
+                    return null;
+                });
+                onFx(() -> {
+                    var scene = stage.getScene();
+                    assertSame(created.editor("City"), scene.getFocusOwner());
+                    var grid = created.itemPage().getDetailInfo("Lines").grid();
+                    grid.requestFocus();
+                    grid.getSelectionModel().clearAndSelect(0, grid.getColumns().getFirst());
+                    tab(scene, false);
+                    assertSame(grid, scene.getFocusOwner());
+                    assertEquals(1, grid.getFocusModel().getFocusedIndex());
+                    var edtQty = EditableGridTest.editor(grid, 0, TextField.class);
+                    edtQty.setText("bad");
+                    tab(scene, false);
+                    assertSame(edtQty, scene.getFocusOwner());
+                    edtQty.setText("25");
+                    tab(scene, false);
+                    assertSame(grid, scene.getFocusOwner());
+                    assertEquals(25, grid.getItems().getLast().get("Qty"));
+                    tab(scene, false);
+                    assertNotSame(grid, scene.getFocusOwner());
+                    assertTrue(created.itemPage().isFocusWithin(), () -> "Unexpected focus " + scene.getFocusOwner());
+                    tab(scene, true);
+                    assertSame(grid, scene.getFocusOwner());
+                    return null;
+                });
+            } finally {
+                onFx(() -> {
+                    created.closeForm();
+                    stage.close();
+                    return null;
+                });
+            }
+        }
+    }
+    /** An Insert cycles in both directions and skips hidden or disabled editors. */
+    @Test
+    void cyclesInsertEditors(@TempDir Path directory) throws Exception {
+        prepareDatabase(directory);
+        var store = new SqlStore(connection);
+        for (String field : List.of("Hidden", "Disabled", "City")) {
+            store.execSql("alter table Customer add " + field + " text");
+            definition.table().addString(field, 40);
+        }
+        var opening = DataFormContext.create(name).setStartAction(DataFormAction.Insert);
+        try (var module = opening.module()) {
+            var created = onFx(ListForm::new);
+            var stage = onFx(Stage::new);
+            try {
+                onFx(() -> {
+                    created.setup(opening).toCompletableFuture().join();
+                    created.editor("Hidden").setVisible(false);
+                    created.editor("Disabled").setDisable(true);
+                    stage.setScene(new Scene(created, 900, 600));
+                    stage.show();
+                    return null;
+                });
+                onFx(() -> {
+                    var scene = stage.getScene();
+                    var edtName = created.editor("Name");
+                    var edtCity = created.editor("City");
+                    assertSame(edtName, scene.getFocusOwner());
+                    for (boolean reverse : List.of(false, true)) {
+                        boolean reachedCity = false;
+                        for (int step = 0; step < 20; step++) {
+                            tab(scene, reverse);
+                            var owner = scene.getFocusOwner();
+                            assertTrue(created.itemPage().isFocusWithin(), () -> "Unexpected focus " + owner);
+                            assertNotSame(created.editor("Hidden"), owner);
+                            assertNotSame(created.editor("Disabled"), owner);
+                            if (owner == edtName) {
+                                break;
+                            }
+                            reachedCity |= owner == edtCity;
+                        }
+                        assertTrue(reachedCity);
+                        assertSame(edtName, scene.getFocusOwner());
+                    }
+                    return null;
+                });
+            } finally {
+                onFx(() -> {
+                    created.closeForm();
+                    stage.close();
+                    return null;
+                });
+            }
         }
     }
     /** Rechecks the form veto for toolbar, shortcut and direct calls after a state transition. */

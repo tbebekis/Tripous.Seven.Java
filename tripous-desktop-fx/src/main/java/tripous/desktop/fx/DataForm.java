@@ -24,8 +24,10 @@ import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBase;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.CheckMenuItem;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.ComboBoxBase;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Control;
 import javafx.scene.control.DatePicker;
@@ -39,6 +41,7 @@ import javafx.scene.control.TextInputControl;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
+import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
@@ -120,6 +123,54 @@ public class DataForm extends AppForm {
     private boolean hasFactBoxItem() {
         return !isDisposed() && hasVisibleFactBoxes() && itemPage != null && itemPage.hasFactBoxPane()
                 && (formState == DataFormState.Insert || formState == DataFormState.Edit);
+    }
+
+    //  ● Item focus
+    /** Treats compound editors and grids as single stops regardless of their current skin. */
+    private static boolean hasFocusChildren(Node node) {
+        return !(node instanceof TableView<?> || node instanceof ComboBoxBase<?> || node instanceof TextInputControl);
+    }
+    /** Finds the first or last live stop without scanning all intermediate controls. */
+    private static Node edgeTabStop(Parent container, boolean last) {
+        var children = container.getChildrenUnmodifiable();
+        for (var node : last ? children.reversed() : children) {
+            if (!node.isVisible() || node.isDisabled()) {
+                continue;
+            }
+            if (!last && node.isFocusTraversable()) {
+                return node;
+            }
+            if (node instanceof Parent parent && hasFocusChildren(node)) {
+                var stop = edgeTabStop(parent, last);
+                if (stop != null) {
+                    return stop;
+                }
+            }
+            if (last && node.isFocusTraversable()) {
+                return node;
+            }
+        }
+        return null;
+    }
+    /** Wraps only at the two ends of the item panel. Interior traversal stays with JavaFX. */
+    private void cycleItemFocus(KeyEvent event) {
+        if (event.getCode() != KeyCode.TAB || event.isControlDown() || event.isAltDown() || event.isMetaDown()
+                || isDisposed() || !pnlItem.isVisible() || getScene() == null) {
+            return;
+        }
+        var owner = getScene().getFocusOwner();
+        boolean reverse = event.isShiftDown();
+        if (owner instanceof ComboBoxBase<?> box && box.isShowing()) {
+            return;
+        }
+        if (owner == null || owner != edgeTabStop(pnlItem, !reverse)) {
+            return;
+        }
+        if (owner instanceof TableView<?> table && GridEditController.handlesTab(table, reverse)) {
+            return;
+        }
+        event.consume();
+        edgeTabStop(pnlItem, reverse).requestFocus();
     }
 
     //  ● Work tables
@@ -324,6 +375,7 @@ public class DataForm extends AppForm {
         pnlSideBar.setMinWidth(250);
         pnlSideBar.setPrefWidth(250);
         SplitPane.setResizableWithParent(pnlSideBar, false);
+        pnlItem.addEventFilter(KeyEvent.KEY_PRESSED, this::cycleItemFocus);
         pnlItem.setVisible(false);
         pnlItem.managedProperty().bind(pnlItem.visibleProperty());
         pnlList.managedProperty().bind(pnlList.visibleProperty());
@@ -533,15 +585,21 @@ public class DataForm extends AppForm {
             }
         });
     }
+    /** Recognizes editable fields, including the individual text editors of a LocatorBox. */
+    protected boolean isEditableFocusControl(Control control) {
+        return control != null && control.isVisible() && control.isFocusTraversable() && !control.isDisabled()
+                && (control instanceof TextInputControl input && input.isEditable()
+                    || control instanceof ComboBox<?> || control instanceof DatePicker || control instanceof CheckBox);
+    }
     /** Finds the first visible editor in layout order. */
     @Override
     protected Control findFirstFocusableControl(Parent container) {
         for (var node : container.getChildrenUnmodifiable()) {
             if (node.isVisible() && !node.isDisabled()) {
-                if (node instanceof Control control && control.isFocusTraversable()) {
+                if (node instanceof Control control && isEditableFocusControl(control)) {
                     return control;
                 }
-                if (node instanceof Parent parent) {
+                if (node instanceof Parent parent && hasFocusChildren(node)) {
                     var found = findFirstFocusableControl(parent);
                     if (found != null) {
                         return found;

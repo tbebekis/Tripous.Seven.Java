@@ -81,12 +81,34 @@ final class GridEditController {
         }
     }
 
-    /** Searches visible columns from the actual origin, crossing at most one row boundary. */
+    //  ● Tab navigation
+    /** Moves to the same destination used by a host checking for a grid boundary. */
     private static boolean moveTab(TableView<DataRow> grid, int row, int col, int direction) {
+        var next = tabDestination(grid, row, col, direction);
+        if (next == null) {
+            return false;
+        }
+        select(grid, next.getRow(), grid.getVisibleLeafIndex(next.getTableColumn()));
+        return true;
+    }
+    /** Leaves active editors and internal cell navigation in charge of their own Tab presses. */
+    static <T> boolean handlesTab(TableView<T> grid, boolean reverse) {
+        if (grid.getEditingCell() != null) {
+            return true;
+        }
+        var focus = grid.getFocusModel();
+        if (focus == null) {
+            return false;
+        }
+        TablePosition<T, ?> cell = focus.getFocusedCell();
+        return tabDestination(grid, cell.getRow(), grid.getVisibleLeafIndex(cell.getTableColumn()), reverse ? -1 : 1) != null;
+    }
+    /** Searches visible columns from the actual origin, crossing at most one row boundary. */
+    private static <T> TablePosition<T, ?> tabDestination(TableView<T> grid, int row, int col, int direction) {
         var columns = grid.getVisibleLeafColumns();
         int count = grid.getItems().size();
         if (!grid.isEditable() || count == 0 || columns.isEmpty()) {
-            return false;
+            return null;
         }
         if (row < 0 || col < 0) {
             row = direction > 0 ? 0 : count - 1;
@@ -97,16 +119,15 @@ final class GridEditController {
             if (col < 0 || col >= columns.size()) {
                 row += direction;
                 if (row < 0 || row >= count) {
-                    return false;
+                    return null;
                 }
                 col = direction > 0 ? 0 : columns.size() - 1;
             }
             if (columns.get(col).isEditable()) {
-                select(grid, row, col);
-                return true;
+                return new TablePosition<>(grid, row, columns.get(col));
             }
         }
-        return false;
+        return null;
     }
 
     //  ● Construction
