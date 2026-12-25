@@ -3053,6 +3053,10 @@ to hide local connection testing. The preview masks passwords and extra
 option values. `showInfo(name, provider, timeout, caller)` displays a
 read-only summary without receiving the connection string.
 
+Use `TripousAboutDialog.showAsync(owner, name, description, Main.class)`
+to show the application version from its package or module. The dialog
+omits the version when release metadata is unavailable.
+
 ### Desktop logging and exception handling
 
 When `Ui` initializes, it preserves an existing `Sys.uiLogProc()` callback.

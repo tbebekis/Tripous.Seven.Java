@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit;
 
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.Hyperlink;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.TextArea;
@@ -32,6 +33,7 @@ import tripous.desktop.fx.MessageBox;
 import tripous.desktop.fx.MessageBoxMode;
 import tripous.desktop.fx.ModalResult;
 import tripous.desktop.fx.PleaseWaitDialog;
+import tripous.desktop.fx.TripousAboutDialog;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -53,6 +55,76 @@ public class BasicDialogsTest extends FxTest {
         assertNotNull(focused);
         focused.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", code, false, false, false, false));
         focused.fireEvent(new KeyEvent(KeyEvent.KEY_RELEASED, "", "", code, false, false, false, false));
+    }
+
+    //  ● About
+    /** Displays the host module version, packaged logo, description and Java repository. */
+    @Test
+    void aboutApplication() throws Exception {
+        var owner = onFx(() -> {
+            var stage = new Stage();
+            stage.show();
+            return stage;
+        });
+        try {
+            String description = "A description that wraps across multiple lines. ".repeat(5);
+            var result = onFx(() -> TripousAboutDialog.showAsync(owner, "Orders", description, String.class)
+                    .toCompletableFuture());
+            onFx(() -> {
+                var dialog = current(TripousAboutDialog.class);
+                assertFalse(result.isDone());
+                assertSame(owner, dialog.getOwner());
+                assertEquals(Modality.WINDOW_MODAL, dialog.getModality());
+                assertFalse(dialog.isResizable());
+                assertEquals("About Orders", dialog.getTitle());
+                var root = dialog.getScene().getRoot();
+                var labels = root.lookupAll(".label").stream().filter(Label.class::isInstance)
+                        .map(Label.class::cast).map(Label::getText).toList();
+                String version = String.class.getModule().getDescriptor().rawVersion().orElseThrow().split("\\+", 2)[0];
+                assertTrue(labels.containsAll(List.of("Orders v" + version, description, "Built with Tripous.Seven")));
+                var lblDescription = root.lookupAll(".label").stream().filter(Label.class::isInstance)
+                        .map(Label.class::cast).filter(lbl -> description.equals(lbl.getText())).findFirst().orElseThrow();
+                root.applyCss();
+                root.layout();
+                assertTrue(lblDescription.isWrapText());
+                assertTrue(lblDescription.getHeight() >= lblDescription.prefHeight(lblDescription.getWidth()) - 1);
+                var logo = ((ImageView) root.lookup(".image-view")).getImage();
+                assertFalse(logo.isError());
+                assertEquals(104, logo.getWidth());
+                assertEquals(104, logo.getHeight());
+                var link = (Hyperlink) root.lookup(".hyperlink");
+                assertEquals("https://github.com/tbebekis/Tripous.Seven.Java", link.getTooltip().getText());
+                var btnClose = button(dialog, "Close");
+                assertTrue(btnClose.isDefaultButton() && btnClose.isCancelButton());
+                btnClose.fire();
+                return null;
+            });
+            result.get(5, TimeUnit.SECONDS);
+        } finally {
+            onFx(() -> {
+                owner.close();
+                return null;
+            });
+        }
+    }
+    /** An unversioned application shows just its name and supports Escape. */
+    @Test
+    void aboutWithoutVersion() throws Exception {
+        var result = onFx(() -> TripousAboutDialog.showAsync(null, "Orders", "Sales", BasicDialogsTest.class)
+                .toCompletableFuture());
+        onFx(() -> {
+            var dialog = current(TripousAboutDialog.class);
+            try {
+                assertTrue(dialog.getScene().getRoot().lookupAll(".label").stream()
+                        .anyMatch(node -> node instanceof Label lbl && "Orders".equals(lbl.getText())));
+                press(dialog, KeyCode.ESCAPE);
+                assertFalse(dialog.isShowing());
+            } finally {
+                dialog.hide();
+            }
+            return null;
+        });
+        result.get(5, TimeUnit.SECONDS);
     }
 
     //  ● Messages

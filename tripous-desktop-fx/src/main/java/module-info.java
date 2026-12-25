@@ -8,6 +8,7 @@
 
 /** JavaFX binding for the Tripous data model. */
 module tripous.desktop.fx {
+    requires java.desktop;
     requires tripous;
     requires transitive javafx.controls;
     requires transitive tripous.data;
