@@ -61,7 +61,7 @@ final class GridLookupCell<T, U> extends TableCell<DataRow, T> {
         error = new GridEditorError(this, cbo);
         cbo.valueProperty().addListener((sender, previous, value) -> error.clear());
         cbo.focusedProperty().addListener((sender, previous, focused) -> {
-            if (!focused && isEditing()) {
+            if (!focused && isEditing() && (menu == null || !menu.isBusy())) {
                 postBeforeNavigation();
             }
         });
@@ -119,9 +119,11 @@ final class GridLookupCell<T, U> extends TableCell<DataRow, T> {
     }
 
     //  ● Reference commands
-    /** Validates an explicit clear even when the lookup has no empty choice. */
-    private void clearReference(ReferenceMenuCommandContext command) {
-        var message = GridCellEditEvent.check(this, null);
+    /** Managed cells store the key using the underlying column's runtime type. */
+    @SuppressWarnings("unchecked")
+    private void postReference(ReferenceMenuCommandContext command, ReferenceContextMenu.Selection selection) {
+        T value = (T) LookupValues.key(command.menu().target().col().type(), selection.key());
+        var message = GridCellEditEvent.check(this, value);
         if (!command.isCurrent()) {
             return;
         }
@@ -129,9 +131,13 @@ final class GridLookupCell<T, U> extends TableCell<DataRow, T> {
             reject(message);
             return;
         }
-        commitEdit(null);
+        var grid = getTableView();
+        commitEdit(value);
         editingRow = null;
         cbo.hide();
+        if (value != null && grid.getEditingCell() == null) {
+            grid.refresh();
+        }
     }
     /** Detaches a menu when JavaFX completes or recycles its cell. */
     private void releaseMenu() {
@@ -234,7 +240,7 @@ final class GridLookupCell<T, U> extends TableCell<DataRow, T> {
         setText(null);
         setGraphic(cbo);
         if (getTableColumn() instanceof GridDisplayColumn column && column.referenceBinder() != null) {
-            menu = column.referenceBinder().attachMenu(this, cbo, null, this::clearReference);
+            menu = column.referenceBinder().attachMenu(this, cbo, null, this::postReference);
         }
         cbo.requestFocus();
         cbo.show();

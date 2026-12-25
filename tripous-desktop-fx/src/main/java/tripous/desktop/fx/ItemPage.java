@@ -54,9 +54,14 @@ import tripous.data.DataRow;
 import tripous.data.DataRowState;
 import tripous.data.DataView;
 import tripous.data.FieldDef;
+import tripous.data.IDataModule;
 import tripous.data.ItemFactBoxContext;
 import tripous.data.ItemFactBoxDef;
 import tripous.data.ItemInfoFactBoxProvider;
+import tripous.data.LocatorActions;
+import tripous.data.LocatorContext;
+import tripous.data.LocatorRequest;
+import tripous.data.Locators;
 import tripous.data.LookupItem;
 import tripous.data.JsonItemFactBox;
 import tripous.data.MemTable;
@@ -94,8 +99,8 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
             createReferenceContextMenu().initialize(this, binding);
         }
     }
-    /** Checks the original editor and its owner after an asynchronous reload. */
-    private boolean acceptsReload(ReferenceMenuCommandContext command, IDetailReferenceSource provider) {
+    /** Checks the original editor and its owner after an asynchronous operation. */
+    private boolean acceptsReference(ReferenceMenuCommandContext command, IDetailReferenceSource provider) {
         if (!isBindingDone() || context.detailReferences() != provider || !command.isCurrent()
                 || !isShowingEditor(command.caller()) || !canExecute(command)) {
             return false;
@@ -109,15 +114,177 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
                 && binder.bindings().contains(target.binding()));
     }
     /** Returns to JavaFX before checking the page or changing choices. */
-    private CompletionStage<Void> reloadRemote(ReferenceMenuCommandContext command, IDetailReferenceSource provider) {
+    private CompletionStage<Boolean> reloadRemote(ReferenceMenuCommandContext command, IDetailReferenceSource provider) {
         return provider.reloadLookupAsync(command.field()).handleAsync((source, failure) -> {
-            if (acceptsReload(command, provider)) {
+            if (acceptsReference(command, provider)) {
                 if (failure != null) {
                     throw new CompletionException(failure);
                 }
-                command.menu().target().refresh().accept(Objects.requireNonNull(source, "Missing reloaded lookup"));
+                command.menu().target().refresh().accept(Objects.requireNonNull(source, "Missing reloaded lookup"),
+                        command.actionType() != ReferenceMenuActionType.Reload);
+                return true;
             }
-            return null;
+            return false;
+        }, Platform::runLater);
+    }
+    /** Applies the parent opening's registry, user and permissions to a child form. */
+    private boolean canOpenDialog(ReferenceMenuCommandContext command) {
+        if (dataForm == null || !dataForm.canOpenReference() || !isShowingEditor(command.caller())) {
+            return false;
+        }
+        var action = command.actionType();
+        if ((action == ReferenceMenuActionType.Edit || action == ReferenceMenuActionType.View)
+                && command.rowId() == null) {
+            return false;
+        }
+        String name = command.formName();
+        var finder = context.registryFinder();
+        var form = name == null || name.isBlank() ? null : finder.findForm(name);
+        if (form == null || form.isReadOnly() && (action == ReferenceMenuActionType.Add
+                || action == ReferenceMenuActionType.Edit)) {
+            return false;
+        }
+        var module = finder.findModule(form.module());
+        var session = context.module() == null ? dataForm.dataFormContext().userContext() : context.module().userContext();
+        var user = session == null ? null : session.currentUser();
+        return module != null && form.canAccess(user) && module.canAccess(user)
+                && (context.module() != null || context.detailReferences() != null
+                    && dataForm.dataFormContext().referenceDataSourceFactory() != null);
+    }
+    /** Constrains the dialog independently of the actions visible in the editor menu. */
+    private void configureDialog(ReferenceMenuCommandContext command, DataFormContext dialog) {
+        var action = command.actionType();
+        dialog.setStartAction(switch (action) {
+            case ShowList -> DataFormAction.List;
+            case Add -> DataFormAction.Insert;
+            case Edit, View -> DataFormAction.Edit;
+            default -> throw new IllegalArgumentException(action.name());
+        }).setRowId(command.rowId());
+        var locator = command.menu().target().locator();
+        if (locator != null) {
+            var allowed = locator.allowedActions();
+            boolean add = allowed.contains(LocatorActions.Add);
+            boolean edit = allowed.contains(LocatorActions.Edit);
+            var invalid = dialog.invalidActions();
+            if (!add) {
+                invalid.add(DataFormAction.Insert);
+            }
+            if (!edit) {
+                invalid.add(DataFormAction.Delete);
+                if (action != ReferenceMenuActionType.View && (add || !allowed.contains(LocatorActions.View))) {
+                    invalid.add(DataFormAction.Edit);
+                }
+            }
+            dialog.setInvalidActions(invalid).setForceReadOnly(action == ReferenceMenuActionType.View
+                    || action == ReferenceMenuActionType.ShowList && !edit && !add);
+        }
+    }
+    /** Allocates only local modules here. Supplied remote sources remain caller-owned. */
+    private CompletionStage<DataFormContext> openReference(ReferenceMenuCommandContext command) throws SQLException {
+        var parent = dataForm.dataFormContext();
+        var provider = context.detailReferences();
+        var finder = parent.registryFinder();
+        String name = command.formName();
+        if (context.module() == null) {
+            var factory = parent.referenceDataSourceFactory();
+            return factory.apply(name).thenComposeAsync(source -> {
+                if (!acceptsReference(command, provider) || parent.referenceDataSourceFactory() != factory) {
+                    return CompletableFuture.completedStage(null);
+                }
+                return showReference(command, source, provider);
+            }, Platform::runLater);
+        }
+        var definition = finder.findModule(finder.findForm(name).module());
+        var source = definition.create(context.module().userContext());
+        try {
+            return showReference(command, source, provider).whenComplete((result, failure) -> source.close());
+        } catch (RuntimeException | Error failure) {
+            source.close();
+            throw failure;
+        }
+    }
+    /** Opens the child and applies an accepted selection only to the original live editor. */
+    private CompletionStage<DataFormContext> showReference(ReferenceMenuCommandContext command, IDataModule source,
+                                                            IDetailReferenceSource provider) {
+        var parent = dataForm.dataFormContext();
+        var dialog = DataFormContext.createWithDataSource(command.formName(), source, command.caller(), parent.registryFinder());
+        dialog.setUserContext(context.module() == null ? parent.userContext() : context.module().userContext());
+        dialog.setReferenceDataSourceFactory(parent.referenceDataSourceFactory());
+        configureDialog(command, dialog);
+        return AppFormDialog.showModalDataForm(dialog).thenComposeAsync(result -> {
+            command.setFormContext(result);
+            if (!result.result() || command.actionType() == ReferenceMenuActionType.View
+                    || result.resultData() == null || !acceptsReference(command, provider)) {
+                return CompletableFuture.completedStage(result);
+            }
+            try {
+                var operation = command.menu().target().locator() == null
+                        ? applyLookup(command, provider, result) : applyLocator(command, provider, result.resultData());
+                return operation.thenApply(ignored -> result);
+            } catch (SQLException failure) {
+                return CompletableFuture.failedStage(failure);
+            }
+        }, Platform::runLater);
+    }
+    /** Completes any required reload before writing the selected key and its snapshots. */
+    private CompletionStage<Void> applyLookup(ReferenceMenuCommandContext command, IDetailReferenceSource provider,
+                                               DataFormContext dialog) throws SQLException {
+        var target = command.menu().target();
+        boolean reload = command.actionType() != ReferenceMenuActionType.ShowList
+                || dialog.dataSource().lastCommittedId() != null;
+        CompletionStage<Boolean> ready = CompletableFuture.completedStage(true);
+        if (reload) {
+            if (provider == null) {
+                var source = target.source().get().lookupDef().create();
+                source.getList();
+                if (!acceptsReference(command, provider)) {
+                    return CompletableFuture.completedStage(null);
+                }
+                target.refresh().accept(source, true);
+            } else {
+                ready = reloadRemote(command, provider);
+            }
+        }
+        return ready.thenAcceptAsync(success -> {
+            if (!success || !acceptsReference(command, provider)) {
+                return;
+            }
+            try {
+                var key = LookupValues.key(target.col().type(), dialog.resultData());
+                var item = target.source().get().findItem(key);
+                if (key != null && acceptsReference(command, provider)) {
+                    target.assign().accept(command, new ReferenceContextMenu.Selection(key, item == null ? null : item.row()));
+                }
+            } catch (SQLException failure) {
+                throw new CompletionException(failure);
+            }
+        }, Platform::runLater);
+    }
+    /** Resolves a selected identifier into a row for the existing locator mapping plan. */
+    private CompletionStage<Void> applyLocator(ReferenceMenuCommandContext command, IDetailReferenceSource provider,
+                                                Object key) throws SQLException {
+        var target = command.menu().target();
+        var request = new LocatorRequest();
+        request.setKeyValue(key);
+        if (provider == null) {
+            var parameters = new LocatorContext(target.locator().name());
+            parameters.params().put("Row", command.row());
+            parameters.params().put("DataRow", command.row());
+            request.setContext(parameters);
+        }
+        var search = provider == null ? CompletableFuture.completedStage(Locators.execute(target.locator(), request))
+                : provider.searchLocatorAsync(command.field(), request);
+        return search.thenAcceptAsync(result -> {
+            try (result) {
+                if (!acceptsReference(command, provider)) {
+                    return;
+                }
+                if (!result.hasSingleResult() && provider != null) {
+                    throw new IllegalStateException(Objects.requireNonNullElse(result.message(), "The selected reference was not found."));
+                }
+                var row = result.hasSingleResult() ? result.table().rows().getFirst() : null;
+                target.assign().accept(command, new ReferenceContextMenu.Selection(key, row));
+            }
         }, Platform::runLater);
     }
 
@@ -712,14 +879,14 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
     public boolean canOpenRefContextMenu(ReferenceContextMenu menu) {
         return !closed && !readOnly && !isDisabled() && !context.gridBusy();
     }
-    /** Form-dependent actions remain disabled until a host implements them. */
+    /** Checks both the live binding and the permissions of the requested form. */
     @Override
     public boolean canExecute(ReferenceMenuCommandContext command) {
         return command != null && command.menu().ownedBy(this) && command.isCurrent()
                 && (command.actionType() == ReferenceMenuActionType.Clear
-                    || command.actionType() == ReferenceMenuActionType.Reload);
+                    || command.actionType() == ReferenceMenuActionType.Reload || canOpenDialog(command));
     }
-    /** Clears through the binding or refreshes choices without assigning a new key. */
+    /** Runs a binding action or opens the requested dialog asynchronously. */
     @Override
     public CompletionStage<?> execute(ReferenceMenuCommandContext command) {
         if (!canExecute(command)) {
@@ -728,19 +895,21 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
         var target = command.menu().target();
         try {
             switch (command.actionType()) {
-                case Clear -> target.clear().accept(command);
+                case Clear -> target.assign().accept(command, new ReferenceContextMenu.Selection(null, null));
                 case Reload -> {
                     var provider = context.detailReferences();
                     if (provider != null) {
-                        return reloadRemote(command, provider);
+                        return reloadRemote(command, provider).thenApply(success -> null);
                     }
                     var source = target.source().get();
                     source.reload();
                     if (command.isCurrent()) {
-                        target.refresh().accept(source);
+                        target.refresh().accept(source, false);
                     }
                 }
-                default -> { }
+                default -> {
+                    return openReference(command);
+                }
             }
             return CompletableFuture.completedFuture(null);
         } catch (SQLException | RuntimeException failure) {

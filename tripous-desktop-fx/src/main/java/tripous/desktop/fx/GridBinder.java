@@ -22,7 +22,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 
 import javafx.scene.control.Control;
 import javafx.scene.control.TableCell;
@@ -499,7 +499,7 @@ public final class GridBinder extends Binding {
     }
     /** Connects a menu to the active editor and the underlying key column. */
     ReferenceContextMenu attachMenu(TableCell<DataRow, ?> cell, Control caller, GridLocator locator,
-                                    Consumer<ReferenceMenuCommandContext> clear) {
+                                    BiConsumer<ReferenceMenuCommandContext, ReferenceContextMenu.Selection> assign) {
         var column = (GridDisplayColumn) cell.getTableColumn();
         var field = table.findColumnField(column.definition().fieldName());
         var col = DS.table().findColumn(field.name());
@@ -507,19 +507,21 @@ public final class GridBinder extends Binding {
         var row = cell.getTableRow().getItem();
         var menu = menuHost.createReferenceContextMenu();
         menu.attach(menuHost, new ReferenceContextMenu.Target(this, caller, field, col, DS,
-                locator == null ? null : locator.definition(), () -> source,
+                locator == null ? null : locator.definition(), locator == null ? column.lookup()::source : null,
                 () -> isBoundTo(cell.getTableView(), DS) && grid.isEditable() && !grid.isDisabled()
                         && cell.isEditing() && cell.isEditable() && !cell.isDisabled() && column.isEditable() && column.isVisible()
                         && column.getTableView() == grid && cell.getTableRow() != null
                         && cell.getTableRow().getItem() == row
                         && grid.getSelectionModel().getSelectedItem() == row && DS.current() == row,
-                clear, replacement -> refreshLookup(column, source, replacement)));
+                assign, (replacement, keepEditor) -> refreshLookup(column, source, replacement, keepEditor)));
         return menu;
     }
     /** Updates only the requested remote field, or all local columns sharing the source. */
-    private void refreshLookup(GridDisplayColumn origin, LookupSource source, LookupSource replacement) {
+    private void refreshLookup(GridDisplayColumn origin, LookupSource source, LookupSource replacement, boolean keepEditor) {
         boolean remote = projection != null && projection.references() != null;
-        cancelPendingEdits();
+        if (!keepEditor) {
+            cancelPendingEdits();
+        }
         for (var column : columns) {
             var lookup = column.lookup();
             if (lookup != null && (remote ? column == origin : lookup.source() == source)) {
@@ -527,7 +529,9 @@ public final class GridBinder extends Binding {
                 column.setComparator(lookup.comparator(locale));
             }
         }
-        grid.refresh();
+        if (!keepEditor) {
+            grid.refresh();
+        }
     }
 
     //  ● Pending edits

@@ -16,6 +16,7 @@ import javafx.beans.value.ChangeListener;
 import javafx.collections.FXCollections;
 import javafx.scene.control.ComboBox;
 import tripous.data.DataColumn;
+import tripous.data.DataRow;
 import tripous.data.DataView;
 import tripous.data.FieldDef;
 import tripous.data.LookupItem;
@@ -62,9 +63,13 @@ final class LookupSourceBinding<T> extends FieldBinding<T> {
     /** Updates snapshots on the original edited row even if posting changes the current position. */
     private void select(LookupItem item) {
         T value = item == null || item.isNullItem() ? null : LookupValues.key(col.type(), item.value());
+        assign(value, value == null ? null : item.row());
+    }
+    /** Applies a dropdown or dialog selection to the same original row. */
+    private void assign(T value, DataRow sourceRow) {
         var row = writeValue(value);
         if (table != null && LookupValues.retainsKey(row, col, value)) {
-            table.assignLookupSnapshots(row, alias, value == null ? null : item.row());
+            table.assignLookupSnapshots(row, alias, sourceRow);
         }
     }
     /** Detects reloaded choices, including equal items backed by new source rows. */
@@ -104,7 +109,8 @@ final class LookupSourceBinding<T> extends FieldBinding<T> {
     @Override
     ReferenceContextMenu.Target referenceTarget() {
         return new ReferenceContextMenu.Target(this, cbo, field(), col, DS, null, () -> source,
-                this::canWrite, command -> select(null), this::replaceSource);
+                this::canWrite, (command, selection) -> assign(LookupValues.key(col.type(), selection.key()), selection.row()),
+                (replacement, keepEditor) -> replaceSource(replacement));
     }
 
     //  ● Display

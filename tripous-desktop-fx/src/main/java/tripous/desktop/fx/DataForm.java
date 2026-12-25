@@ -375,6 +375,12 @@ public class DataForm extends AppForm {
         setIdColumnsVisible(idColumnsVisible);
     }
 
+    /** Allows reference dialogs only while the host is idle and editing an item. */
+    boolean canOpenReference() {
+        return !actionInProgress && !tabClosePending && !isDisposed() && !isClosing() && !isDisabled()
+                && !isReadOnlyForm() && (formState == DataFormState.Insert || formState == DataFormState.Edit);
+    }
+
     //  ● Actions
     /** Reports which commands have an installed implementation in this form. */
     protected boolean supportsAction(DataFormAction action) {

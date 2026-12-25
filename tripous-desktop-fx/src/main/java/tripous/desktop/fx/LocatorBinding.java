@@ -89,7 +89,13 @@ final class LocatorBinding<T> extends FieldBinding<T> {
     @Override
     ReferenceContextMenu.Target referenceTarget() {
         return new ReferenceContextMenu.Target(this, box.menuButton(), field(), col, DS, box.locatorDef(), null,
-                () -> canWrite() && !box.isReadOnly() && box.contextRowProvider() == DS, command -> select(null), null);
+                () -> canWrite() && !box.isReadOnly() && box.contextRowProvider() == DS, (command, selection) -> {
+                    if (selection.row() == null && selection.key() != null) {
+                        writeValue(LookupValues.key(col.type(), selection.key()));
+                    } else {
+                        select(selection.row());
+                    }
+                }, null);
     }
 
     //  ● Display

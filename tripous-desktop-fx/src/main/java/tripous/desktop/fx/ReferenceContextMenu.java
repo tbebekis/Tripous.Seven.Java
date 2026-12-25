@@ -10,8 +10,8 @@ package tripous.desktop.fx;
 
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
-import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import javafx.event.ActionEvent;
@@ -25,6 +25,7 @@ import javafx.scene.control.MenuItem;
 import javafx.scene.input.ContextMenuEvent;
 import tripous.Texts;
 import tripous.data.DataColumn;
+import tripous.data.DataRow;
 import tripous.data.DataView;
 import tripous.data.FieldDef;
 import tripous.data.LocatorDef;
@@ -35,7 +36,12 @@ public class ReferenceContextMenu implements AutoCloseable {
     /** Adapts the original binding to the editor lifetime and its own posting rules. */
     record Target(Binding binding, Control caller, FieldDef field, DataColumn<?> col, DataView DS,
                   LocatorDef locator, Supplier<LookupSource> source, BooleanSupplier writable,
-                  Consumer<ReferenceMenuCommandContext> clear, Consumer<LookupSource> refresh) {
+                  BiConsumer<ReferenceMenuCommandContext, Selection> assign,
+                  BiConsumer<LookupSource, Boolean> refresh) {
+    }
+
+    /** A typed key and optional source row for snapshots or locator mappings. */
+    record Selection(Object key, DataRow row) {
     }
 
     private final ContextMenu menu = new ContextMenu();
@@ -165,6 +171,10 @@ public class ReferenceContextMenu implements AutoCloseable {
                 && ReferenceMenuCommandContext.isAllowed(target.locator(), command.actionType())
                 && (command.actionType() != ReferenceMenuActionType.Clear
                     || FieldBinding.allowsNull(target.col(), target.field()));
+    }
+    /** Keeps an active grid cell alive while a reference dialog takes focus. */
+    boolean isBusy() {
+        return busy;
     }
     /** Prevents a different page from executing this menu's command. */
     boolean ownedBy(ReferenceContextMenuHost owner) {

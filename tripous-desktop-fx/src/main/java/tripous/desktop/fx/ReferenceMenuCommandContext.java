@@ -20,6 +20,7 @@ public final class ReferenceMenuCommandContext {
     private final ReferenceContextMenu menu;
     private final DataRow row;
     private final Object key;
+    private DataFormContext formContext;
 
     //  ● Construction
     /** Captures the original reference even if the table later changes position. */
@@ -51,6 +52,14 @@ public final class ReferenceMenuCommandContext {
     }
 
     //  ● Properties
+    /** Returns the completed reference dialog, or null before it closes. */
+    public DataFormContext formContext() {
+        return formContext;
+    }
+    /** Records the result before the page applies the returned identifier. */
+    void setFormContext(DataFormContext value) {
+        formContext = value;
+    }
     /** Returns the requested action. */
     public ReferenceMenuActionType actionType() {
         return action;

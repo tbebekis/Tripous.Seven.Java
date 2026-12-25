@@ -3375,8 +3375,12 @@ or snapshots. Clear removes the reference and mapped values when allowed.
 Set `ItemPage.setFormDef()` before binding to supply a registered custom
 menu class. Custom hosts can use `FormDef.createReferenceContextMenu()`
 and `initialize(host, binding)`. Check `command.isCurrent()` on the JavaFX
-thread before applying a delayed result. The standard page leaves actions
-that require a data form disabled.
+thread before applying a delayed result. In a `DataForm`, Show List, Edit
+and Add open the referenced form. Locator View opens it read-only and
+leaves the key unchanged. Remote forms use the opening context's
+`referenceDataSourceFactory`. The caller owns supplied sources. The page
+checks the editor again after each wait and applies the accepted key only
+after any required lookup reload succeeds.
 
 Each generated detail section places a compact toolbar above its table.
 The buttons and Shift+Insert / Shift+Delete share the page's grid commands.

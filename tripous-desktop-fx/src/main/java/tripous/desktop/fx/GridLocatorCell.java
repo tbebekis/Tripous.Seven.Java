@@ -52,16 +52,16 @@ final class GridLocatorCell extends TableCell<DataRow, Object> {
     }
     /** Validates the selected source row before assigning any work column. */
     private void select(DataRow source) {
-        postReference(source, null);
+        postReference(source, null, null);
     }
     /** Rechecks the original command after validation callbacks have run. */
-    private void postReference(DataRow source, ReferenceMenuCommandContext command) {
+    private void postReference(DataRow source, ReferenceMenuCommandContext command, Object fallback) {
         if (!active()) {
             return;
         }
         var row = editingRow;
         var previous = row.get(colKey);
-        var key = source == null ? null : LookupValues.key(colKey.type(), source.get(locator.definition().keyField()));
+        var key = LookupValues.key(colKey.type(), source == null ? fallback : source.get(locator.definition().keyField()));
         if (key == null && !FieldBinding.allowsNull(colKey, locator.reference())) {
             rejection = Texts.L("A value is required.");
             error.show(rejection);
@@ -79,12 +79,16 @@ final class GridLocatorCell extends TableCell<DataRow, Object> {
         }
         var grid = getTableView();
         var column = getTableColumn();
-        var value = key == null ? null : source.get(locator.sourceField());
+        var value = source == null ? null : source.get(locator.sourceField());
         releaseEditor();
         commitEdit(value);
         if (LookupValues.retainsKey(row, colKey, previous) && grid.isEditable() && column.isEditable()
                 && column.getTableView() == grid && grid.getItems().contains(row)) {
-            locator.apply(row, colKey, key, source);
+            if (source == null && key != null) {
+                row.set(colKey.name(), key);
+            } else {
+                locator.apply(row, colKey, key, source);
+            }
             GridEditController.resume(grid, column, row, 0);
         }
     }
@@ -191,7 +195,8 @@ final class GridLocatorCell extends TableCell<DataRow, Object> {
             }
         });
         editor.focusedProperty().addListener((sender, previous, focused) -> {
-            if (!focused && edt == editor && editingRow != null && !search.isPending()) {
+            if (!focused && edt == editor && editingRow != null && !search.isPending()
+                    && (menu == null || !menu.isBusy())) {
                 postBeforeNavigation();
             }
         });
@@ -204,7 +209,7 @@ final class GridLocatorCell extends TableCell<DataRow, Object> {
             btnMenu.setFocusTraversable(false);
             btnMenu.setMinWidth(Button.USE_PREF_SIZE);
             btnMenu.getStyleClass().add("locator-box-menu-button");
-            menu = binder.attachMenu(this, btnMenu, locator, command -> postReference(null, command));
+            menu = binder.attachMenu(this, btnMenu, locator, (command, selection) -> postReference(selection.row(), command, selection.key()));
             HBox.setHgrow(edt, Priority.ALWAYS);
             setGraphic(new HBox(edt, btnMenu));
         }
