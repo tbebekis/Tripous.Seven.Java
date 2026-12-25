@@ -3029,6 +3029,11 @@ Normal window close requests, `close()` and `hide()` leave it open.
 to share one progress window. Repeated calls update the message and retain
 the original owner. After `closeDialog()` the next call opens a new window.
 
+Use `LoginDialog.showModal(data, caller)` with a `LoginBoxData` request.
+Check `changeServerRequested()` before handling cancellation. On OK the
+application authenticates the returned credentials and clears the password
+after use. A null `cultureCode()` requests the user's profile language.
+
 Use `FirstRunDialog.showModal()` for the initial God account and
 `FirstRunDialog.showModal(caller, true)` for a standard user.
 `ChangePasswordDialog.showModal(userName, caller)` requires the current

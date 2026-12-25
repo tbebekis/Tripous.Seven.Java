@@ -13,6 +13,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import javafx.scene.control.Button;
+import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.TextField;
@@ -20,14 +21,17 @@ import javafx.stage.Stage;
 import javafx.stage.Window;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import tripous.Json;
 import tripous.desktop.fx.ChangePasswordDialog;
 import tripous.desktop.fx.DialogWindow;
 import tripous.desktop.fx.FirstRunDialog;
+import tripous.desktop.fx.LoginBoxData;
+import tripous.desktop.fx.LoginDialog;
 import tripous.desktop.fx.ModalResult;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Exercises both account creation prompts and both password change modes. */
+/** Exercises login, account creation and password changes. */
 public class AccountDialogsTest extends FxTest {
     private Stage owner;
 
@@ -54,6 +58,12 @@ public class AccountDialogsTest extends FxTest {
         click(true);
         assertEquals(message, ((Label) dialog().getScene().lookup("#lblMessage")).getText());
     }
+    /** Waits for the separate itemToControls hook to enable the default action. */
+    private static void loginReady() throws Exception {
+        awaitFx(() -> dialog().getScene().getRoot().lookupAll(".button").stream()
+                .filter(Button.class::isInstance).map(Button.class::cast)
+                .anyMatch(btn -> btn.isDefaultButton() && !btn.isDisabled()), "Login ready");
+    }
     /** Generates a distinctive value with significant whitespace on both sides. */
     private static String sample() {
         return "  " + UUID.randomUUID() + "\u00a0 ";
@@ -65,7 +75,7 @@ public class AccountDialogsTest extends FxTest {
     void cleanup() throws Exception {
         onFx(() -> {
             for (var window : List.copyOf(Window.getWindows())) {
-                if (window instanceof FirstRunDialog || window instanceof ChangePasswordDialog) {
+                if (window instanceof LoginDialog || window instanceof FirstRunDialog || window instanceof ChangePasswordDialog) {
                     window.hide();
                 }
             }
@@ -74,6 +84,113 @@ public class AccountDialogsTest extends FxTest {
             }
             return null;
         });
+    }
+
+    //  ● Login
+    /** Shows a retry message, checks Unicode blanks and returns a selected language. */
+    @Test
+    void login() throws Exception {
+        String value = sample();
+        var data = new LoginBoxData().setUserName("alex").setMessage("Retry")
+                .setSupportedCultures("en-US", "el-GR").setCultureCode("el-GR");
+        var result = onFx(() -> {
+            owner = new Stage();
+            owner.show();
+            return LoginDialog.showModal(data, owner).toCompletableFuture();
+        });
+        loginReady();
+        onFx(() -> {
+            assertSame(owner, dialog().getOwner());
+            assertEquals("Retry", ((Label) dialog().getScene().lookup("#lblMessage")).getText());
+            var edtUserName = editor("User Name");
+            assertSame(edtUserName, dialog().getScene().getFocusOwner());
+            assertEquals("alex", edtUserName.getSelectedText());
+            var cboLanguage = (ComboBox<?>) dialog().getScene().lookup(".combo-box");
+            assertEquals(List.of("Use profile language", "en-US", "el-GR"), cboLanguage.getItems());
+            assertEquals("el-GR", cboLanguage.getValue());
+            cboLanguage.getSelectionModel().select(1);
+            var edtPassword = assertInstanceOf(PasswordField.class, editor("Password"));
+            edtPassword.setText("\u00a0 ");
+            rejected("Incomplete input");
+            edtPassword.setText(value);
+            edtUserName.setText(" \u00a0");
+            rejected("Incomplete input");
+            assertEquals("alex", data.userName());
+            assertEquals("", data.password());
+            edtUserName.setText("  alice\u00a0");
+            click(true);
+            assertTrue(edtPassword.getText().isEmpty());
+            return null;
+        });
+        assertSame(data, result.get(5, TimeUnit.SECONDS));
+        assertTrue(data.result());
+        assertSame(data, data.info().resultData());
+        assertEquals("alice", data.userName());
+        assertEquals(value, data.password());
+        assertEquals("en-US", data.cultureCode());
+    }
+    /** An unavailable preference falls back to the profile without selecting the first language. */
+    @Test
+    void profileLanguage() throws Exception {
+        var data = new LoginBoxData().setUserName("alex").setCultureCode("el-GR");
+        var result = onFx(() -> LoginDialog.showModal(data).toCompletableFuture());
+        loginReady();
+        onFx(() -> {
+            var cboLanguage = (ComboBox<?>) dialog().getScene().lookup(".combo-box");
+            assertEquals(List.of("Use profile language", "en-US"), cboLanguage.getItems());
+            assertEquals(0, cboLanguage.getSelectionModel().getSelectedIndex());
+            assertTrue(dialog().getScene().getRoot().lookupAll(".button").stream()
+                    .noneMatch(node -> node instanceof Button btn && "Change Server".equals(btn.getText())));
+            editor("Password").setText(sample());
+            click(true);
+            return null;
+        });
+        assertTrue(result.get(5, TimeUnit.SECONDS).result());
+        assertNull(data.cultureCode());
+    }
+    /** Changing server cancels without transferring edits and a subsequent Cancel clears the request. */
+    @Test
+    void changeServer() throws Exception {
+        var data = new LoginBoxData().setCanChangeServer(true).setUserName("alex");
+        var result = onFx(() -> LoginDialog.showModal(data).toCompletableFuture());
+        loginReady();
+        onFx(() -> {
+            editor("User Name").setText("draft");
+            editor("Password").setText(sample());
+            dialog().getScene().getRoot().lookupAll(".button").stream().filter(Button.class::isInstance)
+                    .map(Button.class::cast).filter(btn -> "Change Server".equals(btn.getText()))
+                    .findFirst().orElseThrow().fire();
+            return null;
+        });
+        assertFalse(result.get(5, TimeUnit.SECONDS).result());
+        assertTrue(data.changeServerRequested());
+        assertEquals(ModalResult.Cancel, data.info().modalResult());
+        assertEquals("alex", data.userName());
+        assertEquals("", data.password());
+        var retry = onFx(() -> LoginDialog.showModal(data).toCompletableFuture());
+        loginReady();
+        onFx(() -> {
+            click(false);
+            return null;
+        });
+        assertFalse(retry.get(5, TimeUnit.SECONDS).result());
+        assertFalse(data.changeServerRequested());
+    }
+    /** An existing password never pre-fills the editor or enters Tripous JSON. */
+    @Test
+    void loginPassword() throws Exception {
+        String value = UUID.randomUUID().toString();
+        var data = new LoginBoxData().setPassword(value);
+        assertFalse(Json.serialize(data).contains(value));
+        var result = onFx(() -> LoginDialog.showModal(data).toCompletableFuture());
+        loginReady();
+        onFx(() -> {
+            assertTrue(editor("Password").getText().isEmpty());
+            dialog().close();
+            return null;
+        });
+        assertFalse(result.get(5, TimeUnit.SECONDS).result());
+        assertFalse(data.changeServerRequested());
     }
 
     //  ● Account creation

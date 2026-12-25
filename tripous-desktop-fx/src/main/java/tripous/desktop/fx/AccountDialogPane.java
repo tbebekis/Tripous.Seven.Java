@@ -12,6 +12,7 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.Control;
 import javafx.scene.control.Label;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.TextField;
@@ -27,6 +28,7 @@ final class AccountDialogPane extends VBox {
     private final Label lblDescription = new Label();
     private final GridPane fields = new GridPane();
     private final Label lblMessage = new Label();
+    private final HBox buttons = new HBox(10);
     private final Button btnOK = new Button(Texts.L("OK"));
 
     //  ● Construction
@@ -43,7 +45,7 @@ final class AccountDialogPane extends VBox {
         var btnCancel = new Button(Texts.L("Cancel"));
         btnCancel.setCancelButton(true);
         btnCancel.setOnAction(event -> dialog.setModalResult(ModalResult.Cancel));
-        var buttons = new HBox(10, btnOK, btnCancel);
+        buttons.getChildren().addAll(btnOK, btnCancel);
         buttons.setAlignment(Pos.CENTER_RIGHT);
         getChildren().addAll(lblDescription, fields, lblMessage, buttons);
         dialog.setResizable(false);
@@ -59,12 +61,22 @@ final class AccountDialogPane extends VBox {
 
     //  ● Layout
     /** Adds a localized caption and its editor in tab order. */
-    void addField(String caption, TextField editor) {
+    void addField(String caption, Control editor) {
         var label = new Label(Texts.L(caption));
         label.setLabelFor(editor);
-        editor.setPrefColumnCount(22);
+        if (editor instanceof TextField field) {
+            field.setPrefColumnCount(22);
+        }
         GridPane.setHgrow(editor, Priority.ALWAYS);
         fields.addRow(fields.getRowCount(), label, editor);
+    }
+    /** Places an optional action before the standard buttons. */
+    void addAction(Button button) {
+        buttons.getChildren().addFirst(button);
+    }
+    /** Displays a message supplied by the caller. */
+    void setMessage(String message) {
+        lblMessage.setText(message);
     }
     /** Enables acceptance after the dialog has selected its mode. */
     void initialize(String description, TextField first) {
