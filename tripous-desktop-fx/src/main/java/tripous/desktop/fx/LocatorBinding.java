@@ -85,10 +85,26 @@ final class LocatorBinding<T> extends FieldBinding<T> {
     }
 
     //  ● Reference menu
+    /** Returns the definition used by the locator editor. */
+    @Override
+    public LocatorDef locatorDef() {
+        return box.locatorDef();
+    }
+    /** Copies the display plan so callers cannot change the active assignment rules. */
+    @Override
+    public LocatorMapPlan locatorMapPlan() {
+        var copy = new LocatorMapPlan();
+        copy.setLocatorName(plan.locatorName());
+        copy.setReferenceField(plan.referenceField());
+        for (var item : plan.items()) {
+            copy.add(item.sourceField(), item.targetField());
+        }
+        return copy;
+    }
     /** Uses the same key and display plan as an ordinary locator selection. */
     @Override
     ReferenceContextMenu.Target referenceTarget() {
-        return new ReferenceContextMenu.Target(this, box.menuButton(), field(), col, DS, box.locatorDef(), null,
+        return new ReferenceContextMenu.Target(this, box.menuButton(), fieldDef(), col, DS, box.locatorDef(), null,
                 () -> canWrite() && !box.isReadOnly() && box.contextRowProvider() == DS, (command, selection) -> {
                     if (selection.row() == null && selection.key() != null) {
                         writeValue(LookupValues.key(col.type(), selection.key()));

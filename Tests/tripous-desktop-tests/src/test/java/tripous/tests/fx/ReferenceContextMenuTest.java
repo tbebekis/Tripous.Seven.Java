@@ -159,10 +159,12 @@ class ReferenceContextMenuTest extends FxTest {
         open();
         onFx(() -> {
             var menu = assertInstanceOf(CountryMenu.class, cbo.getContextMenu().getUserData());
-            var binding = page.itemBinder().bindings().getFirst();
+            var binding = page.itemBinder().fieldBindings().getFirst();
+            assertSame(menu, binding.referenceContextMenu());
             assertThrows(TripousDesktopException.class, () -> menu.initialize(page, binding));
             assertSame(menu.menu(), cbo.getContextMenu());
             page.close();
+            assertNull(binding.referenceContextMenu());
             assertThrows(IllegalStateException.class, () -> menu.initialize(page, binding));
             return null;
         });

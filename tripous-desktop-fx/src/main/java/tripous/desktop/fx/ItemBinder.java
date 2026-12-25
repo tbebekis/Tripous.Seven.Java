@@ -40,6 +40,7 @@ public final class ItemBinder implements AutoCloseable {
     private final IRegistryItemFinder registryFinder;
     private final List<FieldBinding<?>> fields = new ArrayList<>();
     private final List<Binding> bindings = Collections.unmodifiableList(fields);
+    private final List<FieldBinding<?>> fieldBindings = Collections.unmodifiableList(fields);
     private boolean closed;
     private boolean pageReadOnly;
     private boolean inserting = true;
@@ -86,6 +87,10 @@ public final class ItemBinder implements AutoCloseable {
     /** Returns a live, read-only view of the open field bindings in registration order. */
     public List<Binding> bindings() {
         return bindings;
+    }
+    /** Exposes the same live, read-only bindings with field and editor metadata. */
+    public List<FieldBinding<?>> fieldBindings() {
+        return fieldBindings;
     }
 
     //  ● Field binding

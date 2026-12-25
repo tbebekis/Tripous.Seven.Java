@@ -16,12 +16,16 @@ import javafx.scene.Node;
 import javafx.scene.control.TextInputControl;
 import tripous.data.DataColumn;
 import tripous.data.DataRow;
+import tripous.data.DataTable;
+import tripous.data.DataTableEvent;
 import tripous.data.DataView;
 import tripous.data.FieldDef;
-import tripous.data.DataTableEvent;
+import tripous.data.LocatorDef;
+import tripous.data.LocatorMapPlan;
+import tripous.data.LookupSource;
 
 /** Shares current-row synchronization and listener lifetime across field bindings. */
-abstract class FieldBinding<T> extends Binding {
+public abstract class FieldBinding<T> extends Binding {
     private final Node control;
     private final DataView DS;
     private final DataColumn<T> col;
@@ -76,23 +80,13 @@ abstract class FieldBinding<T> extends Binding {
         if (forced || displayedRow != row || !Objects.equals(displayedValue, value) || displayChanged(row)) {
             displayedRow = row;
             displayedValue = value;
-            updateControl(() -> {
+            runRefreshing(() -> {
                 showValue(value);
                 if (!isDisplayOnly()) {
                     boolean disable = readOnly && !(control instanceof TextInputControl) && !(control instanceof LocatorBox);
                     control.setDisable(initiallyDisabled || row == null || disable);
                 }
             });
-        }
-    }
-    /** Suppresses writes while the binding updates the control. */
-    private void updateControl(Runnable update) {
-        boolean alreadyUpdating = updating;
-        updating = true;
-        try {
-            update.run();
-        } finally {
-            updating = alreadyUpdating;
         }
     }
 
@@ -103,6 +97,48 @@ abstract class FieldBinding<T> extends Binding {
         this.DS = Objects.requireNonNull(ds, "data source");
         this.col = Objects.requireNonNull(col, "column");
         initiallyDisabled = control.isDisable();
+    }
+
+    //  ● Properties
+    /** Returns the bound JavaFX node, including image views and composite editors. */
+    public final Node control() {
+        return control;
+    }
+    /** Returns the bound column name. */
+    public final String fieldName() {
+        return col.name();
+    }
+    /** Returns the column supplied at binding time. */
+    public final DataColumn<T> dataColumn() {
+        return col;
+    }
+    /** Returns the work table backing this binding's view. */
+    public final DataTable table() {
+        return DS.table();
+    }
+    /** Returns the storage type of the bound column. */
+    public final Class<T> dataType() {
+        return col.type();
+    }
+    /** Returns the optional field definition supplied by the item binder. */
+    public final FieldDef fieldDef() {
+        return field;
+    }
+    /** Returns the current lookup source, or null for other editors. */
+    public LookupSource lookupSource() {
+        return null;
+    }
+    /** Returns the locator definition, or null for other editors. */
+    public LocatorDef locatorDef() {
+        return null;
+    }
+    /** Returns a copy of the locator display mappings, or null for other editors. */
+    public LocatorMapPlan locatorMapPlan() {
+        return null;
+    }
+    /** Returns the attached reference menu, or null when none is attached. */
+    public final ReferenceContextMenu referenceContextMenu() {
+        return referenceMenu;
     }
 
     //  ● Initialization
@@ -228,15 +264,33 @@ abstract class FieldBinding<T> extends Binding {
     boolean isDisplayOnly() {
         return false;
     }
+    /** Reports whether this binding is suppressing writes during a control update. */
+    public final boolean isRefreshing() {
+        return updating;
+    }
+    /**
+     * Runs a synchronous editor update without posting changes through this binding.
+     * Nested calls restore the previous state even when the action throws.
+     */
+    public final void runRefreshing(Runnable action) {
+        Objects.requireNonNull(action, "action");
+        boolean previous = updating;
+        updating = true;
+        try {
+            action.run();
+        } finally {
+            updating = previous;
+        }
+    }
     /** Reloads the current value even if only the editor contents have changed. */
-    final void refresh() {
+    public final void refresh() {
         if (!closed) {
             refresh(true);
         }
     }
     /** Re-renders the current value after a change to the control's choices. */
     final void refreshChoices(Runnable replaceChoices) {
-        updateControl(() -> {
+        runRefreshing(() -> {
             replaceChoices.run();
             refresh(true);
         });
@@ -248,10 +302,6 @@ abstract class FieldBinding<T> extends Binding {
     /** Provides the reference metadata only for supported controls. */
     ReferenceContextMenu.Target referenceTarget() {
         return null;
-    }
-    /** Returns the field definition supplied at binding time. */
-    final FieldDef field() {
-        return field;
     }
     /** Owns the editor menu until the binding is released. */
     final void attachMenu(ReferenceContextMenu menu) {

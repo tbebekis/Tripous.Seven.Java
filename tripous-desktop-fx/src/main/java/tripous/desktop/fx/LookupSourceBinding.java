@@ -62,6 +62,9 @@ final class LookupSourceBinding<T> extends FieldBinding<T> {
     }
     /** Updates snapshots on the original edited row even if posting changes the current position. */
     private void select(LookupItem item) {
+        if (isRefreshing()) {
+            return;
+        }
         T value = item == null || item.isNullItem() ? null : LookupValues.key(col.type(), item.value());
         assign(value, value == null ? null : item.row());
     }
@@ -105,10 +108,15 @@ final class LookupSourceBinding<T> extends FieldBinding<T> {
     }
 
     //  ● Reference menu
+    /** Returns the active source, including replacements supplied by a remote reload. */
+    @Override
+    public LookupSource lookupSource() {
+        return source;
+    }
     /** Reuses the selection path so clearing also clears the original row's snapshots. */
     @Override
     ReferenceContextMenu.Target referenceTarget() {
-        return new ReferenceContextMenu.Target(this, cbo, field(), col, DS, null, () -> source,
+        return new ReferenceContextMenu.Target(this, cbo, fieldDef(), col, DS, null, () -> source,
                 this::canWrite, (command, selection) -> assign(LookupValues.key(col.type(), selection.key()), selection.row()),
                 (replacement, keepEditor) -> replaceSource(replacement));
     }

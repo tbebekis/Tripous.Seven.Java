@@ -142,6 +142,15 @@ class LocatorBindingTest extends FxTest {
         onFx(() -> {
             binder.bind(box, field);
             assertSame(locator, box.locatorDef());
+            var binding = binder.fieldBindings().getFirst();
+            assertSame(locator, binding.locatorDef());
+            assertSame(box, binding.control());
+            assertNull(binding.lookupSource());
+            var plan = binding.locatorMapPlan();
+            assertEquals("CustomerId", plan.referenceField());
+            assertFalse(plan.items().isEmpty());
+            plan.items().clear();
+            assertFalse(binding.locatorMapPlan().items().isEmpty());
             assertEquals(15L, box.keyValue());
             assertEquals("First", editor(0).getText());
             assertEquals("A", editor(1).getText());

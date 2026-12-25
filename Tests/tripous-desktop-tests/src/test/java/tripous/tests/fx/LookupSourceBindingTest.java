@@ -11,6 +11,7 @@ package tripous.tests.fx;
 import java.sql.SQLException;
 import java.util.NoSuchElementException;
 
+import javafx.collections.FXCollections;
 import javafx.scene.control.ComboBox;
 import org.junit.jupiter.api.Test;
 import tripous.TypeStore;
@@ -27,6 +28,7 @@ import tripous.data.TableDef;
 import tripous.desktop.fx.ItemBinder;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -143,6 +145,108 @@ class LookupSourceBindingTest extends FxTest {
                 assertEquals(Long.MAX_VALUE, tbl.currentRow().get(colKey));
                 binder.refresh();
                 assertEquals("Maximum", cbo.getValue().displayText());
+            }
+            return null;
+        });
+    }
+
+    //  ● Application refresh
+    /** Filters the product unit choices without posting a temporary selection or copying snapshots. */
+    @Test
+    void filtersProductUnits() throws Exception {
+        onFx(() -> {
+            var def = new TableDef();
+            var field = def.addString("SalesUnitOfMeasureId");
+            def.addJoin(field.name(), "Units", "U");
+            def.addString("UnitName").setSnapshotOf("U.Name");
+            var units = new DataTable();
+            units.addColumn(new DataColumn<>("Id", String.class));
+            units.addColumn(new DataColumn<>("Name", String.class));
+            units.loadRow("EA", "Each");
+            units.loadRow("BOX", "Box");
+            units.loadRow("KG", "Kilogram");
+            var lookup = new LookupDef();
+            lookup.setName("ProductUnits");
+            var source = lookup.setTableName("Units").setUseNullItem(false).create();
+            source.loadFrom(units);
+            var tbl = new MemTable("Product");
+            var colUnit = new DataColumn<>(field.name(), String.class);
+            tbl.addColumn(colUnit);
+            tbl.addColumn(new DataColumn<>("UnitName", String.class));
+            var row = tbl.loadRow("BOX", "Historical");
+            var cbo = new ComboBox<LookupItem>();
+            try (var binder = new ItemBinder(tbl.dataView())) {
+                var fields = binder.fieldBindings();
+                var original = binder.bindLookup(cbo, colUnit, source, field);
+                var binding = fields.stream().filter(item -> item.fieldName().equals("SalesUnitOfMeasureId"))
+                        .findFirst().orElseThrow();
+                assertSame(original, binding);
+                assertThrows(UnsupportedOperationException.class, fields::clear);
+                assertSame(cbo, binding.control());
+                assertSame(colUnit, binding.dataColumn());
+                assertSame(tbl, binding.table());
+                assertSame(field, binding.fieldDef());
+                assertSame(String.class, binding.dataType());
+                assertSame(source, binding.lookupSource());
+                assertNull(binding.locatorDef());
+                assertNull(binding.locatorMapPlan());
+                var choices = FXCollections.<LookupItem>observableArrayList();
+                choices.add(new LookupItem(null, "Use Base Unit", true));
+                for (var item : binding.lookupSource().getList()) {
+                    if (!"KG".equals(item.value())) {
+                        choices.add(item);
+                    }
+                }
+                var selected = source.findItem(row.get(colUnit));
+                binding.runRefreshing(() -> {
+                    cbo.setItems(choices);
+                    cbo.setValue(choices.getFirst());
+                    cbo.setValue(selected);
+                });
+                assertSame(selected, cbo.getValue());
+                assertEquals(3, cbo.getItems().size());
+                assertEquals("BOX", row.get(colUnit));
+                assertEquals("Historical", row.get("UnitName"));
+                assertFalse(tbl.hasChanges());
+                cbo.getSelectionModel().select(1);
+                assertEquals("EA", row.get(colUnit));
+                assertEquals("Each", row.get("UnitName"));
+                binder.clear();
+                assertTrue(fields.isEmpty());
+            }
+            return null;
+        });
+    }
+    /** Nested and exceptional updates restore the previous guard even during a forced refresh. */
+    @Test
+    void restoresRefreshState() throws Exception {
+        onFx(() -> {
+            var tbl = new MemTable("Orders");
+            var col = new DataColumn<>("CountryId", Integer.class);
+            tbl.addColumn(col);
+            var row = tbl.loadRow(10);
+            var cbo = new ComboBox<LookupItem>();
+            try (var binder = new ItemBinder(tbl.dataView())) {
+                binder.bindLookup(cbo, col, countries("Country"));
+                var binding = binder.fieldBindings().getFirst();
+                var failure = new IllegalStateException("Refresh failed");
+                assertFalse(binding.isRefreshing());
+                assertSame(failure, assertThrows(IllegalStateException.class, () -> binding.runRefreshing(() -> {
+                    assertTrue(binding.isRefreshing());
+                    binding.runRefreshing(() -> cbo.getSelectionModel().select(2));
+                    assertTrue(binding.isRefreshing());
+                    assertSame(failure, assertThrows(IllegalStateException.class,
+                            () -> binding.runRefreshing(() -> { throw failure; })));
+                    assertTrue(binding.isRefreshing());
+                    assertEquals(10, row.get(col));
+                    binding.refresh();
+                    assertEquals(10, cbo.getValue().value());
+                    assertTrue(binding.isRefreshing());
+                    throw failure;
+                })));
+                assertFalse(binding.isRefreshing());
+                cbo.getSelectionModel().select(2);
+                assertEquals(20, row.get(col));
             }
             return null;
         });

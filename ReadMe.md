@@ -3466,6 +3466,14 @@ Before saving, stop if `binder.applyPendingEdits()` returns false. Invalid numbe
 
 Closing an individual binding removes it from the read-only `bindings()` view. Use `clear()` to disconnect all fields for reuse with the same view. Call `close()` when the form closes and create a new binder when switching views. The form retains ownership of the data source.
 
+`binder.fieldBindings()` exposes the same entries as `FieldBinding<?>` objects.
+Use `fieldName()`, `control()` and `lookupSource()` to customize an editor.
+Call `binding.refresh()` to reload just that field. To replace a lookup's
+choices and selection without writing to the row, wrap both operations in
+`binding.runRefreshing(() -> { ... })` on the JavaFX thread. The guard covers
+only synchronous changes through that binding. Nested calls restore the
+previous `isRefreshing()` value even when an exception propagates.
+
 A standalone `LocatorBox` uses `setLocatorDef(definition)` and searches when
 the user ends a search field with `?`. A single match is selected immediately.
 For multiple matches, use Enter or double-click to select and Escape to cancel.
