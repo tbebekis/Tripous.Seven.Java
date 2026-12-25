@@ -3047,6 +3047,12 @@ and prompts when needed. The host calls `remember` after confirming a connection
 Pass `owner -> settings.editAsync(owner, current)` as the last argument to
 `ConfigDialog.showJsonModal` to edit the next sign-in address.
 
+Use `DbConnectionEditDialog.showModal(info, caller)` to edit a connection.
+Only OK updates the supplied object. Pass `false` as the third argument
+to hide local connection testing. The preview masks passwords and extra
+option values. `showInfo(name, provider, timeout, caller)` displays a
+read-only summary without receiving the connection string.
+
 ### Desktop logging and exception handling
 
 When `Ui` initializes, it preserves an existing `Sys.uiLogProc()` callback.
