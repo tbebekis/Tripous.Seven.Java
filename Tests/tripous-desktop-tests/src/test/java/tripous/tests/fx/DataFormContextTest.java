@@ -30,6 +30,7 @@ import javafx.scene.control.Button;
 import javafx.scene.control.DatePicker;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
+import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.KeyCode;
@@ -71,6 +72,7 @@ import tripous.desktop.fx.DataFormAction;
 import tripous.desktop.fx.DataFormContext;
 import tripous.desktop.fx.DataFormState;
 import tripous.desktop.fx.DesktopNote;
+import tripous.desktop.fx.DesktopNoteType;
 import tripous.desktop.fx.DesktopRegistry;
 import tripous.desktop.fx.DetailGridCommandContext;
 import tripous.desktop.fx.FormDef;
@@ -831,7 +833,10 @@ public class DataFormContextTest extends FxTest {
             onFx(() -> {
                 var created = new ListForm();
                 var events = new ArrayList<BroadcasterArgs>();
-                IBroadcasterListener listener = events::add;
+                IBroadcasterListener listener = args -> {
+                    events.add(args);
+                    throw new IllegalStateException("remote listener");
+                };
                 Broadcaster.add(listener);
                 try {
                     created.setup(opening).toCompletableFuture().join();
@@ -848,7 +853,10 @@ public class DataFormContextTest extends FxTest {
                     assertEquals(DataFormState.Insert, created.formState());
                     assertTrue(events.isEmpty());
                     edtQty.setText("42");
+                    var before = List.copyOf(Window.getWindows());
                     created.runAction(DataFormAction.Save);
+                    checkSaveNotes(before, " remote listener");
+                    assertEquals(DataFormState.Edit, created.formState());
                     assertEquals(List.of("Save Remote 42"), calls);
                     assertEquals(1, events.size());
                     var event = events.getFirst();
@@ -891,6 +899,17 @@ public class DataFormContextTest extends FxTest {
             });
         }
     }
+    /** Checks the actual warning and success windows without counting earlier saves. */
+    private static void checkSaveNotes(List<Window> before, String detail) {
+        var notes = Window.getWindows().stream().filter(window -> !before.contains(window))
+                .filter(DesktopNote.class::isInstance).map(DesktopNote.class::cast).toList();
+        assertEquals(2, notes.size());
+        assertTrue(notes.stream().anyMatch(note -> DesktopNoteType.Success.name().equals(note.getTitle())));
+        var warning = notes.stream().filter(note -> DesktopNoteType.Warning.name().equals(note.getTitle()))
+                .findFirst().orElseThrow();
+        var edtMessage = (TextArea) warning.getScene().lookup(".text-area");
+        assertEquals("The item was saved, but the save notification failed." + detail, edtMessage.getText());
+    }
     /** A committed insert and update stay successful if synchronous delivery fails. */
     @Test
     void separatesNotificationFailures(@TempDir Path directory) throws Exception {
@@ -898,10 +917,9 @@ public class DataFormContextTest extends FxTest {
         var opening = DataFormContext.create(name).setStartAction(DataFormAction.Insert);
         var events = new ArrayList<BroadcasterArgs>();
         var errors = new ArrayList<Throwable>();
-        var failure = new IllegalStateException("listener");
         IBroadcasterListener listener = args -> {
             events.add(args);
-            throw failure;
+            throw new IllegalStateException(events.size() == 1 ? "listener" : null);
         };
         var thread = onFx(Thread::currentThread);
         var previous = thread.getUncaughtExceptionHandler();
@@ -914,7 +932,9 @@ public class DataFormContextTest extends FxTest {
                     Broadcaster.add(listener);
                     for (boolean insert : List.of(true, false)) {
                         created.editor("Name").setText(insert ? "Alice" : "Bob");
+                        var before = List.copyOf(Window.getWindows());
                         created.runAction(DataFormAction.Save);
+                        checkSaveNotes(before, insert ? " listener" : "");
                         assertEquals(DataFormState.Edit, created.formState());
                         assertTrue(created.listIsDirty());
                         var event = events.getLast();
@@ -934,8 +954,7 @@ public class DataFormContextTest extends FxTest {
                 return null;
             });
             onFx(() -> {
-                assertEquals(2, errors.size());
-                errors.forEach(error -> assertSame(failure, error.getCause()));
+                assertTrue(errors.isEmpty(), errors::toString);
                 return null;
             });
         } finally {

@@ -2689,7 +2689,8 @@ Use Show FactBox in the Home menu to toggle the item inspector.
 Copy FactBox copies its available sections even when the pane is hidden.
 
 After a successful commit, the form sends `DataModule.Saved` with
-`ModuleName`, `Id` and `WasInsert`. Listener failures are reported separately.
+`ModuleName`, `Id` and `WasInsert`. A listener failure shows a warning
+while the save still completes successfully.
 A matching `DataModule.Saved` or `Document.Posted` marks the list for
 reloading on the next List action, even during a pending query.
 

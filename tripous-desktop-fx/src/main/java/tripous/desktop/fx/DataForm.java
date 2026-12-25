@@ -876,7 +876,9 @@ public class DataForm extends AppForm {
             try {
                 Broadcaster.send("DataModule.Saved", this, createSavedBroadcasterArgs(id, inserting));
             } catch (RuntimeException failure) {
-                Ui.reportFailure(new IllegalStateException(Texts.L("Item saved, but notification failed."), failure));
+                String detail = Strings.trim(failure.getMessage());
+                Ui.warningNote(Texts.L("The item was saved, but the save notification failed.")
+                        + (detail.isEmpty() ? "" : " " + detail));
             }
             if (!isDisposed()) {
                 setFormState(DataFormState.Edit);
