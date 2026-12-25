@@ -118,11 +118,7 @@ public class AppForm extends BorderPane implements IBroadcasterListener {
     private void handleCloseRequest(Event event) {
         event.consume();
         if (closableByUser) {
-            if (isModal()) {
-                setModalResult(ModalResult.Cancel);
-            } else {
-                closeForm();
-            }
+            DesktopExceptionHandler.observe(requestUserClose());
         }
     }
     /** Removes the default listener even when an overriding cleanup hook fails. */
@@ -322,6 +318,14 @@ public class AppForm extends BorderPane implements IBroadcasterListener {
     }
 
     //  ● Closing
+    /** Routes native close gestures and tab menu actions through the form's close policy. */
+    CompletionStage<Boolean> requestUserClose() {
+        if (isModal()) {
+            setModalResult(ModalResult.Cancel);
+            return CompletableFuture.completedStage(isDisposed());
+        }
+        return CompletableFuture.completedStage(closeForm());
+    }
     /** Lets the host observe completion after the form's final cleanup hook. */
     final CompletionStage<Void> closure() {
         return closure.minimalCompletionStage();

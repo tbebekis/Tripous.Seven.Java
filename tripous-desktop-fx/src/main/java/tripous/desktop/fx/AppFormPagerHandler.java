@@ -8,11 +8,15 @@
 
 package tripous.desktop.fx;
 
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.function.IntPredicate;
 
+import javafx.event.EventTarget;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
@@ -43,13 +47,17 @@ public class AppFormPagerHandler {
     }
     /** Rechecks each target after previous close callbacks and stops at the first veto. */
     private void closeTabs(List<Tab> tabs) {
+        CompletionStage<Boolean> batch = CompletableFuture.completedStage(true);
         for (var tab : tabs) {
-            if (tab.getTabPane() == pager && tab.getContent() instanceof AppForm form && form.closableByUser()) {
-                if (!form.closeForm() || pager.getTabs().contains(tab)) {
-                    return;
+            batch = batch.thenCompose(proceed -> {
+                if (!proceed || tab.getTabPane() != pager || !(tab.getContent() instanceof AppForm form)
+                        || !form.closableByUser()) {
+                    return CompletableFuture.completedStage(proceed);
                 }
-            }
+                return form.requestUserClose().thenApply(closed -> closed && !pager.getTabs().contains(tab));
+            });
         }
+        DesktopExceptionHandler.observe(batch);
     }
     /** Updates availability when the menu opens and takes a fresh snapshot on invocation. */
     private void addAction(ContextMenu menu, Tab anchor, String text, IntPredicate include) {
@@ -128,6 +136,32 @@ public class AppFormPagerHandler {
         }
         pager.getSelectionModel().select(tab);
         return form;
+    }
+    /** Opens or selects a data form without assuming ownership of the supplied source. */
+    public DataForm showDataForm(DataFormContext context) {
+        return DataForm.class.cast(showAppForm(context));
+    }
+    /** Opens a registered form with a local module owned by this tab. */
+    public DataForm showDataForm(String registryName) throws SQLException {
+        return showDataForm(registryName, null);
+    }
+    /** Reuses an existing tab before allocating a module for a new opening. */
+    public DataForm showDataForm(String registryName, EventTarget caller) throws SQLException {
+        var existing = findTabItem(registryName);
+        if (existing != null) {
+            var form = DataForm.class.cast(existing.getContent());
+            pager.getSelectionModel().select(existing);
+            return form;
+        }
+        var context = DataFormContext.create(registryName, caller);
+        try {
+            var form = showDataForm(context);
+            form.closure().whenComplete((ignored, failure) -> context.module().close());
+            return form;
+        } catch (RuntimeException | Error failure) {
+            context.module().close();
+            throw failure;
+        }
     }
     /** Requests programmatic closure even when the header has no close button. */
     public void closeForm(String formId) {

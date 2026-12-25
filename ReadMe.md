@@ -2692,6 +2692,10 @@ cancelling a changed edit restores the item and keeps it open. Cancelling an
 insert returns to the list. Delete uses the selected row version when present
 and refreshes the list before accepting another command.
 
+Modal OK returns the selected list key in `resultData()`, falling back to
+`lastCommittedId()` when no key is selected. The dialog close button follows
+Cancel, including confirmation for pending field or detail cell edits.
+
 ### Opening an application form
 
 An `AppForm` is a JavaFX `BorderPane`. Create one `FormContext` per opening.
@@ -3037,6 +3041,11 @@ Use `findTabItem()` or `findAppForm()` to look up an opening without selecting i
 Calling `setup()` with the returned form's own context retrieves its startup
 stage without restarting it. Immediate failures propagate to the caller.
 Later startup failures remove the tab and complete the stage exceptionally.
+
+Use `workspace.showDataForm(name)` or `workspace.showDataForm(name, caller)`
+for a tab that owns its local module. With `workspace.showDataForm(context)`,
+the caller retains ownership of the source. User-initiated tab closure asks
+before discarding unsaved data or editor input.
 
 The handler uses the JavaFX `ALL_TABS` closing policy so middle-click works on
 unselected tabs. Reordering and the header menu are optional. Menu actions

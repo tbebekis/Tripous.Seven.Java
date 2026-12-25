@@ -28,12 +28,14 @@ import javafx.scene.control.CheckMenuItem;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Control;
+import javafx.scene.control.DatePicker;
 import javafx.scene.control.Label;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.Separator;
 import javafx.scene.control.SplitPane;
 import javafx.scene.control.TableRow;
 import javafx.scene.control.TableView;
+import javafx.scene.control.TextInputControl;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseButton;
@@ -62,6 +64,7 @@ public class DataForm extends AppForm {
     private DataFormState formState = DataFormState.None;
     private DataFormAction lastAction = DataFormAction.None;
     private boolean actionInProgress;
+    private boolean tabClosePending;
     private boolean idColumnsVisible;
     private boolean filtersSideBarVisible;
     private GridBinder listBinder;
@@ -131,7 +134,7 @@ public class DataForm extends AppForm {
     }
     /** Applies opening restrictions before considering different startup row requirements. */
     private boolean allowed(DataFormAction action, boolean starting) {
-        if (btnList == null || isDisposed() || isClosing() || isDisabled() || actionInProgress
+        if (btnList == null || isDisposed() || isClosing() || isDisabled() || actionInProgress || tabClosePending
                 || dataFormContext().invalidActions().contains(action)) {
             return false;
         }
@@ -171,13 +174,14 @@ public class DataForm extends AppForm {
     /** Holds the guard until both the operation and its completion hook finish. */
     private CompletionStage<Void> dispatch(DataFormAction action) {
         actionInProgress = true;
-        boolean remote = module() == null;
+        // A modal question already blocks input. Keep the active editor intact while it is open.
+        boolean lockForm = module() == null && !(isModal() && action == DataFormAction.Cancel);
         return CompletableFuture.completedStage(null).thenCompose(ignored -> {
             updateUi();
             if (executing(action) || isDisposed() || !prepareEditors(action)) {
                 return CompletableFuture.<Void>completedStage(null);
             }
-            if (remote) {
+            if (lockForm) {
                 setDisable(true);
             }
             return executeCore(action).thenRunAsync(() -> {
@@ -187,7 +191,7 @@ public class DataForm extends AppForm {
             }, DataForm::onUiThread);
         }).whenCompleteAsync((ignored, failure) -> {
             actionInProgress = false;
-            if (remote) {
+            if (lockForm) {
                 setDisable(false);
             }
             updateUi();
@@ -233,12 +237,30 @@ public class DataForm extends AppForm {
     private boolean hasItemChanges() {
         return hasChanges() || itemPage.hasPendingEdits();
     }
+    /** Restores text that a focus-loss converter may replace while a question is open. */
+    private CompletionStage<Boolean> confirmDiscard(String question) {
+        var focus = getScene() == null ? null : getScene().getFocusOwner();
+        TextInputControl edt = focus instanceof DatePicker picker ? picker.getEditor()
+                : focus instanceof TextInputControl input ? input : null;
+        String draft = edt == null ? null : edt.getText();
+        int caret = edt == null ? 0 : edt.getCaretPosition();
+        return confirm(question).thenApplyAsync(yes -> {
+            if (!yes && !isDisposed() && edt != null && edt.getScene() == getScene()) {
+                if (!Objects.equals(edt.getText(), draft)) {
+                    edt.setText(draft);
+                    edt.positionCaret(caret);
+                }
+                focus.requestFocus();
+            }
+            return yes;
+        }, DataForm::onUiThread);
+    }
     /** Discards drafts and rows only after confirmation, keeping the opening alive on refusal. */
     private CompletionStage<Boolean> discardChanges(String question) {
         if ((formState != DataFormState.Insert && formState != DataFormState.Edit) || !hasItemChanges()) {
             return CompletableFuture.completedStage(true);
         }
-        var answer = isReadOnlyForm() ? CompletableFuture.completedStage(true) : confirm(question);
+        var answer = isReadOnlyForm() ? CompletableFuture.completedStage(true) : confirmDiscard(question);
         return answer.thenApplyAsync(yes -> {
             if (!yes || isDisposed()) {
                 return false;
@@ -357,7 +379,7 @@ public class DataForm extends AppForm {
     /** Reports which commands have an installed implementation in this form. */
     protected boolean supportsAction(DataFormAction action) {
         return switch (action) {
-            case List, RefreshList, Home, Find, ToggleIds, Insert, Edit, Delete, Refresh, Save, Cancel -> true;
+            case List, RefreshList, Home, Find, ToggleIds, Insert, Edit, Delete, Refresh, Save, Cancel, Ok, Close -> true;
             default -> false;
         };
     }
@@ -396,6 +418,8 @@ public class DataForm extends AppForm {
             case RefreshList -> {
                 return executeRefreshList();
             }
+            case Ok -> setModalResult(ModalResult.Ok);
+            case Close -> closeForm();
             case Home -> setFormState(DataFormState.List);
             case Insert -> {
                 return executeInsert();
@@ -638,7 +662,8 @@ public class DataForm extends AppForm {
     //  ● Item operations
     /** Shows a confirmation owned by this form. */
     protected CompletionStage<Boolean> confirm(String message) {
-        return MessageBox.yesNo(message, this);
+        // Let JavaFX finish hiding the question before a continuation closes its owner.
+        return MessageBox.yesNo(message, this).thenApplyAsync(answer -> answer, Platform::runLater);
     }
     /** Formats the visible code and caption, falling back to the key. */
     protected String getItemLogText(Object id) {
@@ -743,6 +768,10 @@ public class DataForm extends AppForm {
     }
     /** Keeps a reverted edit open and returns a cancelled nonmodal insert to the list. */
     protected CompletionStage<Void> executeCancel() {
+        if (formState == DataFormState.List) {
+            setModalResult(ModalResult.Cancel);
+            return CompletableFuture.completedStage(null);
+        }
         boolean returnToList = formState == DataFormState.Insert || !hasItemChanges();
         return executeCancelEdit().thenComposeAsync(yes -> {
             if (yes && !isDisposed()) {
@@ -922,6 +951,42 @@ public class DataForm extends AppForm {
     /** Reports whether the definition suppresses alternate SELECT choices. */
     public boolean isSingleSelect() {
         return moduleDef().isSingleSelect();
+    }
+
+    //  ● Closing
+    /** Routes modal X through Cancel and serializes tab prompts with other commands. */
+    @Override
+    CompletionStage<Boolean> requestUserClose() {
+        if (actionInProgress || tabClosePending || isDisposed() || isClosing() || !closableByUser()) {
+            return CompletableFuture.completedStage(false);
+        }
+        if (isModal()) {
+            return execute(DataFormAction.Cancel).thenApply(ignored -> isDisposed());
+        }
+        if (itemPage == null || !hasItemChanges()) {
+            return super.requestUserClose();
+        }
+        var tab = parentTabPage();
+        var pager = parentTabControl();
+        tabClosePending = true;
+        return CompletableFuture.completedStage(null).thenCompose(ignored -> {
+            updateUi();
+            return confirmDiscard(Texts.L("Close") + " “" + titleText() + "” "
+                    + Texts.L("and discard its unsaved changes?"));
+        }).thenApplyAsync(yes -> yes && !isDisposed() && closableByUser() && tab != null
+                && tab.getTabPane() == pager && tab.getContent() == this && closeForm(), DataForm::onUiThread)
+                .whenCompleteAsync((closed, failure) -> {
+                    tabClosePending = false;
+                    updateUi();
+                }, DataForm::onUiThread);
+    }
+    /** Publishes only an accepted modal result, preferring the user's latest selection. */
+    @Override
+    protected void passResultBack() {
+        if (isModal() && modalResult() == ModalResult.Ok) {
+            Object id = getCurrentListId();
+            dataFormContext().setResultData(id != null ? id : dataFormContext().dataSource().lastCommittedId());
+        }
     }
 
     //  ● Lifetime

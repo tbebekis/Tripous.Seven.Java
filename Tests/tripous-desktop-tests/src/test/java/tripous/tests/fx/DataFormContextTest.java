@@ -23,12 +23,17 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
 import javafx.application.Platform;
+import javafx.event.Event;
 import javafx.scene.Scene;
+import javafx.scene.control.Button;
+import javafx.scene.control.Tab;
+import javafx.scene.control.TabPane;
 import javafx.scene.control.TextField;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.stage.Stage;
 import javafx.stage.Window;
+import javafx.stage.WindowEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -51,6 +56,9 @@ import tripous.data.ModuleDef;
 import tripous.data.SelectDef;
 import tripous.data.SqlStore;
 import tripous.desktop.fx.AppForm;
+import tripous.desktop.fx.AppFormDialog;
+import tripous.desktop.fx.AppFormPagerHandler;
+import tripous.desktop.fx.MessageBox;
 import tripous.desktop.fx.DataForm;
 import tripous.desktop.fx.DataFormAction;
 import tripous.desktop.fx.DataFormContext;
@@ -168,6 +176,69 @@ public class DataFormContextTest extends FxTest {
             execute(DataFormAction.List).toCompletableFuture().join();
             assertFalse(listIsDirty());
             checkId(3);
+        }
+    }
+
+    //  ● Close requests
+    /** Answers a single outstanding discard prompt. */
+    private static void answer(String text) {
+        var dialogs = Window.getWindows().stream().filter(MessageBox.class::isInstance).toList();
+        assertEquals(1, dialogs.size());
+        dialogs.getFirst().getScene().getRoot().lookupAll(".button").stream().map(Button.class::cast)
+                .filter(btn -> text.equals(btn.getText())).findFirst().orElseThrow().fire();
+    }
+    /** Sends the same request as the window manager's title bar button. */
+    private static void requestClose(DataForm data) {
+        var stage = data.parentWindow();
+        stage.fireEvent(new WindowEvent(stage, WindowEvent.WINDOW_CLOSE_REQUEST));
+    }
+    /** Exercises both answers through real JavaFX window requests and message boxes. */
+    private void verifyWindowClose(boolean detail) throws Exception {
+        try (var module = DataFormContext.create(name).module()) {
+            var source = (IDataModule) Proxy.newProxyInstance(IDataModule.class.getClassLoader(),
+                    new Class<?>[] { IDataModule.class }, (proxy, method, args) -> method.invoke(module, args));
+            var opening = (detail ? DataFormContext.createWithDataSource(name, source) : DataFormContext.create(name, module))
+                    .setStartAction(DataFormAction.Edit).setRowId(1L);
+            var result = onFx(() -> AppFormDialog.showModalDataForm(opening).toCompletableFuture());
+            var data = opening.dataForm();
+            try {
+                var edtQty = onFx(() -> {
+                    var top = data.itemPage().context().topTableUiInfo();
+                    var edt = detail ? EditableGridTest.editor(top.detailList().getFirst().grid(), 0, TextField.class)
+                            : (TextField) top.fieldList().stream().filter(info -> "Qty".equals(info.fieldName()))
+                                    .findFirst().orElseThrow().control();
+                    edt.requestFocus();
+                    edt.setText("bad");
+                    assertFalse(module.hasChanges());
+                    requestClose(data);
+                    requestClose(data);
+                    return edt;
+                });
+                onFx(() -> {
+                    answer("No");
+                    return null;
+                });
+                onFx(() -> {
+                    assertFalse(result.isDone());
+                    assertTrue(data.parentWindow().isShowing());
+                    assertEquals("bad", edtQty.getText());
+                    assertNotNull(edtQty.getScene());
+                    assertEquals(ModalResult.None, opening.modalResult());
+                    data.currentRow().set("Name", "Changed");
+                    requestClose(data);
+                    return null;
+                });
+                onFx(() -> {
+                    answer("Yes");
+                    return null;
+                });
+                assertSame(opening, result.get(5, TimeUnit.SECONDS));
+                assertEquals(ModalResult.Cancel, opening.modalResult());
+                assertNull(opening.resultData());
+                assertEquals("Alice", module.currentRow().get("Name"));
+            } finally {
+                onFx(data::closeForm);
+            }
         }
     }
 
@@ -662,6 +733,145 @@ public class DataFormContextTest extends FxTest {
             if (FailingForm.captured != null) {
                 FailingForm.captured.close();
                 FailingForm.captured = null;
+            }
+        }
+    }
+    /** A later selection supersedes the saved key, which remains a fallback without a selection. */
+    @Test
+    void returnsSelectedKey(@TempDir Path directory) throws Exception {
+        prepareDatabase(directory);
+        var store = new SqlStore(connection);
+        store.execSql("insert into Customer values (1, 'Alice'), (2, 'Bob')");
+        for (boolean empty : List.of(false, true)) {
+            var opening = DataFormContext.create(name).setStartAction(DataFormAction.Edit).setRowId(1L);
+            try (var module = opening.module()) {
+                onFx(() -> {
+                    var result = AppFormDialog.showModalDataForm(opening).toCompletableFuture();
+                    var data = opening.dataForm();
+                    try {
+                        data.currentRow().set("Name", empty ? "One" : "Another");
+                        data.execute(DataFormAction.Save).toCompletableFuture().join();
+                        assertEquals(1, ((Number) module.lastCommittedId()).intValue());
+                        if (empty) {
+                            store.execSql("delete from Customer");
+                        }
+                        data.execute(DataFormAction.List).toCompletableFuture().join();
+                        if (!empty) {
+                            module.listTable().dataView().moveTo(1);
+                        }
+                        data.execute(DataFormAction.Ok).toCompletableFuture().join();
+                        assertSame(opening, result.getNow(null));
+                        assertEquals(ModalResult.Ok, opening.modalResult());
+                        assertEquals(empty ? 1 : 2, ((Number) opening.resultData()).intValue());
+                    } finally {
+                        data.closeForm();
+                    }
+                    return null;
+                });
+            }
+        }
+    }
+    /** Declining X preserves an invalid draft. Accepting discards it without publishing a key. */
+    @Test
+    void protectsWindowClose(@TempDir Path directory) throws Exception {
+        prepareDatabase(directory);
+        var store = new SqlStore(connection);
+        store.execSql("alter table Customer add Qty integer");
+        store.execSql("insert into Customer values (1, 'Alice', 2)");
+        definition.table().addInteger("Qty");
+        verifyWindowClose(false);
+    }
+    /** The same refusal protects an unposted detail editor before any work row changes. */
+    @Test
+    void protectsDetailClose(@TempDir Path directory) throws Exception {
+        prepareDatabase(directory);
+        var store = new SqlStore(connection);
+        store.execSql("insert into Customer values (1, 'Alice')");
+        store.execSql("create table Lines (Id integer primary key, CustomerId integer, Qty integer)");
+        store.execSql("insert into Lines values (10, 1, 2)");
+        var lines = definition.table().addDetail("Lines", "Id", "CustomerId");
+        lines.addInt64Id();
+        lines.addInt64("CustomerId");
+        lines.addInteger("Qty");
+        verifyWindowClose(true);
+    }
+    /** A clean list closes without a question, but X cannot bypass an excluded Cancel. */
+    @Test
+    void checksModalCancelPolicy(@TempDir Path directory) throws Exception {
+        prepareDatabase(directory);
+        var opening = DataFormContext.create(name).setInvalidActions(EnumSet.of(DataFormAction.Cancel));
+        try (var module = opening.module()) {
+            var result = onFx(() -> AppFormDialog.showModalDataForm(opening).toCompletableFuture());
+            onFx(() -> {
+                var data = opening.dataForm();
+                try {
+                    requestClose(data);
+                    assertFalse(result.isDone());
+                    opening.setInvalidActions(EnumSet.noneOf(DataFormAction.class));
+                    data.updateUi();
+                    requestClose(data);
+                    assertSame(opening, result.getNow(null));
+                    assertEquals(ModalResult.Cancel, opening.modalResult());
+                    assertNotNull(module.itemTable());
+                } finally {
+                    data.closeForm();
+                }
+                return null;
+            });
+        }
+    }
+    /** Uses one prompt for tab X or a menu batch and closes only pager-owned modules. */
+    @Test
+    void protectsTabClosure(@TempDir Path directory) throws Exception {
+        prepareDatabase(directory);
+        var opening = DataFormContext.create("middle", name).setStartAction(DataFormAction.Insert);
+        var lastOpening = DataFormContext.create("last", name);
+        try (var module = opening.module(); var lastModule = lastOpening.module()) {
+            var stage = onFx(() -> {
+                var pager = new TabPane();
+                var workspace = new AppFormPagerHandler(pager);
+                workspace.setTabHeaderContextMenuVisible(true);
+                var host = new Stage();
+                host.setScene(new Scene(pager, 800, 600));
+                host.show();
+                var first = workspace.showDataForm(name, pager);
+                var owned = first.module();
+                assertSame(first, workspace.showDataForm(name));
+                var middle = workspace.showDataForm(opening);
+                workspace.showDataForm(lastOpening);
+                middle.parentTabPage().getContextMenu().getItems().get(2).fire();
+                assertTrue(first.isDisposed());
+                assertNull(owned.itemTable());
+                return host;
+            });
+            try {
+                onFx(() -> {
+                    answer("No");
+                    return null;
+                });
+                onFx(() -> {
+                    assertFalse(lastOpening.dataForm().isDisposed());
+                    assertFalse(opening.dataForm().isDisposed());
+                    Event.fireEvent(opening.dataForm().parentTabPage(), new Event(Tab.TAB_CLOSE_REQUEST_EVENT));
+                    return null;
+                });
+                onFx(() -> {
+                    answer("Yes");
+                    return null;
+                });
+                onFx(() -> {
+                    assertTrue(opening.dataForm().isDisposed());
+                    assertNotNull(module.itemTable());
+                    lastOpening.dataForm().execute(DataFormAction.Close).toCompletableFuture().join();
+                    assertTrue(((TabPane) stage.getScene().getRoot()).getTabs().isEmpty());
+                    assertNotNull(lastModule.itemTable());
+                    return null;
+                });
+            } finally {
+                onFx(() -> {
+                    stage.close();
+                    return null;
+                });
             }
         }
     }
