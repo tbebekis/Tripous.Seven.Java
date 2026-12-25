@@ -69,6 +69,18 @@ class JsonTest {
         }
     }
 
+    //  ● Failure classification
+    /** Identifies syntax and mapping errors without treating unrelated exceptions as JSON failures. */
+    @Test
+    void recognizesJsonFailures() {
+        var syntax = assertThrows(RuntimeException.class, () -> Json.deserialize("<html>", Object.class));
+        var mapping = assertThrows(RuntimeException.class, () -> Json.deserialize("[]", Integer.class));
+        assertTrue(Json.isJsonException(syntax));
+        assertTrue(Json.isJsonException(mapping));
+        assertFalse(Json.isJsonException(new IllegalArgumentException("Invalid input", syntax)));
+        assertFalse(Json.isJsonException(null));
+    }
+
     //  ● Property discovery
     /** Supports explicit field names and accessor names without discovering unrelated methods. */
     @Test

@@ -47,6 +47,10 @@ public final class Json {
     }
 
     //  ● Conversion
+    /** Tests the supplied exception itself for a JSON processing failure. Returns false for null. */
+    public static boolean isJsonException(Throwable failure) {
+        return JsonEngine.isJsonException(failure);
+    }
     /** Serializes a value with shared defaults. */
     public static String serialize(Object instance) {
         return serialize(instance, null);

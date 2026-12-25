@@ -10,6 +10,7 @@ package tripous.internal.json;
 
 import com.fasterxml.jackson.annotation.JsonAutoDetect.Visibility;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.core.json.JsonReadFeature;
 import tools.jackson.databind.DeserializationFeature;
@@ -84,6 +85,10 @@ public final class JsonEngine {
     }
 
     //  ● Operations
+    /** Recognizes failures reported by the configured JSON library. */
+    public static boolean isJsonException(Throwable failure) {
+        return failure instanceof JacksonException;
+    }
     /** Copies options without exposing mapper configuration. */
     public JsonOptions options() {
         return new JsonOptions(options);

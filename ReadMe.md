@@ -3045,7 +3045,8 @@ Use `RemoteConnectionSettings` to manage the Web API address in the
 application folder. For these settings a relative `appFolderPath()` is
 resolved under `SysConfig.configurationFolder()`. Absolute paths are unchanged.
 `connectAsync` tries the selected or saved HTTPS address
-and prompts when needed. The host calls `remember` after confirming a connection.
+and offers retry for connection failures and invalid JSON responses.
+Caller cancellation stops retries. The host calls `remember` after confirming a connection.
 Pass `owner -> settings.editAsync(owner, current)` as the last argument to
 `ConfigDialog.showJsonModal` to edit the next sign-in address.
 

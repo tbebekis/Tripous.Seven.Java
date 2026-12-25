@@ -137,8 +137,10 @@ public final class RemoteConnectionSettings {
             while ((cause instanceof CompletionException || cause instanceof ExecutionException) && cause.getCause() != null) {
                 cause = cause.getCause();
             }
+            // CancellationException is an IllegalStateException. Caller cancellation was checked above.
             if (!(cause instanceof IOException || cause instanceof UncheckedIOException
-                    || cause instanceof TimeoutException || cause instanceof IllegalStateException)) {
+                    || cause instanceof TimeoutException || cause instanceof IllegalStateException
+                    || Json.isJsonException(cause))) {
                 return CompletableFuture.failedStage(cause);
             }
             String retry = Texts.L("Check that the Web API is running, then retry or change the address.");
@@ -239,8 +241,8 @@ public final class RemoteConnectionSettings {
     }
     /**
      * Returns null on cancellation. The host decides when to remember a confirmed connection.
-     * Report connection and response failures as IO, timeout or illegal state exceptions for retry.
-     * The cancellation flag is checked between asynchronous steps.
+     * Offers retry for IO, timeout, JSON and illegal state failures, including a cancelled attempt.
+     * Caller cancellation stops the flow between asynchronous steps without prompting again.
      */
     public <T> CompletionStage<Connection<T>> connectAsync(Window owner, Function<URI, ? extends CompletionStage<T>> connect,
                                                          URI selectedAddress, BooleanSupplier cancelled) {

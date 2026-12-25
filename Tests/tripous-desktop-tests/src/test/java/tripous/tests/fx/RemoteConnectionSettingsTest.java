@@ -232,6 +232,44 @@ public class RemoteConnectionSettingsTest extends FxTest {
         assertEquals(List.of(DEFAULT, OTHER), attempts);
         assertEquals(DEFAULT, settings.load());
     }
+    /** A non-JSON response from the wrong endpoint permits correction after asynchronous decoding. */
+    @Test
+    void retryInvalidJson() throws Exception {
+        open();
+        var attempts = new ArrayList<URI>();
+        var result = onFx(() -> settings.connectAsync(owner, address -> {
+            attempts.add(address);
+            String response = address.equals(DEFAULT) ? "<html>Wrong endpoint</html>" : "42";
+            return CompletableFuture.supplyAsync(() -> Json.deserialize(response, Integer.class));
+        }, DEFAULT).toCompletableFuture());
+        dismiss();
+        prompt(DEFAULT.toString(), OTHER.toString());
+        assertEquals(new RemoteConnectionSettings.Connection<>(OTHER, 42), result.get(5, TimeUnit.SECONDS));
+        assertEquals(List.of(DEFAULT, OTHER), attempts);
+    }
+    /** A cancelled transport operation permits retry while the caller still wants to connect. */
+    @Test
+    void retryCancelledAttempt() throws Exception {
+        open();
+        var pending = new CompletableFuture<Integer>();
+        var result = onFx(() -> settings.connectAsync(owner, address -> address.equals(DEFAULT)
+                ? pending : CompletableFuture.completedStage(42), DEFAULT).toCompletableFuture());
+        pending.cancel(false);
+        dismiss();
+        prompt(DEFAULT.toString(), OTHER.toString());
+        assertEquals(new RemoteConnectionSettings.Connection<>(OTHER, 42), result.get(5, TimeUnit.SECONDS));
+    }
+    /** Explicit cancellation suppresses retry even when the response cannot be decoded. */
+    @Test
+    void cancelBeforeJsonFailure() throws Exception {
+        open();
+        var cancelled = new AtomicBoolean();
+        var result = onFx(() -> settings.connectAsync(owner, address -> {
+            cancelled.set(true);
+            return CompletableFuture.completedStage(Json.deserialize("<html>", Integer.class));
+        }, DEFAULT, cancelled::get).toCompletableFuture());
+        assertNull(result.get(5, TimeUnit.SECONDS));
+    }
     /** An explicit address takes priority and cancellation suppresses further prompts. */
     @Test
     void cancelPending() throws Exception {
