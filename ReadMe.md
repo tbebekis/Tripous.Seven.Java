@@ -3075,7 +3075,12 @@ providers. Deleting a connection leaves the physical database intact.
 
 Use `SqlConsoleControl.setConnection` to select or clear the active connection.
 `showSqlText` focuses the editor without executing SQL or recording history.
-The host can subscribe to log messages and close requests.
+The host can subscribe to log messages and close requests. F5 and `execute()`
+run the editor contents sequentially with the initial connection settings.
+Each SELECT gets a read-only, filterable result tab. Install
+`setConfirmExecStatementAsync` to approve non-SELECT statements. Declining
+skips that statement. An error stops the batch. Earlier committed changes
+remain in effect. The log includes the executed SQL text.
 
 `SqlConsoleHistory` keeps the exact editor text. Pass the connection's
 `DbServerType` to `add` for provider-specific quoting. Separate independent
