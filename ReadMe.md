@@ -2992,6 +2992,13 @@ Normal window close requests, `close()` and `hide()` leave it open.
 to share one progress window. Repeated calls update the message and retain
 the original owner. After `closeDialog()` the next call opens a new window.
 
+Use `FirstRunDialog.showModal()` for the initial God account and
+`FirstRunDialog.showModal(caller, true)` for a standard user.
+`ChangePasswordDialog.showModal(userName, caller)` requires the current
+password. Pass `false` as the third argument for an administrative reset.
+Check `result()` before passing accepted values to `AppUserAccounts`.
+Both dialogs preserve password whitespace and reject blank passwords.
+
 ### Desktop logging and exception handling
 
 When `Ui` initializes, it preserves an existing `Sys.uiLogProc()` callback.
