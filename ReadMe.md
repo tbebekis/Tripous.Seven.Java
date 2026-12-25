@@ -3562,6 +3562,13 @@ leaves the key unchanged. Remote forms use the opening context's
 checks the editor again after each wait and applies the accepted key only
 after any required lookup reload succeeds.
 
+Override `executeReferenceShowList`, `executeReferenceReload`,
+`executeReferenceView`, `executeReferenceEdit`, `executeReferenceAdd` or
+`executeReferenceClear` on `ItemPage` to customize one action. Each receives
+the original `ReferenceMenuCommandContext`. Return the completion stage so
+the menu stays busy until the action finishes. The standard implementations
+check the captured action and call `canExecute` even when invoked directly.
+
 Each generated detail section places a compact toolbar above its table.
 The buttons and Shift+Insert / Shift+Delete share the page's grid commands.
 Add uses the current parent and Delete asks for confirmation before removing

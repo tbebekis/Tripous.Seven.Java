@@ -90,13 +90,52 @@ public class ReferenceDialogTest extends FxTest {
     /** Records failures for assertions instead of opening the global error window. */
     public static class Page extends ItemPage {
         private CompletableFuture<?> completion;
+        private ReferenceMenuActionType dispatched;
+        private ReferenceMenuCommandContext captured;
 
         //  ● Commands
         /** Keeps the original completion available after the menu is hidden. */
         @Override
         public CompletionStage<?> execute(ReferenceMenuCommandContext command) {
+            captured = command;
             completion = super.execute(command).toCompletableFuture();
             return completion.handle((result, failure) -> null);
+        }
+        /** Records ShowList dispatch before running the standard behavior. */
+        @Override
+        public CompletionStage<DataFormContext> executeReferenceShowList(ReferenceMenuCommandContext command) {
+            dispatched = ReferenceMenuActionType.ShowList;
+            return super.executeReferenceShowList(command);
+        }
+        /** Records Reload dispatch before running the standard behavior. */
+        @Override
+        public CompletionStage<Void> executeReferenceReload(ReferenceMenuCommandContext command) {
+            dispatched = ReferenceMenuActionType.Reload;
+            return super.executeReferenceReload(command);
+        }
+        /** Records View dispatch before running the standard behavior. */
+        @Override
+        public CompletionStage<DataFormContext> executeReferenceView(ReferenceMenuCommandContext command) {
+            dispatched = ReferenceMenuActionType.View;
+            return super.executeReferenceView(command);
+        }
+        /** Records Edit dispatch before running the standard behavior. */
+        @Override
+        public CompletionStage<DataFormContext> executeReferenceEdit(ReferenceMenuCommandContext command) {
+            dispatched = ReferenceMenuActionType.Edit;
+            return super.executeReferenceEdit(command);
+        }
+        /** Records Add dispatch before running the standard behavior. */
+        @Override
+        public CompletionStage<DataFormContext> executeReferenceAdd(ReferenceMenuCommandContext command) {
+            dispatched = ReferenceMenuActionType.Add;
+            return super.executeReferenceAdd(command);
+        }
+        /** Records Clear dispatch before running the standard behavior. */
+        @Override
+        public CompletionStage<Void> executeReferenceClear(ReferenceMenuCommandContext command) {
+            dispatched = ReferenceMenuActionType.Clear;
+            return super.executeReferenceClear(command);
         }
     }
 
@@ -203,8 +242,10 @@ public class ReferenceDialogTest extends FxTest {
             caller.fireEvent(new ContextMenuEvent(ContextMenuEvent.CONTEXT_MENU_REQUESTED, 1, 1, 1, 1, false, null));
             var item = ReferenceContextMenuTest.item(caller, action);
             assertFalse(item.isDisable());
+            page.dispatched = null;
             item.fire();
             caller.getContextMenu().hide();
+            assertSame(action, page.dispatched);
             assertNotNull(page.completion);
             return null;
         });
@@ -256,6 +297,42 @@ public class ReferenceDialogTest extends FxTest {
         DbSchemas.remove(name);
     }
 
+    //  ● Reference commands
+    /** Direct calls must honor the original menu action, its page and the current key. */
+    @Test
+    void checksDirectCommands() throws Exception {
+        open(false);
+        start(ReferenceMenuActionType.Reload, false);
+        page.completion.get(5, TimeUnit.SECONDS);
+        onFx(() -> {
+            var command = page.captured;
+            assertTrue(page.canExecute(command));
+            try (var other = new ItemPage()) {
+                assertFalse(other.canExecute(command));
+                other.executeReferenceReload(command).toCompletableFuture().join();
+            }
+            assertNull(page.executeReferenceShowList(command).toCompletableFuture().join());
+            assertNull(page.executeReferenceAdd(command).toCompletableFuture().join());
+            assertNull(page.executeReferenceEdit(command).toCompletableFuture().join());
+            assertNull(page.executeReferenceView(command).toCompletableFuture().join());
+            page.executeReferenceClear(command).toCompletableFuture().join();
+            assertEquals(1, parent.currentRow().get("CountryId"));
+            assertNull(dialog());
+            return null;
+        });
+        start(ReferenceMenuActionType.Clear, false);
+        page.completion.get(5, TimeUnit.SECONDS);
+        onFx(() -> {
+            assertNull(parent.currentRow().get("CountryId"));
+            var command = page.captured;
+            parent.currentRow().set("CountryId", 2);
+            assertFalse(command.isCurrent());
+            page.executeReferenceClear(command).toCompletableFuture().join();
+            assertEquals(2, parent.currentRow().get("CountryId"));
+            return null;
+        });
+    }
+
     //  ● Reference dialogs
     /** The accepted row overrides the original edit key and the temporary module is released. */
     @Test
@@ -298,6 +375,10 @@ public class ReferenceDialogTest extends FxTest {
         start(ReferenceMenuActionType.ShowList, false);
         onFx(() -> {
             page.setReadOnly(true);
+            assertFalse(page.canExecute(page.captured));
+            var denied = page.executeReferenceShowList(page.captured).toCompletableFuture();
+            assertTrue(denied.isDone());
+            assertNull(denied.join());
             return null;
         });
         factory.complete(supplied);
@@ -361,6 +442,21 @@ public class ReferenceDialogTest extends FxTest {
         assertTrue(result.forceReadOnly());
         page.completion.get(5, TimeUnit.SECONDS);
         assertEquals(1, parent.currentRow().get("CountryId"));
+    }
+    /** Remote View uses its own override and never writes an accepted result back. */
+    @Test
+    void viewsRemoteLocator() throws Exception {
+        orders.table().findField("CountryId").setLookupSource(null).setLocator(locator.name());
+        orders.table().addJoin("CountryId", "Country", "C").addString("Name");
+        open(true);
+        start(ReferenceMenuActionType.View, false);
+        factory.complete(supplied);
+        var result = chooseSecond();
+        assertSame(result, page.completion.get(5, TimeUnit.SECONDS));
+        assertTrue(result.forceReadOnly());
+        assertEquals(1, parent.currentRow().get("CountryId"));
+        assertNull(request);
+        assertFalse(reloadRequested);
     }
     /** The grid locator button uses the same mapping and validation as a popup selection. */
     @Test

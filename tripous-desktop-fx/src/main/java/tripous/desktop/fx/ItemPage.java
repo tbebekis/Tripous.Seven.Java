@@ -179,6 +179,22 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
                     || action == ReferenceMenuActionType.ShowList && !edit && !add);
         }
     }
+    /** Direct calls must match the captured action and still be allowed by the host. */
+    private boolean acceptsAction(ReferenceMenuCommandContext command, ReferenceMenuActionType action) {
+        return command != null && command.actionType() == action && canExecute(command);
+    }
+    /** Shares dialog creation and asynchronous failure reporting across the four opening actions. */
+    private CompletionStage<DataFormContext> executeReferenceDialog(ReferenceMenuCommandContext command,
+                                                                    ReferenceMenuActionType action) {
+        if (!acceptsAction(command, action)) {
+            return CompletableFuture.completedFuture(null);
+        }
+        try {
+            return openReference(command);
+        } catch (SQLException | RuntimeException failure) {
+            return CompletableFuture.failedFuture(failure);
+        }
+    }
     /** Allocates only local modules here. Supplied remote sources remain caller-owned. */
     private CompletionStage<DataFormContext> openReference(ReferenceMenuCommandContext command) throws SQLException {
         var parent = dataForm.dataFormContext();
@@ -907,33 +923,67 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
                 && (command.actionType() == ReferenceMenuActionType.Clear
                     || command.actionType() == ReferenceMenuActionType.Reload || canOpenDialog(command));
     }
-    /** Runs a binding action or opens the requested dialog asynchronously. */
+    /** Dispatches an allowed command to its action-specific method. */
     @Override
     public CompletionStage<?> execute(ReferenceMenuCommandContext command) {
         if (!canExecute(command)) {
             return CompletableFuture.completedFuture(null);
         }
-        var target = command.menu().target();
+        return switch (command.actionType()) {
+            case ShowList -> executeReferenceShowList(command);
+            case Reload -> executeReferenceReload(command);
+            case View -> executeReferenceView(command);
+            case Edit -> executeReferenceEdit(command);
+            case Add -> executeReferenceAdd(command);
+            case Clear -> executeReferenceClear(command);
+        };
+    }
+    /** Opens the reference list and applies the accepted selection to the original editor. */
+    public CompletionStage<DataFormContext> executeReferenceShowList(ReferenceMenuCommandContext command) {
+        return executeReferenceDialog(command, ReferenceMenuActionType.ShowList);
+    }
+    /** Reloads local or remote lookup choices without changing the stored key or snapshots. */
+    public CompletionStage<Void> executeReferenceReload(ReferenceMenuCommandContext command) {
+        if (!acceptsAction(command, ReferenceMenuActionType.Reload)) {
+            return CompletableFuture.completedFuture(null);
+        }
         try {
-            switch (command.actionType()) {
-                case Clear -> target.assign().accept(command, new ReferenceContextMenu.Selection(null, null));
-                case Reload -> {
-                    var provider = context.detailReferences();
-                    if (provider != null) {
-                        return reloadRemote(command, provider).thenApply(success -> null);
-                    }
-                    var source = target.source().get();
-                    source.reload();
-                    if (command.isCurrent()) {
-                        target.refresh().accept(source, false);
-                    }
-                }
-                default -> {
-                    return openReference(command);
-                }
+            var provider = context.detailReferences();
+            if (provider != null) {
+                return reloadRemote(command, provider).thenApply(success -> null);
+            }
+            var target = command.menu().target();
+            var source = target.source().get();
+            source.reload();
+            if (command.isCurrent()) {
+                target.refresh().accept(source, false);
             }
             return CompletableFuture.completedFuture(null);
         } catch (SQLException | RuntimeException failure) {
+            return CompletableFuture.failedFuture(failure);
+        }
+    }
+    /** Shows a locator reference read-only and leaves the original selection unchanged. */
+    public CompletionStage<DataFormContext> executeReferenceView(ReferenceMenuCommandContext command) {
+        return executeReferenceDialog(command, ReferenceMenuActionType.View);
+    }
+    /** Edits the referenced record and applies the accepted result after any required reload. */
+    public CompletionStage<DataFormContext> executeReferenceEdit(ReferenceMenuCommandContext command) {
+        return executeReferenceDialog(command, ReferenceMenuActionType.Edit);
+    }
+    /** Opens a new referenced record and applies its accepted key. */
+    public CompletionStage<DataFormContext> executeReferenceAdd(ReferenceMenuCommandContext command) {
+        return executeReferenceDialog(command, ReferenceMenuActionType.Add);
+    }
+    /** Clears the key and mapped values through the original editor when allowed. */
+    public CompletionStage<Void> executeReferenceClear(ReferenceMenuCommandContext command) {
+        if (!acceptsAction(command, ReferenceMenuActionType.Clear)) {
+            return CompletableFuture.completedFuture(null);
+        }
+        try {
+            command.menu().target().assign().accept(command, new ReferenceContextMenu.Selection(null, null));
+            return CompletableFuture.completedFuture(null);
+        } catch (RuntimeException failure) {
             return CompletableFuture.failedFuture(failure);
         }
     }
