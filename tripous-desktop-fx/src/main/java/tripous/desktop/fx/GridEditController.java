@@ -16,6 +16,7 @@ import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TablePosition;
 import javafx.scene.control.TableView;
+import javafx.scene.control.TextField;
 import javafx.scene.input.KeyEvent;
 import tripous.data.DataRow;
 
@@ -27,9 +28,13 @@ final class GridEditController {
     private final EventHandler<KeyEvent> typedHandler = this::keyTyped;
 
     //  ● Keyboard handling
+    /** Leaves typing and navigation in header editors to the filter panel. */
+    private static boolean isFilterEditor(KeyEvent event) {
+        return event.getTarget() instanceof TextField edt && edt.getStyleClass().contains("grid-column-filter");
+    }
     /** Moves the focused cell or starts editing when the grid has no active editor. */
     private void keyPressed(KeyEvent event) {
-        if (grid.getEditingCell() != null || event.isControlDown() || event.isAltDown() || event.isMetaDown()) {
+        if (isFilterEditor(event) || grid.getEditingCell() != null || event.isControlDown() || event.isAltDown() || event.isMetaDown()) {
             return;
         }
         TablePosition<DataRow, ?> cell = grid.getFocusModel().getFocusedCell();
@@ -64,7 +69,7 @@ final class GridEditController {
     }
     /** Opens the editor for printable input and consumes the initiating character. */
     private void keyTyped(KeyEvent event) {
-        if (grid.getEditingCell() == null && !event.isControlDown() && !event.isMetaDown()
+        if (!isFilterEditor(event) && grid.getEditingCell() == null && !event.isControlDown() && !event.isMetaDown()
                 && event.getCharacter().codePoints().anyMatch(value -> !Character.isISOControl(value))) {
             startEdit();
             event.consume();

@@ -322,6 +322,50 @@ class ResourceTranslationsFormTest extends FxTest {
         loads.get(1).complete(translations("English", "German"));
         awaitFx(() -> !grid.isDisabled(), "Reload finished");
     }
+    /** Switching languages removes only the disappearing language's filter. */
+    @Test
+    void filtersVisibleLanguages() throws Exception {
+        var tbl = editable();
+        onFx(() -> {
+            GridLocatorCellTest.filter(grid, 0, "Greet", KeyCode.ENTER);
+            GridLocatorCellTest.filter(grid, 2, "missing", KeyCode.ENTER);
+            assertTrue(grid.getItems().isEmpty());
+            assertTrue(btnDelete.isDisabled());
+            assertTrue(btnEdit.isDisabled());
+            cboLanguage.getSelectionModel().select(1);
+            assertEquals(1, grid.getItems().size());
+            assertEquals(1, loads.size());
+            assertFalse(tbl.hasChanges());
+            cboLanguage.getSelectionModel().select(0);
+            assertEquals(1, grid.getItems().size());
+            assertEquals("Greet", GridLocatorCellTest.filter(grid, 0, "cancel", KeyCode.ESCAPE).getText());
+            return null;
+        });
+    }
+    /** A saved value can leave the projection without deleting the resource or selecting a different row. */
+    @Test
+    void filtersAfterSaving() throws Exception {
+        var tbl = editable();
+        onFx(() -> {
+            GridLocatorCellTest.filter(grid, 2, "=", KeyCode.ENTER);
+            assertEquals(1, grid.getItems().size());
+            post("Translated");
+            assertEquals(1, grid.getItems().size());
+            return null;
+        });
+        write.complete(null);
+        awaitFx(() -> !grid.isDisabled(), "Filtered translation saved");
+        onFx(() -> {
+            assertTrue(grid.getItems().isEmpty());
+            assertTrue(btnEdit.isDisabled());
+            assertTrue(btnDelete.isDisabled());
+            assertEquals("Translated", tbl.rows().getFirst().get("Lang_2"));
+            GridLocatorCellTest.filter(grid, 2, "", KeyCode.DELETE);
+            assertEquals(1, grid.getItems().size());
+            assertEquals(1, loads.size());
+            return null;
+        });
+    }
     /** A failed inline write keeps the previous model and offers the exact draft for retry. */
     @Test
     void retriesDraft() throws Exception {

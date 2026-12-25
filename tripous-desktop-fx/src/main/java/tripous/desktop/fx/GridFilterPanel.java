@@ -11,6 +11,7 @@ package tripous.desktop.fx;
 import java.text.Collator;
 import java.time.DateTimeException;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -20,23 +21,29 @@ import java.util.function.Predicate;
 import javafx.collections.FXCollections;
 import javafx.collections.transformation.FilteredList;
 import javafx.collections.transformation.SortedList;
+import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
+import javafx.scene.control.MenuItem;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.VBox;
+import javafx.util.Subscription;
 import tripous.Strings;
 import tripous.Texts;
 import tripous.data.DataColumn;
 import tripous.data.DataRow;
 
-/** A read-only TableView projection with independent sorting and one filter per column. */
+/** Column filters shared by locator snapshots and live list bindings. */
 final class GridFilterPanel implements AutoCloseable {
     private final TableView<DataRow> grid;
     private final FilteredList<DataRow> filtered;
     private final SortedList<DataRow> sorted;
     private final Map<GridDisplayColumn, Predicate<Object>> filters = new LinkedHashMap<>();
-    private final Locale locale = Locale.getDefault(Locale.Category.FORMAT);
+    private final Locale locale;
+    private final Runnable refresh;
+    private final List<Subscription> headers = new ArrayList<>();
+    private final Map<GridDisplayColumn, TextField> editors = new LinkedHashMap<>();
 
     //  ● Filter expressions
     /** Matches ordered literal fragments without treating punctuation as regular expressions. */
@@ -70,7 +77,7 @@ final class GridFilterPanel implements AutoCloseable {
                 default -> throw new IllegalArgumentException("Invalid Boolean filter.");
             };
         }
-        if (col.type() == LocalTime.class) {
+        if (def.dataType() == LocalTime.class) {
             return FieldFormats.parseTime(text);
         }
         if (col.type() == String.class) {
@@ -87,12 +94,17 @@ final class GridFilterPanel implements AutoCloseable {
             if (text.startsWith(op)) {
                 Object right;
                 try {
-                    right = operand(col, column.definition(), Strings.trim(text.substring(op.length())));
+                    String value = Strings.trim(text.substring(op.length()));
+                    right = column.lookup() == null ? operand(col, column.definition(), value)
+                            : value.isEmpty() ? null : value;
                 } catch (IllegalArgumentException | DateTimeException | ArithmeticException invalid) {
                     return value -> false;
                 }
                 var collator = Collator.getInstance(locale);
                 return value -> {
+                    if (column.lookup() != null && value != null) {
+                        value = column.display(value);
+                    }
                     int order = value == right ? 0 : value == null ? -1 : right == null ? 1
                             : value instanceof String ? collator.compare(value, right)
                             : column.getComparator().compare(value, right);
@@ -110,22 +122,35 @@ final class GridFilterPanel implements AutoCloseable {
         String[] parts = text.toLowerCase(locale).split("[%*]", -1);
         return value -> matches(column.display(value).toLowerCase(locale), parts);
     }
-    /** Keeps the selected row only if it survives filtering, regardless of its new index. */
-    private void apply(GridDisplayColumn column, DataColumn<?> col, String text) {
-        var selected = grid.getSelectionModel().getSelectedItem();
+    /** Evaluates all active column predicates against the same source row. */
+    private boolean matchesRow(DataRow row) {
+        for (var entry : filters.entrySet()) {
+            if (!entry.getValue().test(entry.getKey().projectedValue(row))) {
+                return false;
+            }
+        }
+        return true;
+    }
+    /** Preserves the order and identity of rows from the live data view. */
+    List<DataRow> visibleRows(List<DataRow> rows) {
+        return filters.isEmpty() ? rows : rows.stream().filter(this::matchesRow).toList();
+    }
+    /** Changes a single predicate and refreshes the projection that owns the grid. */
+    private void apply(GridDisplayColumn column, String text) {
         if (text.isEmpty()) {
             filters.remove(column);
         } else {
-            filters.put(column, compile(column, col, text));
+            filters.put(column, compile(column, column.sourceColumn(), text));
         }
-        filtered.setPredicate(row -> {
-            for (var entry : filters.entrySet()) {
-                if (!entry.getValue().test(entry.getKey().getCellData(row))) {
-                    return false;
-                }
-            }
-            return true;
-        });
+        var edt = editors.get(column);
+        edt.setUserData(text);
+        edt.setText(text);
+        refresh.run();
+    }
+    /** Keeps the selected locator row only if it survives filtering. */
+    private void refreshSnapshot() {
+        var selected = grid.getSelectionModel().getSelectedItem();
+        filtered.setPredicate(this::matchesRow);
         int index = selected == null ? -1 : sorted.indexOf(selected);
         if (index < 0) {
             grid.getSelectionModel().clearSelection();
@@ -143,8 +168,17 @@ final class GridFilterPanel implements AutoCloseable {
         String caption = col.caption().isBlank() ? col.name() : col.caption();
         var column = new GridDisplayColumn(col, def, col.name(), Texts.L(caption), locale);
         column.bestFit(rows);
-        column.setMinWidth(100);
+        grid.getColumns().add(column);
+        attach(column);
+    }
+    /** Attaches to an existing column without replacing its editor or sort settings. */
+    private void attach(GridDisplayColumn column) {
+        String caption = column.getText();
+        var graphic = column.getGraphic();
+        double minimum = column.getMinWidth();
+        column.setMinWidth(Math.max(minimum, 100));
         var edt = new TextField();
+        editors.put(column, edt);
         edt.setUserData("");
         edt.getStyleClass().add("grid-column-filter");
         edt.setAccessibleText(column.getText());
@@ -164,8 +198,7 @@ final class GridFilterPanel implements AutoCloseable {
             }
             event.consume();
             if (text != null) {
-                apply(column, col, text);
-                edt.setUserData(text);
+                apply(column, text);
             }
             grid.requestFocus();
             edt.setText((String) edt.getUserData());
@@ -175,13 +208,58 @@ final class GridFilterPanel implements AutoCloseable {
                 edt.setText((String) edt.getUserData());
             }
         });
-        grid.getColumns().add(column);
+        var visibility = column.visibleProperty().subscribe((old, visible) -> {
+            if (!visible && filters.containsKey(column)) {
+                apply(column, "");
+            }
+        });
+        if (filtered == null) {
+            var clear = new MenuItem(Texts.L("Clear Column Filter"));
+            clear.setOnAction(event -> apply(column, ""));
+            var all = new MenuItem(Texts.L("Clear All Filters"));
+            all.setOnAction(event -> {
+                filters.clear();
+                for (var field : editors.values()) {
+                    field.setUserData("");
+                    field.clear();
+                }
+                refresh.run();
+            });
+            var menu = new ContextMenu(clear, all);
+            menu.setOnShowing(event -> {
+                clear.setDisable(!filters.containsKey(column));
+                all.setDisable(filters.isEmpty());
+            });
+            lbl.setContextMenu(menu);
+            headers.add(() -> {
+                menu.hide();
+                lbl.setContextMenu(null);
+            });
+        }
+        headers.add(() -> {
+            visibility.unsubscribe();
+            header.prefWidthProperty().unbind();
+            column.setGraphic(graphic);
+            column.setText(caption);
+            column.setMinWidth(minimum);
+        });
     }
 
     //  ● Construction
+    /** Adds filter editors to the binder's live list columns. */
+    GridFilterPanel(TableView<DataRow> grid, List<GridDisplayColumn> columns, Locale locale, Runnable refresh) {
+        this.grid = grid;
+        this.locale = locale;
+        this.refresh = refresh;
+        filtered = null;
+        sorted = null;
+        columns.forEach(this::attach);
+    }
     /** Borrows rows from a completed result without changing its view or requesting more data. */
     GridFilterPanel(TableView<DataRow> grid, List<DataColumn<?>> columns, List<DataRow> rows) {
         this.grid = grid;
+        locale = Locale.getDefault(Locale.Category.FORMAT);
+        refresh = this::refreshSnapshot;
         filtered = new FilteredList<>(FXCollections.observableArrayList(rows));
         sorted = new SortedList<>(filtered);
         sorted.comparatorProperty().bind(grid.comparatorProperty());
@@ -193,13 +271,18 @@ final class GridFilterPanel implements AutoCloseable {
     }
 
     //  ● Lifetime
-    /** Releases the snapshot before the result table is closed. */
+    /** Restores bound headers and releases any separately owned locator snapshot. */
     @Override
     public void close() {
-        grid.getSortOrder().clear();
-        sorted.comparatorProperty().unbind();
-        grid.getColumns().clear();
-        grid.setItems(FXCollections.observableArrayList());
+        headers.forEach(Subscription::unsubscribe);
+        headers.clear();
+        editors.clear();
+        if (sorted != null) {
+            grid.getSortOrder().clear();
+            sorted.comparatorProperty().unbind();
+            grid.getColumns().clear();
+            grid.setItems(FXCollections.observableArrayList());
+        }
         filters.clear();
     }
 }

@@ -82,7 +82,8 @@ final class GridLookupCell<T, U> extends TableCell<DataRow, T> {
     }
     /** Displays a form rejection or a generic constraint error on the active choice. */
     private void reject(String message) {
-        String fallback = Texts.L("Enter a valid value for") + " " + getTableColumn().getText() + ".";
+        String caption = getTableColumn() instanceof GridDisplayColumn column ? column.caption() : getTableColumn().getText();
+        String fallback = Texts.L("Enter a valid value for") + " " + caption + ".";
         error.show(message.isBlank() ? fallback : message);
     }
     /** Handles commit and cancel while leaving list navigation to the dropdown. */

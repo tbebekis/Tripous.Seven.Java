@@ -34,6 +34,8 @@ import tripous.data.FieldDef;
 
 /** Projects typed values for sorting and applies formatting only when rendering a cell. */
 final class GridDisplayColumn extends TableColumn<DataRow, Object> {
+    private final DataColumn<?> sourceColumn;
+    private final String caption;
     private final Function<DataRow, Object> project;
     private final Function<Object, String> format;
     private final GridColumnDef definition;
@@ -100,6 +102,8 @@ final class GridDisplayColumn extends TableColumn<DataRow, Object> {
     GridDisplayColumn(DataColumn<?> col, GridColumnDef def, String id, String header, Locale locale,
                       GridLookup lookup, boolean writable) {
         super(header);
+        sourceColumn = col;
+        caption = header;
         definition = def;
         this.lookup = lookup;
         project = projection(col, lookup == null ? def.dataType() : Object.class);
@@ -167,7 +171,7 @@ final class GridDisplayColumn extends TableColumn<DataRow, Object> {
             var editor = new GridValueEditor(col, field, definition, locale);
             setCellFactory(column -> {
                 var cell = new GridTextCell<Object>(editor::parse, this::display, editor::format,
-                        Texts.L("Enter a valid value for") + " " + getText() + ".");
+                        Texts.L("Enter a valid value for") + " " + caption() + ".");
                 cell.setAlignment(position(definition.alignment()));
                 return cell;
             });
@@ -204,6 +208,18 @@ final class GridDisplayColumn extends TableColumn<DataRow, Object> {
     }
 
     //  ● Presentation
+    /** Returns the caption even when a filter header supplies the visual label. */
+    String caption() {
+        return getText() == null ? caption : getText();
+    }
+    /** Returns the underlying column even for a projected date or time part. */
+    DataColumn<?> sourceColumn() {
+        return sourceColumn;
+    }
+    /** Reads the typed display value without allocating an observable for every filter comparison. */
+    Object projectedValue(DataRow row) {
+        return project.apply(row);
+    }
     /** Renders null values as empty cells. */
     String display(Object value) {
         return value == null ? "" : format.apply(value);
@@ -219,7 +235,7 @@ final class GridDisplayColumn extends TableColumn<DataRow, Object> {
     }
     /** Measures the header and a bounded sample of displayed data without requiring a skin. */
     void bestFit(List<DataRow> rows) {
-        var text = new Text(getText());
+        var text = new Text(caption());
         double width = text.getLayoutBounds().getWidth() + 38;
         for (int i = 0; i < Math.min(rows.size(), 200) && width < 480; i++) {
             text.setText(display(project.apply(rows.get(i))));

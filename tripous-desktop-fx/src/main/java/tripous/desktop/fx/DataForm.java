@@ -75,6 +75,7 @@ public class DataForm extends AppForm {
     private boolean idColumnsVisible;
     private boolean filtersSideBarVisible;
     private GridBinder listBinder;
+    private boolean listFilterPanelVisible;
     private SelectDef boundSelect;
     private SelectDef filterSelect;
     private long listRevision;
@@ -1043,6 +1044,7 @@ public class DataForm extends AppForm {
     protected void bindListGrid(SelectDef select) {
         var tblList = dataFormContext().dataSource().listTable();
         listBinder = GridBinder.bindGrid(grid, tblList.dataView(), select, moduleDef().table());
+        listBinder.setFilterPanelVisible(listFilterPanelVisible);
         boundSelect = select;
         setIdColumnsVisible(idColumnsVisible);
     }
@@ -1071,6 +1073,19 @@ public class DataForm extends AppForm {
             grid.scrollTo(target);
         }
         return index >= 0;
+    }
+
+    //  ● List filters
+    /** Reports the per-opening column filter setting for the list grid. */
+    public boolean isListFilterPanelVisible() {
+        return listFilterPanelVisible;
+    }
+    /** Applies optional local column filters to the list grid across query bindings. */
+    public void setListFilterPanelVisible(boolean value) {
+        if (listBinder != null) {
+            listBinder.setFilterPanelVisible(value);
+        }
+        listFilterPanelVisible = value;
     }
 
     //  ● List sidebar

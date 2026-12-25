@@ -173,13 +173,19 @@ final class GridBinding extends Binding {
         if (row == null) {
             grid.getSelectionModel().clearSelection();
         } else if (grid.getSelectionModel().getSelectedItem() != row) {
+            int index = grid.getItems().indexOf(row);
+            if (index < 0) {
+                grid.getSelectionModel().clearSelection();
+                grid.getFocusModel().focus(-1);
+                return;
+            }
             var cell = grid.getEditingCell() == null ? grid.getFocusModel().getFocusedCell() : grid.getEditingCell();
             int col = grid.getVisibleLeafIndex(cell.getTableColumn());
-            GridEditController.select(grid, grid.getItems().indexOf(row), col);
+            GridEditController.select(grid, index, col);
         }
     }
     /** Updates the grid while suppressing intermediate selection and sort events. */
-    private void refresh() {
+    void refresh() {
         if (closed || refreshing) {
             return;
         }
@@ -195,8 +201,9 @@ final class GridBinding extends Binding {
             } else if (autoCreateColumns) {
                 refreshColumns();
             }
-            if (!grid.getItems().equals(DS.rows())) {
-                grid.getItems().setAll(DS.rows());
+            var rows = binder == null ? DS.rows() : binder.visibleRows();
+            if (!grid.getItems().equals(rows)) {
+                grid.getItems().setAll(rows);
             }
             restoreSelection();
             grid.refresh();

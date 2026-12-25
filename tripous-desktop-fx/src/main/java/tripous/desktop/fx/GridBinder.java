@@ -38,6 +38,7 @@ import tripous.data.DataView;
 import tripous.data.DateTimeDisplayMode;
 import tripous.data.FieldDef;
 import tripous.data.LookupSource;
+import tripous.data.MemTable;
 import tripous.data.SelectDef;
 import tripous.data.TableDef;
 
@@ -60,6 +61,7 @@ public final class GridBinder extends Binding {
     private final Map<String, LookupSource> sources = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private final Locale locale;
     private final GridBinding binding;
+    private GridFilterPanel filterPanel;
     private ReferenceContextMenuHost menuHost;
     private final List<DataRow> boundItems;
     private final boolean editable;
@@ -332,6 +334,10 @@ public final class GridBinder extends Binding {
             updatePageColumns();
         }
         setMenuHost(menuHost);
+        if (filterPanel != null) {
+            filterPanel.close();
+            filterPanel = new GridFilterPanel(grid, columns, locale, binding::refresh);
+        }
         grid.getColumns().setAll(columns);
         grid.getSortOrder().setAll(order);
         if ((!order.isEmpty() || preserveSort) && !sort()) {
@@ -427,6 +433,37 @@ public final class GridBinder extends Binding {
         var projection = new Projection(List.copyOf(fields), info.registryFinder(), info.detailReferences());
         return new GridBinder(grid, ds, null, info.tableDef(), List.of(), Locale.getDefault(Locale.Category.FORMAT),
                 ds.current() == null, true, Map.of(), projection);
+    }
+
+    //  ● List filters
+    /** Reports whether the optional per-column list filter editors are installed. */
+    public boolean isFilterPanelVisible() {
+        return filterPanel != null;
+    }
+    /** Enables local filters for a list grid. Detail grids cannot install this panel. */
+    public void setFilterPanelVisible(boolean value) {
+        checkOpen();
+        if (value == isFilterPanelVisible()) {
+            return;
+        }
+        if (value && (projection != null || table != null && table.isDetail()
+                || DS.table() instanceof MemTable tbl && tbl.isDetail())) {
+            throw new IllegalStateException("Column filters are available only on list grids.");
+        }
+        if (!applyPendingEdits()) {
+            return;
+        }
+        if (value) {
+            filterPanel = new GridFilterPanel(grid, columns, locale, binding::refresh);
+        } else {
+            filterPanel.close();
+            filterPanel = null;
+            binding.refresh();
+        }
+    }
+    /** Filters the current view locally without changing its row filter or sort order. */
+    List<DataRow> visibleRows() {
+        return filterPanel == null ? DS.rows() : filterPanel.visibleRows(DS.rows());
     }
 
     //  ● Synchronization
@@ -564,6 +601,10 @@ public final class GridBinder extends Binding {
                 grid.setEditable(initiallyEditable);
             }
             setMenuHost(null);
+            if (filterPanel != null) {
+                filterPanel.close();
+                filterPanel = null;
+            }
             binding.close();
             grid.getSortOrder().clear();
             grid.getColumns().clear();

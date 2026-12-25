@@ -90,6 +90,7 @@ public class ResourceTranslationsForm extends AppForm {
         releaseTranslations();
         tblTranslations = table;
         binder = GridBinder.bindEditableGrid(grid, view, true);
+        binder.setFilterPanelVisible(true);
         for (var column : grid.getColumns()) {
             var col = table.findColumn(column.getId());
             if (col == null || col.readOnly() || !(col.extendedProperties().get("LanguageId") instanceof String)) {

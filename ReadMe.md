@@ -3236,6 +3236,20 @@ estimate measures the header and up to 200 visible rows, bounded to
 Call `close()` before reusing the grid. It removes the generated columns,
 rows and listeners and leaves the data view open.
 
+### List grid filters
+
+Column filters are off by default. Use `DataForm.setListFilterPanelVisible(true)`
+for a form's list grid or `binder.setFilterPanelVisible(true)` on a read-only
+or editable list. Detail grids do not support this option. Locator popups
+keep their separate setting. The translations form enables list filters.
+
+Enter applies a substring, wildcard pattern (`*` or `%`) or comparison
+such as `>=10`. Escape cancels the draft and Delete clears the column.
+Right-click the caption to clear one or all filters. All active filters
+must match. Filtering affects only the grid and preserves the source
+view's row filter. Hiding a column clears its filter. Rebinding the list
+starts with empty filters.
+
 ### Editable TableView binding
 
 Use `GridBinder.bindEditableGrid` to generate writable columns for text,

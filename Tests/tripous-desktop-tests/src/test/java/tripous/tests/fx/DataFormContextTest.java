@@ -161,6 +161,11 @@ public class DataFormContextTest extends FxTest {
         void checkListFocus() {
             assertSame(btnRefreshList, getScene().getFocusOwner());
         }
+        /** Checks the optional list header independently of the SQL filter sidebar. */
+        void checkFilterPanel(boolean visible) {
+            assertEquals(visible, isListFilterPanelVisible());
+            assertEquals(visible, grid.getColumns().getFirst().getGraphic() != null);
+        }
         /** Supplies deterministic answers to discard and delete prompts. */
         @Override
         protected CompletionStage<Boolean> confirm(String message) {
@@ -1384,6 +1389,32 @@ public class DataFormContextTest extends FxTest {
                     assertNotNull(module.itemTable());
                 } finally {
                     data.closeForm();
+                }
+                return null;
+            });
+        }
+    }
+    /** Enables column filters across list refreshes and leaves all item details unchanged. */
+    @Test
+    void limitsFiltersToList(@TempDir Path directory) throws Exception {
+        prepareDetails(directory);
+        var opening = DataFormContext.create(name);
+        try (var module = opening.module()) {
+            onFx(() -> {
+                var created = new ListForm();
+                try {
+                    created.setup(opening).toCompletableFuture().join();
+                    created.checkFilterPanel(false);
+                    created.setListFilterPanelVisible(true);
+                    created.checkFilterPanel(true);
+                    created.runAction(DataFormAction.RefreshList);
+                    created.checkFilterPanel(true);
+                    created.runAction(DataFormAction.Edit);
+                    var grid = created.itemPage().getDetailInfo("Lines").grid();
+                    assertFalse(grid.getColumns().isEmpty());
+                    assertTrue(grid.getColumns().stream().allMatch(column -> column.getGraphic() == null));
+                } finally {
+                    created.closeForm();
                 }
                 return null;
             });
