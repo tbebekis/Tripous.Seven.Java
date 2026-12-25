@@ -15,6 +15,7 @@ import javafx.scene.image.ImageView;
 import javafx.scene.text.FontWeight;
 import javafx.stage.Stage;
 import org.junit.jupiter.api.Test;
+import tripous.desktop.fx.JavaFxAssets;
 import tripous.desktop.fx.TreeNodeCell;
 import tripous.desktop.fx.Ui;
 
@@ -23,6 +24,21 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Exercises shared node factories and rendered JavaFX tree cells. */
 class TreeNodeTest extends FxTest {
     //  ● Factories
+    /** Both container factories use the small folder unless the caller specifies an icon. */
+    @Test
+    void containerIcons() throws Exception {
+        onFx(() -> {
+            var expected = JavaFxAssets.findImage16("folder16.png").getImage();
+            assertSame(expected, assertInstanceOf(ImageView.class, Ui.createContainerNode("Sales").getGraphic()).getImage());
+            var folder = Ui.createContainerNode("Orders", 42);
+            assertSame(expected, assertInstanceOf(ImageView.class, folder.getGraphic()).getImage());
+            var custom = Ui.createContainerNode("Archive", 43, "folder.png");
+            assertSame(JavaFxAssets.findImage16("folder.png").getImage(),
+                    assertInstanceOf(ImageView.class, custom.getGraphic()).getImage());
+            assertNull(Ui.createContainerNode("Plain", 44, "").getGraphic());
+            return null;
+        });
+    }
     /** Preserves typed values and shares image data without sharing graphic nodes. */
     @Test
     void createsTypedNodes() throws Exception {

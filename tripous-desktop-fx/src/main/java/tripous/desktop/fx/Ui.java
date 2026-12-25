@@ -453,7 +453,7 @@ public final class Ui {
     }
     /** Creates a container with its standard icon. */
     public static <T> TreeNode<T> createContainerNode(String caption, T value) {
-        return createContainerNode(caption, value, "folder.png");
+        return createContainerNode(caption, value, "folder16.png");
     }
     /** Creates a container with a custom icon or no icon for a blank name. */
     public static <T> TreeNode<T> createContainerNode(String caption, T value, String iconFile) {
