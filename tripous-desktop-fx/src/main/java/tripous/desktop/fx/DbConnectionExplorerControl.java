@@ -8,6 +8,7 @@
 
 package tripous.desktop.fx;
 
+import java.io.IOException;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
@@ -15,6 +16,7 @@ import java.util.Objects;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
 
 import javafx.application.Platform;
@@ -38,6 +40,7 @@ import tripous.data.DbMetaObject;
 import tripous.data.DbMetaTable;
 import tripous.data.DbMetaView;
 import tripous.data.DbSchema;
+import tripous.data.DbSchemas;
 
 /** Displays named connections and the metadata of their loaded schemas. */
 public class DbConnectionExplorerControl extends BorderPane {
@@ -63,6 +66,7 @@ public class DbConnectionExplorerControl extends BorderPane {
     private DbConnectionExplorerOptions options;
     private DbConnectionInfo selectedConnection;
     private boolean rebuilding;
+    private boolean changing;
     private DbSchema loading;
 
     private enum ShowCodeMode {
@@ -74,12 +78,6 @@ public class DbConnectionExplorerControl extends BorderPane {
     private static void bindVisibility(Node node, ObservableBooleanValue visible) {
         node.visibleProperty().bind(visible);
         node.managedProperty().bind(node.visibleProperty());
-    }
-    /** Creates a disabled command until its operation is available. */
-    private Button addCommand(String icon, String title) {
-        var btn = toolBar.addButton(icon, Texts.L(title));
-        btn.setDisable(true);
-        return btn;
     }
     /** Builds the tree menu with subtree and SQL actions. */
     private ContextMenu createMenu() {
@@ -208,7 +206,10 @@ public class DbConnectionExplorerControl extends BorderPane {
         btnShowSourceCode.setDisable(!sql);
         btnShowFieldList.setDisable(!sql);
         btnSelectTableOrView.setDisable(!sql);
-        btnRefreshSchema.setDisable(schema == null || loading != null);
+        btnInsert.setDisable(changing || loading != null);
+        btnEdit.setDisable(schema == null || changing || loading != null);
+        btnDelete.setDisable(btnEdit.isDisable());
+        btnRefreshSchema.setDisable(btnEdit.isDisable());
         btnToggleConnect.setDisable(btnRefreshSchema.isDisable());
         btnSqlEditor.setDisable(!loaded);
         String caption = Texts.L(loaded ? "Disconnect" : "Connect");
@@ -270,6 +271,171 @@ public class DbConnectionExplorerControl extends BorderPane {
         event.consume();
     }
 
+    //  ● Connection management
+    /** Copies the editable settings without replacing the registered object. */
+    private static void copySettings(DbConnectionInfo source, DbConnectionInfo target) {
+        synchronized (target) {
+            target.setName(source.name());
+            target.setDbServerType(source.dbServerType());
+            target.setConnectionString(source.connectionString());
+            target.setCommandTimeoutSeconds(source.commandTimeoutSeconds());
+            target.setTransactionIsolationLevel(source.transactionIsolationLevel());
+        }
+    }
+    /** Checks both the displayed list and registrations owned by other connections. */
+    private boolean conflicts(String name, DbConnectionInfo current) {
+        var registered = DbSchemas.find(name);
+        return registered != null && registered.connectionInfo() != current
+                || connections.stream().anyMatch(info -> info != current && info.name().equalsIgnoreCase(name));
+    }
+    /** Releases only the original schema, leaving later registrations intact. */
+    private void releaseSchema(DbSchema schema, boolean remove) {
+        boolean loaded = schema.isLoaded();
+        schema.unload();
+        if (remove && DbSchemas.find(schema.name()) == schema) {
+            DbSchemas.remove(schema.name());
+        }
+        if (loaded) {
+            log("Connection " + schema.name() + " unloaded.");
+        }
+    }
+    /** Restores the commands even when a dialog or provider fails. */
+    private void finishChange(CompletionStage<Void> operation) {
+        DesktopExceptionHandler.observe(operation.whenCompleteAsync((ignored, failure) -> {
+            changing = false;
+            updateCommands();
+        }, Platform::runLater));
+    }
+    /** Checks the current permissions, including changes while a dialog was open. */
+    private boolean canEdit(boolean insert) {
+        return insert ? options.allowAddConnections() : options.allowEditConnections();
+    }
+    /** Opens a draft and validates it before touching the connection or its metadata. */
+    private void editConnection(boolean insert) {
+        if (changing || loading != null || !canEdit(insert)) {
+            return;
+        }
+        var node = insert ? null : selectedSchemaNode();
+        var current = insert ? null : selectedConnection;
+        if (!insert && current == null) {
+            return;
+        }
+        var source = connections;
+        var draft = new DbConnectionInfo();
+        if (!insert) {
+            copySettings(current, draft);
+        }
+        changing = true;
+        updateCommands();
+        finishChange(DbConnectionEditDialog.showModal(draft, this).thenCompose(accepted -> {
+            if (!accepted || source != connections || !canEdit(insert)) {
+                return CompletableFuture.completedFuture(null);
+            }
+            if (!insert && (node.getParent() != tree.getRoot() || !source.contains(current))) {
+                return CompletableFuture.completedFuture(null);
+            }
+            if (conflicts(draft.name(), current)) {
+                return MessageBox.error("Connection '" + draft.name() + "' already exists.", this);
+            }
+            if (insert) {
+                source.add(draft);
+                var added = schemaNode(draft.schema());
+                tree.getRoot().getChildren().add(added);
+                tree.getSelectionModel().select(added);
+            } else {
+                var schema = (DbSchema) node.getValue();
+                releaseSchema(schema, !current.name().equalsIgnoreCase(draft.name()));
+                copySettings(draft, current);
+                replaceConnection(node, schemaNode(current.schema()));
+            }
+            return saveChanges(insert ? draft : null);
+        }));
+    }
+    /** Deletes a definition after confirmation without deleting its physical database. */
+    private void deleteConnection() {
+        if (changing || loading != null || !options.allowDeleteConnections() || selectedConnection == null) {
+            return;
+        }
+        var node = selectedSchemaNode();
+        var current = selectedConnection;
+        changing = true;
+        updateCommands();
+        finishChange(MessageBox.yesNo("Delete connection '" + current.name() + "'?", this).thenCompose(accepted -> {
+            if (!accepted || !options.allowDeleteConnections() || node.getParent() != tree.getRoot()
+                    || !connections.remove(current)) {
+                return CompletableFuture.completedFuture(null);
+            }
+            releaseSchema((DbSchema) node.getValue(), true);
+            replaceConnection(node, null);
+            return saveChanges(null);
+        }));
+    }
+    /** Selects the edited root or clears selection after deletion, notifying the host once. */
+    private void replaceConnection(TreeItem<Object> node, TreeItem<Object> replacement) {
+        rebuilding = true;
+        try {
+            var roots = tree.getRoot().getChildren();
+            tree.getSelectionModel().clearSelection();
+            if (replacement == null) {
+                roots.remove(node);
+            } else {
+                roots.set(roots.indexOf(node), replacement);
+                tree.getSelectionModel().select(replacement);
+            }
+        } finally {
+            rebuilding = false;
+        }
+        updateExpansionCommands();
+        selectionChanged();
+    }
+    /** Saves the application registry when requested, then checks only new databases. */
+    private CompletionStage<Void> saveChanges(DbConnectionInfo added) {
+        if (options.persistConnectionChanges()) {
+            try {
+                Db.connections().save();
+            } catch (IOException | RuntimeException failure) {
+                return MessageBox.error(Texts.L("Could not save database connections."), this);
+            }
+        }
+        if (added == null || !options.allowCreateDatabases() || !added.getSqlProvider().canCreateDatabases()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        var owner = Ui.getParentWindow(this);
+        var snapshot = new DbConnectionInfo();
+        copySettings(added, snapshot);
+        return databaseOperation(snapshot, false).thenComposeAsync(exists -> {
+            if (exists || !canCreate(added, snapshot) || owner != null && !owner.isShowing()) {
+                return CompletableFuture.completedFuture(null);
+            }
+            return MessageBox.yesNo("Create database for connection '" + snapshot.name() + "'?", this)
+                    .thenCompose(accepted -> accepted && canCreate(added, snapshot)
+                            ? databaseOperation(snapshot, true).thenAccept(created -> { })
+                            : CompletableFuture.completedFuture(null));
+        }, Platform::runLater).exceptionallyComposeAsync(failure -> {
+            String message = Texts.L("Could not check or create the database.");
+            log(message);
+            return owner == null || owner.isShowing() ? MessageBox.error(message, this)
+                    : CompletableFuture.completedFuture(null);
+        }, Platform::runLater);
+    }
+    /** Rejects a stale request if the host replaced the connection or revoked permission. */
+    private boolean canCreate(DbConnectionInfo added, DbConnectionInfo snapshot) {
+        return options.allowCreateDatabases() && connections.contains(added) && added.name().equals(snapshot.name())
+                && added.dbServerType() == snapshot.dbServerType()
+                && added.connectionString().equals(snapshot.connectionString());
+    }
+    /** Runs the provider check or confirmed creation away from the JavaFX thread. */
+    private static CompletionStage<Boolean> databaseOperation(DbConnectionInfo info, boolean create) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                var provider = info.getSqlProvider();
+                return create ? provider.createDatabase(info) : provider.databaseExists(info);
+            } catch (SQLException failure) {
+                throw new CompletionException(failure);
+            }
+        });
+    }
+
     //  ● Schema commands
     /** Reports progress to the host on the JavaFX thread. */
     private void log(String message) {
@@ -320,7 +486,7 @@ public class DbConnectionExplorerControl extends BorderPane {
     /** Reads metadata off the application thread, retaining the previous snapshot on failure. */
     private void connect(boolean refresh) {
         var schema = selectedSchema();
-        if (schema == null || loading != null || (!refresh && schema.isLoaded())) {
+        if (schema == null || changing || loading != null || (!refresh && schema.isLoaded())) {
             return;
         }
         var original = selectedSchemaNode();
@@ -398,9 +564,9 @@ public class DbConnectionExplorerControl extends BorderPane {
     public DbConnectionExplorerControl() {
         btnSqlEditor = toolBar.addButton("script_lightning.png", Texts.L("Interactive SQL"), this::openSql);
         toolBar.addSeparator();
-        btnInsert = addCommand("database_add.png", "New Connection");
-        btnEdit = addCommand("database_edit.png", "Edit Connection");
-        btnDelete = addCommand("database_delete.png", "Delete Connection");
+        btnInsert = toolBar.addButton("database_add.png", Texts.L("New Connection"), () -> editConnection(true));
+        btnEdit = toolBar.addButton("database_edit.png", Texts.L("Edit Connection"), () -> editConnection(false));
+        btnDelete = toolBar.addButton("database_delete.png", Texts.L("Delete Connection"), this::deleteConnection);
         connectionSeparator = toolBar.addSeparator();
         btnToggleConnect = toolBar.addButton("database_green.png", Texts.L("Connect"), this::toggleConnect);
         btnRefreshSchema = toolBar.addButton("database_refresh.png", Texts.L("Refresh Schema"), () -> connect(true));

@@ -3067,6 +3067,12 @@ Disconnect unloads metadata. Register an SQL text listener with
 `addSqlTextRequestedListener` to receive source code, field lists and SELECT
 statements for tables and views. The explorer does not execute this text.
 
+Enable connection changes individually through `DbConnectionExplorerOptions`.
+For persistent changes pass `Db.connections().list()` to `setConnections`
+and enable `persistConnectionChanges`. With `allowCreateDatabases` enabled,
+adding a connection can prompt to create a missing database on supported
+providers. Deleting a connection leaves the physical database intact.
+
 Use `TripousAboutDialog.showAsync(owner, name, description, Main.class)`
 to show the application version from its package or module. The dialog
 omits the version when release metadata is unavailable.
