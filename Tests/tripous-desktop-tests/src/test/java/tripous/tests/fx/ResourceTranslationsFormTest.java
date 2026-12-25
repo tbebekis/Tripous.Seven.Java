@@ -24,6 +24,11 @@ import javafx.scene.control.ComboBox;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.ToolBar;
+import javafx.scene.control.TextArea;
+import javafx.scene.control.TextField;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
+import javafx.stage.WindowEvent;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 import org.junit.jupiter.api.AfterEach;
@@ -34,6 +39,7 @@ import tripous.Broadcaster;
 import tripous.UserContext;
 import tripous.UserLevel;
 import tripous.data.DataColumn;
+import tripous.data.DataRow;
 import tripous.data.DataTable;
 import tripous.data.Db;
 import tripous.data.DbConfig;
@@ -55,7 +61,11 @@ import static org.junit.jupiter.api.Assertions.*;
 class ResourceTranslationsFormTest extends FxTest {
     private Stage host;
     private ResourceTranslationsForm form;
-    private TableView<?> grid;
+    private TableView<DataRow> grid;
+    private Button btnEdit;
+    private Button btnDelete;
+    private final List<String> writes = new ArrayList<>();
+    private CompletableFuture<Void> write;
     private ComboBox<?> cboLanguage;
     private Button btnRefresh;
     private final List<CompletableFuture<DataTable>> loads = new ArrayList<>();
@@ -76,6 +86,7 @@ class ResourceTranslationsFormTest extends FxTest {
         colKey.setReadOnly(true);
         for (var col : tbl.columns()) {
             if ("English".equals(col.caption())) {
+                row.set(col.name(), "Hello");
                 col.setReadOnly(true);
             }
         }
@@ -83,6 +94,7 @@ class ResourceTranslationsFormTest extends FxTest {
         return tbl;
     }
     /** Opens the registered class through the normal application form lifecycle. */
+    @SuppressWarnings("unchecked")
     private void open(Object tag, UserContext actor) {
         var tab = new Tab("Translations");
         host = new Stage();
@@ -93,10 +105,12 @@ class ResourceTranslationsFormTest extends FxTest {
         form = (ResourceTranslationsForm) context.createForm();
         form.setup(context).toCompletableFuture().join();
         form.applyCss();
-        grid = (TableView<?>) form.getCenter();
+        grid = (TableView<DataRow>) form.getCenter();
         var controls = ((ToolBar) form.getTop()).getItems();
         cboLanguage = (ComboBox<?>) controls.stream().filter(ComboBox.class::isInstance).findFirst().orElseThrow();
         btnRefresh = (Button) controls.getFirst();
+        btnDelete = (Button) controls.get(1);
+        btnEdit = (Button) controls.get(2);
     }
     /** Delays each load independently while leaving the session responsible for authorization. */
     private void openSession() throws Exception {
@@ -105,8 +119,13 @@ class ResourceTranslationsFormTest extends FxTest {
                 var stage = new CompletableFuture<DataTable>();
                 loads.add(stage);
                 return stage;
-            }, (language, key, value) -> CompletableFuture.failedStage(new AssertionError()),
-                    key -> CompletableFuture.failedStage(new AssertionError())), null);
+            }, (language, key, value) -> {
+                writes.add(language + "/" + key + "/" + value);
+                return write;
+            }, key -> {
+                writes.add(key);
+                return write;
+            }), null);
             assertTrue(grid.isDisabled());
             assertTrue(btnRefresh.isDisabled());
             return null;
@@ -234,6 +253,202 @@ class ResourceTranslationsFormTest extends FxTest {
         assertEquals("German", onFx(() -> cboLanguage.getValue().toString()));
     }
 
+    //  ● Editing helpers
+    /** Returns the visible editor or message window. */
+    private static Stage dialog(String title) {
+        return Window.getWindows().stream().filter(Stage.class::isInstance).map(Stage.class::cast)
+                .filter(stage -> title.equals(stage.getTitle())).findFirst().orElseThrow();
+    }
+    /** Clicks one of the visible modal actions. */
+    private static void click(Stage stage, String caption) {
+        stage.getScene().getRoot().lookupAll(".button").stream().filter(Button.class::isInstance)
+                .map(Button.class::cast).filter(btn -> caption.equals(btn.getText())).findFirst().orElseThrow().fire();
+    }
+    /** Finds the original or translated text on the split pane. */
+    private static TextArea area(Stage stage, boolean original) {
+        return stage.getScene().getRoot().lookupAll(".text-area").stream().map(TextArea.class::cast)
+                .filter(edt -> edt.isEditable() != original).findFirst().orElseThrow();
+    }
+    /** Submits the active translation cell using a real key event. */
+    private void post(String text) {
+        var edt = EditableGridTest.editor(grid, 2, TextField.class);
+        edt.setText(text);
+        edt.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER, false, false, false, false));
+    }
+    /** Creates a deferred source with a selected translation. */
+    private DataTable editable() throws Exception {
+        openSession();
+        var tbl = translations("English", "Greek", "German");
+        write = new CompletableFuture<>();
+        loads.getFirst().complete(tbl);
+        awaitFx(() -> !grid.isDisabled(), "Ready to edit");
+        return tbl;
+    }
+    /** Acknowledges an asynchronous service failure. */
+    private void dismissError() throws Exception {
+        awaitFx(() -> Window.getWindows().stream().anyMatch(MessageBox.class::isInstance), "Write failure");
+        onFx(() -> {
+            click(dialog("Error"), "Close");
+            return null;
+        });
+    }
+
+    //  ● Editing and deletion
+    /** Delays the model change until acceptance and queues a language reload during the write. */
+    @Test
+    void commitsCell() throws Exception {
+        var tbl = editable();
+        var row = tbl.rows().getFirst();
+        onFx(() -> {
+            assertFalse(grid.getColumns().get(0).isEditable());
+            assertFalse(grid.getColumns().get(1).isEditable());
+            cboLanguage.getSelectionModel().select(1);
+            post(" Hallo ");
+            assertEquals(List.of("German/Greeting/ Hallo "), writes);
+            assertNull(row.get("Lang_3"));
+            assertTrue(grid.isDisabled());
+            Broadcaster.send("DataModule.Saved", null, Map.of("ModuleName", "SysLang"));
+            assertEquals(1, loads.size());
+            return null;
+        });
+        write.complete(null);
+        awaitFx(() -> loads.size() == 2, "Deferred reload");
+        onFx(() -> {
+            assertEquals(" Hallo ", row.get("Lang_3"));
+            assertNull(row.get("Lang_2"));
+            assertFalse(tbl.hasChanges());
+            return null;
+        });
+        loads.get(1).complete(translations("English", "German"));
+        awaitFx(() -> !grid.isDisabled(), "Reload finished");
+    }
+    /** A failed inline write keeps the previous model and offers the exact draft for retry. */
+    @Test
+    void retriesDraft() throws Exception {
+        var tbl = editable();
+        onFx(() -> {
+            post("draft");
+            return null;
+        });
+        write.completeExceptionally(new IllegalStateException("Rejected"));
+        dismissError();
+        onFx(() -> {
+            var stage = dialog("Edit Translation");
+            assertNull(tbl.rows().getFirst().get("Lang_2"));
+            assertEquals("draft", area(stage, false).getText());
+            assertEquals("Hello", area(stage, true).getText());
+            write = new CompletableFuture<>();
+            area(stage, false).setText("first\nsecond");
+            click(stage, "Save");
+            click(stage, "Save");
+            stage.fireEvent(new WindowEvent(stage, WindowEvent.WINDOW_CLOSE_REQUEST));
+            assertTrue(stage.isShowing());
+            assertEquals(2, writes.size());
+            return null;
+        });
+        write.complete(null);
+        awaitFx(() -> !grid.isDisabled(), "Retry saved");
+        assertEquals("first\nsecond", onFx(() -> tbl.rows().getFirst().get("Lang_2")));
+    }
+    /** Multiline content survives entering and cancelling a grid edit. */
+    @Test
+    void preservesLineBreaks() throws Exception {
+        var tbl = editable();
+        onFx(() -> {
+            var row = tbl.rows().getFirst();
+            row.set("Lang_2", "first\nsecond");
+            row.acceptChanges();
+            grid.applyCss();
+            grid.layout();
+            grid.edit(0, grid.getVisibleLeafColumn(2));
+            return null;
+        });
+        onFx(() -> {
+            var stage = dialog("Edit Translation");
+            assertEquals("first\nsecond", area(stage, false).getText());
+            click(stage, "Cancel");
+            assertTrue(writes.isEmpty());
+            return null;
+        });
+    }
+    /** Disposal before the response prevents late mutations or error dialogs. */
+    @Test
+    void closesDuringWrite() throws Exception {
+        var tbl = editable();
+        onFx(() -> {
+            post("pending");
+            form.closeForm();
+            return null;
+        });
+        write.complete(null);
+        onFx(() -> {
+            assertNull(tbl.rows().getFirst().get("Lang_2"));
+            assertThrows(IllegalStateException.class, tbl::defaultView);
+            return null;
+        });
+    }
+    /** Cancellation and a failed modal save do not change the stored value. */
+    @Test
+    void cancelsEditor() throws Exception {
+        var tbl = editable();
+        onFx(() -> {
+            btnEdit.fire();
+            var stage = dialog("Edit Translation");
+            area(stage, false).setText("first\nsecond");
+            click(stage, "Save");
+            return null;
+        });
+        write.completeExceptionally(new IllegalStateException("Rejected"));
+        dismissError();
+        onFx(() -> {
+            var stage = dialog("Edit Translation");
+            assertEquals("first\nsecond", area(stage, false).getText());
+            click(stage, "Cancel");
+            return null;
+        });
+        awaitFx(() -> !grid.isDisabled(), "Editor closed");
+        assertFalse(onFx(tbl::hasChanges));
+        assertNull(onFx(() -> tbl.rows().getFirst().get("Lang_2")));
+    }
+    /** A rejected delete leaves the selected resource available for another attempt. */
+    @Test
+    void confirmsDelete() throws Exception {
+        var tbl = editable();
+        onFx(() -> {
+            btnDelete.fire();
+            click(dialog("Question"), "No");
+            return null;
+        });
+        awaitFx(() -> !grid.isDisabled(), "Deletion cancelled");
+        onFx(() -> {
+            assertTrue(writes.isEmpty());
+            btnDelete.fire();
+            click(dialog("Question"), "Yes");
+            assertEquals(List.of("Greeting"), writes);
+            return null;
+        });
+        write.completeExceptionally(new IllegalStateException("Rejected"));
+        dismissError();
+        awaitFx(() -> !grid.isDisabled(), "Delete retry");
+        onFx(() -> {
+            assertEquals(1, grid.getItems().size());
+            write = new CompletableFuture<>();
+            btnDelete.fire();
+            click(dialog("Question"), "Yes");
+            assertEquals(1, tbl.rows().size());
+            return null;
+        });
+        write.complete(null);
+        awaitFx(() -> !grid.isDisabled(), "Deleted");
+        onFx(() -> {
+            assertTrue(grid.getItems().isEmpty());
+            assertTrue(tbl.deletedRows().isEmpty());
+            assertTrue(btnEdit.isDisabled());
+            assertTrue(btnDelete.isDisabled());
+            return null;
+        });
+    }
+
     //  ● Local store
     /** Rejects an ordinary user before resolving the connection. */
     @Test
@@ -271,8 +486,34 @@ class ResourceTranslationsFormTest extends FxTest {
                 assertEquals("Greek", cboLanguage.getValue().toString());
                 assertEquals("Hello", grid.getColumns().get(1).getCellData(0));
                 assertEquals("Γεια", grid.getColumns().get(2).getCellData(0));
+                post("  ");
                 return null;
             });
+            awaitFx(() -> !grid.isDisabled(), "Translation cleared");
+            try (var tbl = ResourceTranslationService.load(store)) {
+                assertNull(tbl.rows().getFirst().get("Lang_2"));
+                assertEquals("Hello", tbl.rows().getFirst().get("Lang_1"));
+            }
+            onFx(() -> {
+                btnEdit.fire();
+                var stage = dialog("Edit Translation");
+                area(stage, false).setText("Καλημέρα");
+                click(stage, "Save");
+                return null;
+            });
+            awaitFx(() -> !grid.isDisabled(), "Translation saved");
+            try (var tbl = ResourceTranslationService.load(store)) {
+                assertEquals("Καλημέρα", tbl.rows().getFirst().get("Lang_2"));
+            }
+            onFx(() -> {
+                btnDelete.fire();
+                click(dialog("Question"), "Yes");
+                return null;
+            });
+            awaitFx(() -> !grid.isDisabled(), "Resource deleted");
+            try (var tbl = ResourceTranslationService.load(store)) {
+                assertTrue(tbl.rows().isEmpty());
+            }
         } finally {
             Schemas.list().remove(Schemas.find("System", info.name()));
             DbSchemas.remove(info.name());

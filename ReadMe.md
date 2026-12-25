@@ -2675,6 +2675,11 @@ Open `ResourceTranslationsForm` with a registered connection name in
 load returns a fresh table owned by the form. The language selector uses
 the `LanguageId` column property to retain the selection after a reload.
 
+Edit a cell directly or use **Edit Translation** for the split multiline
+editor. A blank value clears only the selected translation. **Delete
+Resource** asks for confirmation before removing the key in all languages.
+Failed inline saves open the editor with the draft available for retry.
+
 ### Data form context
 
 Use `DataFormContext.create(name)` to initialize a local module, or pass
