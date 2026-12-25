@@ -3041,6 +3041,12 @@ password. Pass `false` as the third argument for an administrative reset.
 Check `result()` before passing accepted values to `AppUserAccounts`.
 Both dialogs preserve password whitespace and reject blank passwords.
 
+Use `RemoteConnectionSettings` to manage the Web API address in the
+application folder. `connectAsync` tries the selected or saved HTTPS address
+and prompts when needed. The host calls `remember` after confirming a connection.
+Pass `owner -> settings.editAsync(owner, current)` as the last argument to
+`ConfigDialog.showJsonModal` to edit the next sign-in address.
+
 ### Desktop logging and exception handling
 
 When `Ui` initializes, it preserves an existing `Sys.uiLogProc()` callback.
