@@ -54,6 +54,15 @@ public class ReferenceContextMenu implements AutoCloseable {
     private volatile boolean busy;
 
     //  ● Menu handling
+    /** Checks the menu before either a field or a grid editor takes ownership. */
+    private void checkInitialization() {
+        if (closed) {
+            throw new IllegalStateException("The reference menu is closed.");
+        }
+        if (target != null) {
+            throw new TripousDesktopException("The reference menu is already initialized.");
+        }
+    }
     /** Prevents JavaFX from opening the default popup when the binding is locked. */
     private void requestMenu(ContextMenuEvent event) {
         event.consume();
@@ -107,9 +116,7 @@ public class ReferenceContextMenu implements AutoCloseable {
     /** Connects a lookup or locator managed by an item binder. */
     public void initialize(ReferenceContextMenuHost host, Binding binding) {
         Objects.requireNonNull(host, "host");
-        if (closed || target != null) {
-            throw new IllegalStateException("Reference menu already initialized or closed.");
-        }
+        checkInitialization();
         if (!(binding instanceof FieldBinding<?> field)) {
             throw new IllegalArgumentException("Expected a field binding.");
         }
@@ -122,9 +129,7 @@ public class ReferenceContextMenu implements AutoCloseable {
     }
     /** Connects one live editor and remembers its previous menu for cleanup. */
     void attach(ReferenceContextMenuHost host, Target value) {
-        if (closed || target != null) {
-            throw new IllegalStateException("Reference menu already initialized or closed.");
-        }
+        checkInitialization();
         this.host = Objects.requireNonNull(host);
         target = value;
         var caller = target.caller();

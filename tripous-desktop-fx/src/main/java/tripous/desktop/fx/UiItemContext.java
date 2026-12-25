@@ -78,8 +78,11 @@ public class UiItemContext implements AutoCloseable {
     }
     /** Resolves visible tables once and shares the supplied finder across the page's binders. */
     public void bindDataSource(ModuleDef definition, IDataModule dataSource, IRegistryItemFinder finder) {
-        if (closed || source != null) {
-            throw new IllegalStateException("The item context is closed or already bound.");
+        if (closed) {
+            throw new IllegalStateException("The item context is closed.");
+        }
+        if (source != null) {
+            throw new TripousDesktopException("The item context is already bound.");
         }
         Objects.requireNonNull(definition, "definition");
         Objects.requireNonNull(dataSource, "dataSource");

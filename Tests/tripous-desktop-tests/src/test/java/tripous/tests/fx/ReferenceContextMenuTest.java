@@ -45,6 +45,7 @@ import tripous.desktop.fx.ItemPage;
 import tripous.desktop.fx.ReferenceContextMenu;
 import tripous.desktop.fx.ReferenceMenuActionType;
 import tripous.desktop.fx.ReferenceMenuCommandContext;
+import tripous.desktop.fx.TripousDesktopException;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -56,6 +57,7 @@ class ReferenceContextMenuTest extends FxTest {
         /** Marks the actual menu created by the registered factory. */
         public CountryMenu() {
             menu().setId("Countries");
+            menu().setUserData(this);
         }
     }
 
@@ -151,6 +153,20 @@ class ReferenceContextMenuTest extends FxTest {
     }
 
     //  ● Form commands
+    /** Distinguishes repeat initialization from use after disposal. */
+    @Test
+    void initializesOnce() throws Exception {
+        open();
+        onFx(() -> {
+            var menu = assertInstanceOf(CountryMenu.class, cbo.getContextMenu().getUserData());
+            var binding = page.itemBinder().bindings().getFirst();
+            assertThrows(TripousDesktopException.class, () -> menu.initialize(page, binding));
+            assertSame(menu.menu(), cbo.getContextMenu());
+            page.close();
+            assertThrows(IllegalStateException.class, () -> menu.initialize(page, binding));
+            return null;
+        });
+    }
     /** Reload changes labels without replacing stored keys or snapshots. Clear removes both. */
     @Test
     void reloadsAndClears() throws Exception {

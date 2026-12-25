@@ -49,7 +49,7 @@ public class DataFormContext extends FormContext {
             throw new NoSuchElementException("Form '" + name + "' was not found.");
         }
         if (Strings.trim(formDef.module()).isEmpty()) {
-            throw new IllegalStateException("Form '" + name + "' has no module.");
+            throw new TripousDesktopException("Form '" + name + "' has no module.");
         }
         moduleDef = finder.findModule(formDef.module());
         if (moduleDef == null) {
@@ -89,8 +89,11 @@ public class DataFormContext extends FormContext {
         Objects.requireNonNull(module, "module");
         var context = new DataFormContext(name, name, caller, StaticRegistryItemFinder.INSTANCE);
         var definition = module.moduleDef();
-        if (definition == null || !Strings.isSameText(context.moduleDef.name(), definition.name())) {
+        if (definition == null) {
             throw new IllegalArgumentException("Form '" + name + "' requires module '" + context.moduleDef.name() + "'.");
+        }
+        if (!Strings.isSameText(context.moduleDef.name(), definition.name())) {
+            throw new TripousDesktopException("Form '" + name + "' cannot use module '" + definition.name() + "'.");
         }
         context.dataSource = module;
         return context;

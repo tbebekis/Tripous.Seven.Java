@@ -627,8 +627,11 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
     }
     /** Builds a single scrollable form or a master section with recursive detail grids once. */
     public void bind(int columnCount) throws SQLException {
-        if (closed || binding || isBindingDone()) {
-            throw new IllegalStateException("The item page is closed or already bound.");
+        if (closed || binding) {
+            throw new IllegalStateException("The item page is closed or binding is in progress.");
+        }
+        if (isBindingDone()) {
+            throw new TripousDesktopException("The item page is already bound.");
         }
         var ds = itemBinder().dataSource();
         binding = true;
@@ -855,8 +858,11 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
     //  ● Form hosting
     /** Connects this page once to the opening's definitions and borrowed data source. */
     public void setDataForm(DataForm value) {
-        if (closed || binding || isBindingDone() || dataForm != null) {
-            throw new IllegalStateException("The page is closed or already connected.");
+        if (!closed && dataForm != null) {
+            throw new TripousDesktopException("The item page already has a data form.");
+        }
+        if (closed || binding || isBindingDone()) {
+            throw new IllegalStateException("The page is closed or already bound.");
         }
         var opening = Objects.requireNonNull(value.dataFormContext(), "data form context");
         if (opening.module() != null) {

@@ -44,6 +44,7 @@ import tripous.data.SqlStore;
 import tripous.data.MemTable;
 import tripous.data.ModuleDef;
 import tripous.desktop.fx.ItemPage;
+import tripous.desktop.fx.TripousDesktopException;
 import tripous.desktop.fx.Ui;
 import tripous.desktop.fx.UiItemDetails;
 import tripous.desktop.fx.UiItemPage;
@@ -509,7 +510,7 @@ class UiItemDetailsTest extends FxTest {
                 page.bind(2);
                 assertInstanceOf(ScrollPane.class, assertInstanceOf(SplitPane.class, page.getCenter()).getItems().getFirst());
                 assertTrue(page.isBindingDone());
-                assertThrows(IllegalStateException.class, page::bind);
+                assertThrows(TripousDesktopException.class, page::bind);
                 assertEquals(2, page.binders().size());
                 assertSame(page.itemBinder(), page.binders().getFirst());
                 var events = new ArrayList<Object>();

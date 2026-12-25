@@ -25,6 +25,7 @@ import tripous.data.DbConnectionInfo;
 import tripous.data.DbSchemas;
 import tripous.data.MemTable;
 import tripous.data.ModuleDef;
+import tripous.desktop.fx.TripousDesktopException;
 import tripous.desktop.fx.UiDetailTableInfo;
 import tripous.desktop.fx.UiItemContext;
 import tripous.desktop.fx.UiItemInfo;
@@ -84,7 +85,7 @@ class UiItemContextTest extends FxTest {
                 detail.setGrid(new TableView<>());
                 assertNotNull(detail.grid());
                 assertSame(tblLines.dataView(), context.getRowProvider(lines));
-                assertThrows(IllegalStateException.class, () -> context.bindDataSource(definition, source));
+                assertThrows(TripousDesktopException.class, () -> context.bindDataSource(definition, source));
             }
             return null;
         });
@@ -107,7 +108,7 @@ class UiItemContextTest extends FxTest {
             assertSame(module.moduleDef(), context.moduleDef());
             assertSame(module.itemTable(), context.topTableUiInfo().table());
             assertSame(module.itemTable().dataView(), context.itemBinder().dataSource());
-            assertThrows(IllegalStateException.class, () -> context.setModule(module));
+            assertThrows(TripousDesktopException.class, () -> context.setModule(module));
         } finally {
             Db.connections().remove(connection.name());
             DbSchemas.remove(connection.name());

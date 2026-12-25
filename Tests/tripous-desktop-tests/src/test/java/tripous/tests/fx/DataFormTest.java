@@ -46,6 +46,7 @@ import tripous.desktop.fx.FormDisplayMode;
 import tripous.desktop.fx.FormDef;
 import tripous.desktop.fx.IRegistryItemFinder;
 import tripous.desktop.fx.ItemPage;
+import tripous.desktop.fx.TripousDesktopException;
 import tripous.desktop.fx.Ui;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -389,7 +390,7 @@ public class DataFormTest extends FxTest {
                 assertSame(opening.registryFinder(), page.context().registryFinder());
                 assertNull(probe.module());
                 assertTrue(page.isReadOnly());
-                assertThrows(IllegalStateException.class, () -> page.setDataForm(probe));
+                assertThrows(TripousDesktopException.class, () -> page.setDataForm(probe));
                 assertThrows(IllegalStateException.class, () -> page.setFormDef(form));
                 probe.changes.clear();
                 tblOrders.currentRow().set("Title", "Changed");

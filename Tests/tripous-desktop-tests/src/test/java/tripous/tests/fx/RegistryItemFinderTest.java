@@ -31,6 +31,7 @@ import tripous.desktop.fx.FormDef;
 import tripous.desktop.fx.IDetailReferenceSource;
 import tripous.desktop.fx.IRegistryItemFinder;
 import tripous.desktop.fx.LocatorBox;
+import tripous.desktop.fx.TripousDesktopException;
 import tripous.desktop.fx.UiItemContext;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -203,7 +204,7 @@ class RegistryItemFinderTest extends FxTest {
             assertSame(original, context.registryFinder());
             context.bindDataSource(def, source, finder);
             assertSame(source, context.detailReferences());
-            assertThrows(IllegalStateException.class, () -> context.bindDataSource(def, source));
+            assertThrows(TripousDesktopException.class, () -> context.bindDataSource(def, source));
             assertSame(finder, context.registryFinder());
             context.close();
             assertNull(context.detailReferences());

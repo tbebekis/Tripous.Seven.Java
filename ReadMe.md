@@ -3133,6 +3133,11 @@ the application does not handle locally, call
 `DesktopExceptionHandler.observe(stage)`. The asynchronous overload of
 `Ui.post()` already observes the returned stage.
 
+`TripousDesktopException` extends `TripousRuntimeException`. It signals a
+missing or incompatible form module, a second binding of an item context or
+page, a second assignment of the page's data form, or repeated initialization
+of a reference menu.
+
 The error dialog shows only the message for a `TripousBusinessException`.
 Other failures include the reporting thread and stack trace in debug mode.
 After dismissal the message goes to the attached log box.

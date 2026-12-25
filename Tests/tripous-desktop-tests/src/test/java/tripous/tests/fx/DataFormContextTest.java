@@ -81,6 +81,7 @@ import tripous.desktop.fx.GridActionType;
 import tripous.desktop.fx.GridCommandContext;
 import tripous.desktop.fx.IRegistryItemFinder;
 import tripous.desktop.fx.ModalResult;
+import tripous.desktop.fx.TripousDesktopException;
 import tripous.desktop.fx.Ui;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -1087,13 +1088,17 @@ public class DataFormContextTest extends FxTest {
         }
         prepareDatabase(directory);
         try (var module = definition.create()) {
+            form.setModule(" ");
+            assertEquals(name, form.module());
+            assertThrows(NoSuchElementException.class, () -> DataFormContext.create(name, module));
             form.setModule("missing" + name);
             assertThrows(NoSuchElementException.class, () -> DataFormContext.create(name, module));
             var other = new ModuleDef();
             other.setName(form.module());
             DataRegistry.modules().add(other);
             try {
-                assertThrows(IllegalArgumentException.class, () -> DataFormContext.create(name, module));
+                var failure = assertThrows(TripousDesktopException.class, () -> DataFormContext.create(name, module));
+                assertTrue(failure.getMessage().contains(definition.name()));
             } finally {
                 DataRegistry.modules().remove(other);
             }
@@ -1121,6 +1126,13 @@ public class DataFormContextTest extends FxTest {
                 new Class<?>[] { IDataModule.class }, (proxy, method, args) -> {
                     throw new AssertionError("Unexpected data operation: " + method.getName());
                 });
+        var incompleteForm = new FormDef() {
+            /** Simulates an incomplete definition supplied by a custom finder. */
+            @Override
+            public String module() {
+                return "";
+            }
+        };
         var privateForm = new FormDef();
         privateForm.setName(name);
         privateForm.setModule(definition.name());
@@ -1129,6 +1141,9 @@ public class DataFormContextTest extends FxTest {
         var finder = new IRegistryItemFinder() {
             /** Supplies only the requested form. */
             public FormDef findForm(String key) {
+                if ("Incomplete".equals(key)) {
+                    return incompleteForm;
+                }
                 return name.equalsIgnoreCase(key) ? privateForm : null;
             }
             /** Supplies only the private module. */
@@ -1149,6 +1164,8 @@ public class DataFormContextTest extends FxTest {
             var owner = new Stage();
             try {
                 Ui.setMainWindow(owner);
+                assertThrows(TripousDesktopException.class,
+                        () -> DataFormContext.createWithDataSource("Incomplete", remote, null, finder));
                 var opening = DataFormContext.createWithDataSource(name, remote, null, finder);
                 assertSame(owner, opening.caller());
                 assertSame(privateForm, opening.formDef());
