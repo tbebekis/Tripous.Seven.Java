@@ -65,6 +65,10 @@
 }
 .text-input:focused { -fx-background-color: -tp-accent, -tp-window; }
 .text-area .content { -fx-background-color: -tp-window; }
+.code-area { -tp-code-text: -tp-text; }
+.code-area .caret { -fx-stroke: -tp-text; }
+.code-area .caret-line { -fx-fill: -tp-hover; }
+.code-area .selection-highlight { -fx-fill: -tp-selection; }
 .combo-box-base > .arrow-button, .date-picker > .arrow-button { -fx-background-color: transparent; }
 .combo-box > .list-cell { -fx-background-color: transparent; -fx-text-fill: -tp-text; }
 .context-menu, .combo-box-popup > .list-view, .date-picker-popup { -fx-background-color: -tp-surface; }

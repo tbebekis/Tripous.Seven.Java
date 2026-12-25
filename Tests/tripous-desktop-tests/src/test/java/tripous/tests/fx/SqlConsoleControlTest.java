@@ -26,11 +26,9 @@ import javafx.scene.control.TextArea;
 import javafx.scene.control.ToolBar;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
-import javafx.scene.layout.BorderPane;
-import javafx.scene.layout.Pane;
-import javafx.scene.text.Text;
 import javafx.stage.Stage;
 import javafx.stage.Window;
+import jfx.incubator.scene.control.richtext.CodeArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tripous.data.DataRow;
@@ -56,9 +54,9 @@ public class SqlConsoleControlTest extends FxTest {
     }
 
     /** Returns the SQL editor above the results. */
-    private static TextArea editor(SqlConsoleControl console) {
+    private static CodeArea editor(SqlConsoleControl console) {
         var split = (SplitPane) console.getCenter();
-        return (TextArea) ((BorderPane) split.getItems().getFirst()).getCenter();
+        return (CodeArea) split.getItems().getFirst();
     }
     /** Returns the accumulated log text. */
     private static String log(SqlConsoleControl console) {
@@ -126,6 +124,7 @@ public class SqlConsoleControlTest extends FxTest {
                 assertEquals("A", grid(console, 2).getItems().getFirst().get(0));
                 button(console, "Previous").fire();
                 assertEquals(sql, editor(console).getText());
+                assertFalse(editor(console).undoableProperty().get());
                 button(console, "Next").fire();
                 assertEquals("select 'A' as Value", editor(console).getText());
                 return null;
@@ -249,23 +248,22 @@ public class SqlConsoleControlTest extends FxTest {
                 var split = (SplitPane) console.getCenter();
                 assertEquals(Orientation.VERTICAL, split.getOrientation());
                 assertEquals(0.6, split.getDividerPositions()[0], 0.02);
-                var editor = (BorderPane) split.getItems().getFirst();
-                var edtSql = (TextArea) editor.getCenter();
-                var numbers = (Text) ((Pane) editor.getLeft()).getChildren().getFirst();
+                var edtSql = editor(console);
+                assertTrue(edtSql.isLineNumbersEnabled());
                 assertTrue(edtSql.isEditable());
                 assertFalse(edtSql.isWrapText());
-                assertEquals("1", numbers.getText());
+                assertEquals(1, edtSql.getModel().size());
                 button(console, "Close").requestFocus();
                 console.showSqlText("select 'A'\r\nunion all\rselect 'a'");
                 assertSame(edtSql, stage.getScene().getFocusOwner());
                 assertEquals("select 'A'\nunion all\nselect 'a'", edtSql.getText());
-                assertEquals("1\n2\n3", numbers.getText());
+                assertEquals(3, edtSql.getModel().size());
                 assertTrue(button(console, "Previous").isDisabled());
                 assertTrue(button(console, "Next").isDisabled());
                 assertEquals(1, pager(console).getTabs().size());
                 console.showSqlText(null);
                 assertEquals("", edtSql.getText());
-                assertEquals("1", numbers.getText());
+                assertEquals(1, edtSql.getModel().size());
             } finally {
                 stage.close();
             }
@@ -283,19 +281,16 @@ public class SqlConsoleControlTest extends FxTest {
                 stage.setScene(new Scene(console, 720, 440));
                 stage.show();
                 console.showSqlText("select 1;\n".repeat(90));
-                var split = (SplitPane) console.getCenter();
-                var pane = (BorderPane) split.getItems().getFirst();
-                var edtSql = (TextArea) pane.getCenter();
-                edtSql.positionCaret(edtSql.getLength());
-                return pane;
+                var edtSql = editor(console);
+                edtSql.moveDocumentEnd();
+                return edtSql;
             });
-            awaitFx(() -> ((TextArea) editor.getCenter()).getScrollTop() > 0, "Editor scroll");
+            awaitFx(() -> editor.lookupAll(".line-number-decorator").stream()
+                    .anyMatch(node -> node instanceof javafx.scene.control.Label lbl && "91".equals(lbl.getText())),
+                    "Last line number after scrolling");
             onFx(() -> {
-                var edtSql = (TextArea) editor.getCenter();
-                var numbers = (Text) ((Pane) editor.getLeft()).getChildren().getFirst();
-                assertEquals(-edtSql.getScrollTop(), numbers.getTranslateY());
-                assertTrue(numbers.getText().endsWith("\n91"));
-                assertEquals(edtSql.getBaselineOffset(), numbers.getLayoutY(), 1);
+                assertEquals(90, editor.getCaretPosition().index());
+                assertEquals("select 1;\n".repeat(90), editor.getText());
                 return null;
             });
         } finally {

@@ -3089,6 +3089,13 @@ providers. Deleting a connection leaves the physical database intact.
 
 Use `SqlConsoleControl.setConnection` to select or clear the active connection.
 `showSqlText` focuses the editor without executing SQL or recording history.
+The editor uses JavaFX 25's incubating rich text module internally. It shows
+line numbers and defaults to `HighlightMode.SQL`. Use `setHighlightMode` to
+change the coloring without changing execution. SQL and Markdown follow the
+active theme. Other modes display plain text. `Highlighters.findByExtension`
+recognizes extensions with or without a dot and returns `None` for unknown
+extensions. Use `Highlighters.supports` to check for coloring rules.
+
 The host can subscribe to log messages and close requests. F5 and `execute()`
 run the editor contents sequentially with the initial connection settings.
 Each SELECT gets a read-only, filterable result tab. Install

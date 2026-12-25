@@ -19,8 +19,6 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 import javafx.application.Platform;
-import javafx.beans.binding.Bindings;
-import javafx.beans.binding.IntegerBinding;
 import javafx.geometry.Orientation;
 import javafx.scene.control.Button;
 import javafx.scene.control.SplitPane;
@@ -31,10 +29,6 @@ import javafx.scene.control.TextArea;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.BorderPane;
-import javafx.scene.layout.Pane;
-import javafx.scene.shape.Rectangle;
-import javafx.scene.text.Text;
-import javafx.scene.text.TextAlignment;
 import tripous.Strings;
 import tripous.Texts;
 import tripous.data.DataRow;
@@ -49,8 +43,7 @@ public class SqlConsoleControl extends BorderPane {
     private final Button btnPrior;
     private final Button btnNext;
     private final Button btnExecute;
-    private final TextArea edtSql = new TextArea();
-    private final IntegerBinding lineCount = Bindings.size(edtSql.getParagraphs());
+    private final DesktopCodeArea edtSql = new DesktopCodeArea(HighlightMode.SQL);
     private final TextArea edtLog = new TextArea();
     private final TabPane pagerResults = new TabPane();
     private final List<Consumer<String>> logMessage = new ArrayList<>();
@@ -67,48 +60,13 @@ public class SqlConsoleControl extends BorderPane {
     }
 
     //  ● Editor
-    /** Displays line numbers outside the editable text and follows vertical scrolling. */
-    private Pane createLineNumbers() {
-        var numbers = new Text("1");
-        numbers.setTextAlignment(TextAlignment.RIGHT);
-        numbers.setStyle("-fx-fill: -fx-text-base-color;");
-        numbers.setOpacity(0.7);
-        numbers.fontProperty().bind(edtSql.fontProperty());
-        numbers.translateYProperty().bind(edtSql.scrollTopProperty().negate());
-        var gutter = new Pane(numbers) {
-            /** Aligns the first line with the editor after the skin has applied its insets. */
-            @Override
-            protected void layoutChildren() {
-                numbers.setLayoutX(6);
-                numbers.setLayoutY(edtSql.getBaselineOffset());
-            }
-        };
-        gutter.setMouseTransparent(true);
-        gutter.setMinHeight(0);
-        gutter.setPrefHeight(0);
-        var clip = new Rectangle();
-        clip.widthProperty().bind(gutter.widthProperty());
-        clip.heightProperty().bind(gutter.heightProperty());
-        gutter.setClip(clip);
-        numbers.layoutBoundsProperty().addListener((observable, old, bounds) ->
-                gutter.setPrefWidth(bounds.getWidth() + 12));
-        gutter.setPrefWidth(numbers.getLayoutBounds().getWidth() + 12);
-        lineCount.addListener((observable, old, size) -> {
-            int count = size.intValue();
-            var text = new StringBuilder("1");
-            for (int line = 2; line <= count; line++) {
-                text.append('\n').append(line);
-            }
-            numbers.setText(text.toString());
-        });
-        return gutter;
-    }
     /** Displays SQL without adding an execution to the history. */
     private void displayText(String sqlText) {
         String text = Objects.requireNonNullElse(sqlText, "").replace("\r\n", "\n").replace('\r', '\n');
         if (!text.equals(edtSql.getText())) {
             edtSql.setText(text);
-            edtSql.positionCaret(0);
+            edtSql.clearUndoRedo();
+            edtSql.moveDocumentStart();
         }
     }
     /** Enables navigation only when another history entry is available. */
@@ -229,8 +187,6 @@ public class SqlConsoleControl extends BorderPane {
         });
         updateToolBar();
 
-        edtSql.setStyle("-fx-font-family: Monospaced;");
-        edtSql.setWrapText(false);
         edtSql.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
             if (event.getCode() == KeyCode.F5) {
                 event.consume();
@@ -238,14 +194,12 @@ public class SqlConsoleControl extends BorderPane {
             }
         });
         edtSql.setAccessibleText(Texts.L("SQL"));
-        var editor = new BorderPane(edtSql);
-        editor.setLeft(createLineNumbers());
         edtLog.setEditable(false);
         edtLog.setWrapText(false);
         var log = new Tab(Texts.L("Log"), edtLog);
         log.setClosable(false);
         pagerResults.getTabs().add(log);
-        var split = new SplitPane(editor, pagerResults);
+        var split = new SplitPane(edtSql, pagerResults);
         split.setOrientation(Orientation.VERTICAL);
         split.setDividerPositions(0.6);
         setCenter(split);
@@ -269,6 +223,14 @@ public class SqlConsoleControl extends BorderPane {
     }
 
     //  ● SQL text
+    /** Returns the requested syntax mode, initially SQL. */
+    public HighlightMode highlightMode() {
+        return edtSql.mode();
+    }
+    /** Changes editor coloring only. Execution always uses the SQL parser. */
+    public void setHighlightMode(HighlightMode value) {
+        edtSql.setMode(value);
+    }
     /** Shows the supplied SQL and transfers focus to the editor. */
     public void showSqlText(String sqlText) {
         displayText(sqlText);
