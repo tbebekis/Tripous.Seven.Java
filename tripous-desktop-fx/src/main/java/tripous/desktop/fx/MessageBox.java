@@ -8,8 +8,6 @@
 
 package tripous.desktop.fx;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -20,7 +18,6 @@ import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.TextArea;
-import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.HBox;
@@ -30,7 +27,6 @@ import javafx.scene.text.Text;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
 import javafx.stage.WindowEvent;
-import tripous.TripousImages;
 
 /** Displays selectable messages and Yes/No questions without blocking the JavaFX thread. */
 public class MessageBox extends Stage {
@@ -44,11 +40,7 @@ public class MessageBox extends Stage {
             case Error -> "error.png";
             case Question -> "emotion_question.png";
         };
-        try (var stream = TripousImages.open(file)) {
-            return new ImageView(new Image(Objects.requireNonNull(stream, file)));
-        } catch (IOException failure) {
-            throw new UncheckedIOException(failure);
-        }
+        return Objects.requireNonNull(JavaFxAssets.findImage(file), file);
     }
     /** Sizes short messages to their content and keeps long messages scrollable. */
     private static TextArea messageArea(String message) {

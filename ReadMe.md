@@ -601,6 +601,16 @@ try (var icon = TripousImages.open("accept.png")) {
 The [shared icons](tripous/src/main/resources/tripous/images/) are
 available to desktop and web applications without a UI toolkit dependency.
 
+For JavaFX, call `JavaFxAssets.register(Main.class)` at startup to include
+resources relative to the application package. Each folder is searched in
+registered packages first, then at resource roots. No JAR scanning is needed.
+`findAsset(name)` checks the shared icons first, then `Images32`, `Images16`,
+`Images`, `Assets`, `Binaries` and `Files`. Close the returned stream.
+
+`findImage16(name)` prefers `Images16` over `Images32`, as does an explicit
+16 × 16 request. `findImage32(name)` and `findImage(name)` keep the default
+order. Each call returns a separate `ImageView` or null for a missing image.
+
 ## Broadcasting application events
 
 Use `Broadcaster` to notify interested objects without keeping direct
@@ -3246,7 +3256,7 @@ tree.setCellFactory(view -> new TreeNodeCell<>());
 
 In this example, the root has no value and the leaf's `getValue()` returns
 the customer ID. Use `Ui.createTreeNode(caption, fontWeight, iconFile, value, spacing)`
-for a custom presentation. Icon names refer to packaged Tripous images.
+for a custom presentation. Icon names use `JavaFxAssets.findImage16`.
 Blank or missing names leave the caption visible without an icon.
 
 ### Displaying a command sidebar

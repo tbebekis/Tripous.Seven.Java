@@ -8,8 +8,6 @@
 
 package tripous.desktop.fx;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletionStage;
@@ -34,13 +32,10 @@ import javafx.scene.control.Separator;
 import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.Tooltip;
-import javafx.scene.image.Image;
-import javafx.scene.image.ImageView;
 import javafx.scene.input.ContextMenuEvent;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.text.Text;
 import tripous.CommandDef;
-import tripous.TripousImages;
 
 /** Builds and arranges controls in a native JavaFX toolbar on the application thread. */
 public class ToolBar {
@@ -149,13 +144,7 @@ public class ToolBar {
     //  ● Customization
     /** Uses the tooltip as the accessible name and as a caption when the icon is missing. */
     protected void setupButton(ButtonBase btn, String imageFileName, String toolTipText) {
-        try (var stream = TripousImages.open(imageFileName)) {
-            if (stream != null) {
-                btn.setGraphic(new ImageView(new Image(stream, 16, 16, true, true)));
-            }
-        } catch (IOException failure) {
-            throw new UncheckedIOException(failure);
-        }
+        btn.setGraphic(JavaFxAssets.findImage16(imageFileName));
         if (toolTipText != null && !toolTipText.isBlank()) {
             if (btn.getGraphic() == null) {
                 btn.setText(toolTipText);
