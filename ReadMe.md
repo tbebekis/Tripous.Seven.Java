@@ -2669,6 +2669,12 @@ editing. Active Admin and God users on a local module can use the Home
 menu to create a standard user from the list or reset the open profile's
 password while editing. Ordinary Insert and Delete commands are unavailable.
 
+Open `ResourceTranslationsForm` with a registered connection name in
+`FormContext.tag()` and an Admin or God user context, or supply a
+`ResourceTranslationSource` whose service handles authorization. Each
+load returns a fresh table owned by the form. The language selector uses
+the `LanguageId` column property to retain the selection after a reload.
+
 ### Data form context
 
 Use `DataFormContext.create(name)` to initialize a local module, or pass
