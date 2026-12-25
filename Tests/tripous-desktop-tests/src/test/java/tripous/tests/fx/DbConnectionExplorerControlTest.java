@@ -20,11 +20,15 @@ import javafx.collections.FXCollections;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.ToolBar;
+import javafx.scene.control.TreeCell;
 import javafx.scene.control.TreeItem;
 import javafx.scene.control.TreeView;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
+import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
 import javafx.stage.Stage;
+import javafx.stage.Window;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -34,6 +38,8 @@ import tripous.desktop.fx.DbConnectionExplorerControl;
 import tripous.desktop.fx.DbConnectionExplorerEventArgs;
 import tripous.desktop.fx.DbConnectionExplorerOptions;
 import tripous.desktop.fx.DbConnectionExplorerSqlTextEventArgs;
+import tripous.desktop.fx.MessageBox;
+import tripous.desktop.fx.PleaseWaitDialog;
 import tripous.desktop.fx.TreeNode;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -171,6 +177,153 @@ public class DbConnectionExplorerControlTest extends FxTest {
         var args = new DbConnectionExplorerSqlTextEventArgs(first, "select 1");
         assertSame(first, args.connectionInfo());
         assertEquals("select 1", args.sqlText());
+    }
+
+    //  ● Connection commands
+    /** Exercises background reads, SQL events and disconnection from a descendant. */
+    @Test
+    void schemaCommands(@TempDir Path directory) throws Exception {
+        var file = directory.resolve("commands.db");
+        first.setConnectionString("Database=" + file);
+        var logs = new ArrayList<String>();
+        var requests = new ArrayList<DbConnectionExplorerSqlTextEventArgs>();
+        try (var db = DriverManager.getConnection("jdbc:sqlite:" + file);
+             var statement = db.createStatement()) {
+            statement.execute("create table Customers (Id integer primary key, Name text)");
+            statement.execute("create view Names as select Name from Customers");
+            var control = onFx(() -> {
+                var explorer = new DbConnectionExplorerControl();
+                explorer.setConnections(List.of(first, second));
+                explorer.addLogMessageListener(logs::add);
+                explorer.addSqlTextRequestedListener(requests::add);
+                button(explorer, "Connect").fire();
+                assertTrue(button(explorer, "Refresh Schema").isDisabled());
+                assertTrue(Window.getWindows().stream().anyMatch(PleaseWaitDialog.class::isInstance));
+                tree(explorer).getSelectionModel().select(1);
+                return explorer;
+            });
+            awaitFx(() -> logs.size() >= 2, "initial load");
+            statement.execute("create table Products (Id integer primary key)");
+            onFx(() -> {
+                assertSame(second, control.selectedConnection());
+                assertTrue(button(control, "Interactive SQL").isDisabled());
+                var tree = tree(control);
+                var node = tree.getRoot().getChildren().getFirst();
+                var table = node.getChildren().getFirst().getChildren().getFirst();
+                tree.getSelectionModel().select(table);
+                button(control, "Show Source Code").fire();
+                button(control, "Show Field List").fire();
+                button(control, "Select Table Or View").fire();
+                var view = node.getChildren().getLast().getChildren().getFirst();
+                tree.getSelectionModel().select(view);
+                var items = tree.getContextMenu().getItems();
+                items.get(3).fire();
+                items.get(4).fire();
+                items.get(6).fire();
+                assertEquals(6, requests.size());
+                assertTrue(requests.stream().allMatch(args -> args.connectionInfo() == first));
+                assertEquals(first.schema().tables().getFirst().getCreateTable(), requests.get(0).sqlText());
+                assertEquals("Id, " + System.lineSeparator() + "Name", requests.get(1).sqlText());
+                assertEquals("select * from Customers", requests.get(2).sqlText());
+                assertEquals(first.schema().views().getFirst().sourceCode(), requests.get(3).sqlText());
+                assertEquals("Name", requests.get(4).sqlText());
+                assertEquals("select * from Names", requests.get(5).sqlText());
+                tree.getSelectionModel().select(view.getChildren().getFirst());
+                assertTrue(items.get(3).isDisable());
+                assertTrue(button(control, "Select Table Or View").isDisabled());
+                button(control, "Refresh Schema").fire();
+                return null;
+            });
+            awaitFx(() -> logs.size() >= 4, "refresh");
+            onFx(() -> {
+                var tree = tree(control);
+                var node = tree.getRoot().getChildren().getFirst();
+                assertSame(node, tree.getSelectionModel().getSelectedItem());
+                var tables = node.getChildren().getFirst();
+                assertEquals(List.of("Customers", "Products"), captions(tables));
+                tree.getSelectionModel().select(tables.getChildren().getLast());
+                button(control, "Disconnect").fire();
+                assertFalse(first.schema().isLoaded());
+                assertSame(first, control.selectedConnection());
+                assertTrue(tree.getRoot().getChildren().getFirst().isLeaf());
+                assertFalse(button(control, "Connect").isDisabled());
+                assertTrue(button(control, "Interactive SQL").isDisabled());
+                assertEquals(5, logs.size());
+                assertTrue(logs.getLast().endsWith("unloaded."));
+                assertFalse(Window.getWindows().stream().anyMatch(PleaseWaitDialog.class::isInstance));
+                return null;
+            });
+        }
+    }
+    /** A double click loads a schema, but a replaced list must not receive the old branch. */
+    @Test
+    void doubleClick(@TempDir Path directory) throws Exception {
+        first.setConnectionString("Database=" + directory.resolve("click.db"));
+        var stage = onFx(Stage::new);
+        try {
+            var control = onFx(() -> {
+                var explorer = new DbConnectionExplorerControl();
+                explorer.setConnections(List.of(first));
+                stage.setScene(new Scene(explorer, 640, 400));
+                stage.show();
+                var cell = tree(explorer).lookupAll(".tree-cell").stream()
+                        .filter(node -> node instanceof TreeCell<?> row && row.getItem() == first.schema())
+                        .findFirst().orElseThrow();
+                cell.fireEvent(new MouseEvent(MouseEvent.MOUSE_CLICKED, 0, 0, 0, 0, MouseButton.PRIMARY, 2,
+                        false, false, false, false, false, false, false, false, false, true, null));
+                assertTrue(button(explorer, "Connect").isDisabled());
+                explorer.setConnections(List.of(second));
+                return explorer;
+            });
+            awaitFx(() -> !button(control, "Connect").isDisabled(), "completion after replacement");
+            onFx(() -> {
+                assertTrue(first.schema().isLoaded());
+                assertSame(second, control.selectedConnection());
+                assertEquals(List.of(second.name()), captions(tree(control).getRoot()));
+                return null;
+            });
+        } finally {
+            onFx(() -> {
+                stage.close();
+                return null;
+            });
+        }
+    }
+    /** A failed refresh retains the last complete snapshot and hides driver details. */
+    @Test
+    void failedRefresh(@TempDir Path directory) throws Exception {
+        var file = directory.resolve("cached.db");
+        try (var db = DriverManager.getConnection("jdbc:sqlite:" + file);
+             var statement = db.createStatement()) {
+            statement.execute("create table Cached (Id integer primary key)");
+        }
+        first.setConnectionString("Database=" + file);
+        first.schema().load();
+        first.setConnectionString("Database=" + directory.resolve("missing/private.db"));
+        var logs = new ArrayList<String>();
+        var control = onFx(() -> {
+            var explorer = new DbConnectionExplorerControl();
+            explorer.setConnections(List.of(first));
+            explorer.addLogMessageListener(logs::add);
+            var tree = tree(explorer);
+            tree.getSelectionModel().select(tree.getRoot().getChildren().getFirst()
+                    .getChildren().getFirst().getChildren().getFirst());
+            button(explorer, "Refresh Schema").fire();
+            return explorer;
+        });
+        awaitFx(() -> logs.size() >= 2, "failed refresh");
+        onFx(() -> {
+            var dialog = Window.getWindows().stream().filter(MessageBox.class::isInstance).findFirst().orElseThrow();
+            dialog.hide();
+            assertFalse(logs.getLast().contains("private.db"));
+            assertTrue(first.schema().isLoaded());
+            var node = tree(control).getRoot().getChildren().getFirst();
+            assertFalse(button(control, "Show Source Code").isDisabled());
+            assertEquals(List.of("Cached"), captions(node.getChildren().getFirst()));
+            assertFalse(button(control, "Disconnect").isDisabled());
+            assertFalse(button(control, "Refresh Schema").isDisabled());
+            return null;
+        });
     }
 
     //  ● Loaded connections

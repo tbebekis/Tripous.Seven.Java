@@ -3061,7 +3061,11 @@ read-only summary without receiving the connection string.
 
 Use `DbConnectionExplorerControl.setConnections` to display named connections
 and their already loaded schemas. Call `reload()` after changing the assigned
-list to rebuild the tree without querying the database.
+list to rebuild the tree without querying the database. Connect and Refresh
+load metadata in the background. A failed refresh keeps the last snapshot.
+Disconnect unloads metadata. Register an SQL text listener with
+`addSqlTextRequestedListener` to receive source code, field lists and SELECT
+statements for tables and views. The explorer does not execute this text.
 
 Use `TripousAboutDialog.showAsync(owner, name, description, Main.class)`
 to show the application version from its package or module. The dialog
