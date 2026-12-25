@@ -101,7 +101,7 @@ public class DbConnectionExplorerControl extends BorderPane {
     private static void addFolder(TreeItem<Object> parent, String title, List<? extends DbMetaObject> items) {
         var folder = Ui.<Object>createContainerNode(Texts.L(title));
         for (var item : items) {
-            folder.getChildren().add(Ui.createLeafNode(item.displayText(), item, "item.png"));
+            folder.getChildren().add(Ui.createLeafNode(item.displayText(), item));
         }
         parent.getChildren().add(folder);
     }

@@ -26,6 +26,7 @@ import javafx.scene.control.ToolBar;
 import javafx.scene.control.TreeCell;
 import javafx.scene.control.TreeItem;
 import javafx.scene.control.TreeView;
+import javafx.scene.image.ImageView;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseButton;
@@ -46,6 +47,7 @@ import tripous.desktop.fx.DbConnectionExplorerControl;
 import tripous.desktop.fx.DbConnectionExplorerEventArgs;
 import tripous.desktop.fx.DbConnectionExplorerOptions;
 import tripous.desktop.fx.DbConnectionExplorerSqlTextEventArgs;
+import tripous.desktop.fx.JavaFxAssets;
 import tripous.desktop.fx.MessageBox;
 import tripous.desktop.fx.PleaseWaitDialog;
 import tripous.desktop.fx.TreeNode;
@@ -552,6 +554,8 @@ public class DbConnectionExplorerControlTest extends FxTest {
         try (var db = DriverManager.getConnection("jdbc:sqlite:" + file);
              var statement = db.createStatement()) {
             statement.execute("create table Customers (Id integer primary key, Name text)");
+            statement.execute("create index ix_Name on Customers(Name)");
+            statement.execute("create trigger tr_Name after insert on Customers begin select 1; end");
             statement.execute("create view Names as select Name from Customers");
         }
         first.setConnectionString("Database=" + file);
@@ -577,6 +581,16 @@ public class DbConnectionExplorerControlTest extends FxTest {
             var table = tables.getChildren().getFirst();
             assertEquals(List.of("Columns", "Indexes", "Constraints", "Triggers"), captions(table));
             assertEquals(List.of("Names"), captions(node.getChildren().getLast()));
+            var view = node.getChildren().getLast().getChildren().getFirst();
+            var folders = new ArrayList<>(table.getChildren());
+            folders.add(view.getChildren().getFirst());
+            var expected = JavaFxAssets.findImage16("item16.png").getImage();
+            for (var folder : folders) {
+                assertFalse(folder.getChildren().isEmpty(), ((TreeNode<?>) folder).caption());
+                for (var leaf : folder.getChildren()) {
+                    assertSame(expected, assertInstanceOf(ImageView.class, leaf.getGraphic()).getImage());
+                }
+            }
             press(tree, KeyCode.ADD);
             assertTrue(table.isExpanded());
             var columns = table.getChildren().getFirst();

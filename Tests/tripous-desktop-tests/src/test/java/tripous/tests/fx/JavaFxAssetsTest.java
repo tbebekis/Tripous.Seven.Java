@@ -47,6 +47,24 @@ class JavaFxAssetsTest extends FxTest {
     }
 
     //  ● Resource lookup
+    /** Checks the desktop copies directly, including the icon also present in core. */
+    @Test
+    void desktopIcons() throws Exception {
+        onFx(() -> {
+            for (var name : new String[]{"folder16.png", "item16.png", "table16.png"}) {
+                var url = JavaFxAssets.findUrl("Images16", name);
+                assertNotNull(url, name);
+                try (var stream = url.openStream()) {
+                    var image = new Image(stream);
+                    assertFalse(image.isError(), name);
+                    assertEquals(16, image.getWidth());
+                    assertEquals(16, image.getHeight());
+                }
+                assertNotNull(JavaFxAssets.findImage16(name));
+            }
+            return null;
+        });
+    }
     /** Verifies folder order, resource paths, fresh streams and missing names. */
     @Test
     void resolvesAssets() throws Exception {
