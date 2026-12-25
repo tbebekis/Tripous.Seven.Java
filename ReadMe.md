@@ -3059,6 +3059,10 @@ to hide local connection testing. The preview masks passwords and extra
 option values. `showInfo(name, provider, timeout, caller)` displays a
 read-only summary without receiving the connection string.
 
+Use `DbConnectionExplorerControl.setConnections` to display named connections
+and their already loaded schemas. Call `reload()` after changing the assigned
+list to rebuild the tree without querying the database.
+
 Use `TripousAboutDialog.showAsync(owner, name, description, Main.class)`
 to show the application version from its package or module. The dialog
 omits the version when release metadata is unavailable.
