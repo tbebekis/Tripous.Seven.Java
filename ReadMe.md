@@ -3073,6 +3073,12 @@ and enable `persistConnectionChanges`. With `allowCreateDatabases` enabled,
 adding a connection can prompt to create a missing database on supported
 providers. Deleting a connection leaves the physical database intact.
 
+`SqlConsoleHistory` keeps the exact editor text. Pass the connection's
+`DbServerType` to `add` for provider-specific quoting. Separate independent
+statements with semicolons. The final semicolon is optional. Line breaks
+alone do not split queries. Procedural scripts with internal statement
+delimiters and client directives such as GO or DELIMITER are outside this scope.
+
 Use `TripousAboutDialog.showAsync(owner, name, description, Main.class)`
 to show the application version from its package or module. The dialog
 omits the version when release metadata is unavailable.
