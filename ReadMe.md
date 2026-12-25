@@ -2731,6 +2731,11 @@ and filter panels and the registered `ItemPage`. Override `createToolBar()`,
 `createSelectListToolBar()` or `createItemPanel()` to customize the layout.
 Closing the form releases its bindings and work table listeners.
 
+`isInListState()` reports whether the form is in List mode. `isEditableForm()`
+accounts for both the form definition and the opening's read-only flag.
+`isListEmpty()` checks the underlying table, even when filters hide all rows.
+It returns true when the table is unavailable.
+
 List focuses Refresh List. Insert and Edit focus the first visible editable
 field. Override `isEditableFocusControl()` to recognize a custom editor.
 Tab and Shift+Tab wrap inside the item panel. Detail grids finish their

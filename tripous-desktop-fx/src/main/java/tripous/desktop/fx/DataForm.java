@@ -207,7 +207,7 @@ public class DataForm extends AppForm {
                 || dataFormContext().invalidActions().contains(action)) {
             return false;
         }
-        boolean list = formState == DataFormState.List;
+        boolean list = isInListState();
         boolean edit = formState == DataFormState.Edit;
         boolean item = edit || formState == DataFormState.Insert;
         return switch (action) {
@@ -215,12 +215,12 @@ public class DataForm extends AppForm {
             case Home -> btnHome.getContextMenu() != null && !btnHome.getContextMenu().getItems().isEmpty();
             case List, RefreshList, ToggleIds -> true;
             case Find -> list && moduleDef().useFilters() && !isSingleSelect();
-            case Insert -> !isReadOnlyForm() && (starting || list || edit)
+            case Insert -> isEditableForm() && (starting || list || edit)
                     && (starting && hasPreparedInsert() || !hasChanges());
             case Edit -> starting ? dataFormContext().rowId() != null : list && listCurrentRow() != null;
-            case Delete -> list && !isReadOnlyForm() && listCurrentRow() != null;
+            case Delete -> list && isEditableForm() && listCurrentRow() != null;
             case Refresh -> edit && currentRow() != null;
-            case Save -> item && !isReadOnlyForm();
+            case Save -> item && isEditableForm();
             case Cancel -> item || list && isModal();
             case Ok -> list && isModal();
             case Close -> list && !isModal();
@@ -487,7 +487,7 @@ public class DataForm extends AppForm {
     /** Allows reference dialogs and detail commands only while the host is idle and editing an item. */
     boolean canEditItem() {
         return !actionInProgress && !tabClosePending && !isDisposed() && !isClosing() && !isDisabled()
-                && !isReadOnlyForm() && (formState == DataFormState.Insert || formState == DataFormState.Edit);
+                && isEditableForm() && (formState == DataFormState.Insert || formState == DataFormState.Edit);
     }
     /** Lets a form veto a detail command without bypassing the page's normal checks. */
     public boolean canExecuteGridCommand(GridCommandContext context) {
@@ -582,7 +582,7 @@ public class DataForm extends AppForm {
             case F5 -> invokeAction(DataFormAction.RefreshList);
             case F -> invokeAction(DataFormAction.Find);
             case INSERT -> invokeAction(DataFormAction.Insert);
-            case ENTER -> invokeAction(isModal() && formState == DataFormState.List
+            case ENTER -> invokeAction(isModal() && isInListState()
                     ? DataFormAction.Ok : DataFormAction.Edit);
             case DELETE -> invokeAction(DataFormAction.Delete);
             case S -> invokeAction(DataFormAction.Save);
@@ -600,6 +600,10 @@ public class DataForm extends AppForm {
     public DataFormState formState() {
         return formState;
     }
+    /** Returns whether the form is presenting the list. */
+    public boolean isInListState() {
+        return formState() == DataFormState.List;
+    }
     /** Switches panels only on a real transition. */
     protected void setFormState(DataFormState value) {
         if (formState != value) {
@@ -612,7 +616,7 @@ public class DataForm extends AppForm {
     protected void formStateChanged() {
         var state = formState;
         boolean item = state == DataFormState.Insert || state == DataFormState.Edit;
-        pnlList.setVisible(state == DataFormState.List);
+        pnlList.setVisible(isInListState());
         pnlItem.setVisible(item);
         Platform.runLater(() -> {
             if (!isDisposed() && formState == state && state != DataFormState.None) {
@@ -658,7 +662,7 @@ public class DataForm extends AppForm {
     }
     /** Applies visibility separately from command permissions. */
     protected void enableCommands() {
-        boolean editable = !isReadOnlyForm();
+        boolean editable = isEditableForm();
         showControl(btnFind, moduleDef().useFilters());
         showControl(btnInsert, editable);
         showControl(btnDelete, editable);
@@ -821,7 +825,7 @@ public class DataForm extends AppForm {
     }
     /** Formats the visible code and caption, falling back to the key. */
     protected String getItemLogText(Object id) {
-        var row = formState == DataFormState.List ? listCurrentRow() : currentRow();
+        var row = isInListState() ? listCurrentRow() : currentRow();
         var parts = new ArrayList<String>();
         String field = moduleDef().itemCaptionField();
         if (row != null) {
@@ -880,7 +884,7 @@ public class DataForm extends AppForm {
                 String message = Texts.L("Deleted") + " " + text;
                 uiLog("DELETE - " + message, module() == null ? null : module().itemTable().sqls().deleteRowSql());
                 Ui.successNote(message);
-                return formState == DataFormState.List ? executeRefreshList() : CompletableFuture.completedStage(null);
+                return isInListState() ? executeRefreshList() : CompletableFuture.completedStage(null);
             }, DataForm::onUiThread);
         }, DataForm::onUiThread);
     }
@@ -950,7 +954,7 @@ public class DataForm extends AppForm {
     }
     /** Keeps a reverted edit open and returns a cancelled nonmodal insert to the list. */
     protected CompletionStage<Void> executeCancel() {
-        if (formState == DataFormState.List) {
+        if (isInListState()) {
             setModalResult(ModalResult.Cancel);
             return CompletableFuture.completedStage(null);
         }
@@ -1151,9 +1155,20 @@ public class DataForm extends AppForm {
     public boolean isReadOnlyForm() {
         return formDef().isReadOnly() || dataFormContext().forceReadOnly();
     }
+    /** Returns whether the form and its opening allow editing. */
+    public final boolean isEditableForm() {
+        return !isReadOnlyForm();
+    }
     /** Reports whether the definition suppresses alternate SELECT choices. */
     public boolean isSingleSelect() {
         return moduleDef().isSingleSelect();
+    }
+    /** Checks the underlying list table before view filters, including an absent list before setup. */
+    public final boolean isListEmpty() {
+        var opening = dataFormContext();
+        var source = opening == null ? null : opening.dataSource();
+        var tblList = source == null ? null : source.listTable();
+        return tblList == null || tblList.rowCount() == 0;
     }
 
     //  ● Closing

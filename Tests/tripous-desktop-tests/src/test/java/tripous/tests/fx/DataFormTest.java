@@ -421,10 +421,33 @@ public class DataFormTest extends FxTest {
                 form.setReadOnly(true);
                 probe.setup(opening).toCompletableFuture().join();
                 probe.checkSuppressed();
+                assertFalse(probe.isEditableForm());
                 assertTrue(probe.itemPage().isReadOnly());
             } finally {
                 Ui.settings().setShowDataFormFactBoxPane(previous);
             }
+            return null;
+        });
+    }
+    /** A filter can hide every row without emptying the underlying list table. */
+    @Test
+    void reportsListStateAndTableRows() throws Exception {
+        onFx(() -> {
+            assertFalse(probe.isInListState());
+            assertTrue(probe.isListEmpty());
+            probe.useListSource = true;
+            response = CompletableFuture.completedFuture(2);
+            probe.setup(opening).toCompletableFuture().join();
+            assertTrue(probe.isInListState());
+            assertTrue(probe.isEditableForm());
+            assertFalse(probe.isListEmpty());
+            tblList.setUserRowFilter("Id > 10");
+            assertEquals(0, tblList.dataView().count());
+            assertNull(probe.listCurrentRow());
+            assertFalse(probe.isListEmpty());
+            tblList.clear();
+            assertTrue(probe.isListEmpty());
+            assertTrue(probe.isInListState());
             return null;
         });
     }
@@ -443,6 +466,7 @@ public class DataFormTest extends FxTest {
         onFx(() -> {
             opening.setForceReadOnly(true);
             probe.setup(opening).toCompletableFuture().join();
+            assertFalse(probe.isEditableForm());
             probe.checkReadOnly();
             return null;
         });
@@ -472,6 +496,7 @@ public class DataFormTest extends FxTest {
             opening.setStartAction(DataFormAction.Edit).setRowId(1).setForceReadOnly(true);
             probe.setup(opening).toCompletableFuture().join();
             assertEquals(DataFormState.Edit, probe.formState());
+            assertFalse(probe.isInListState());
             assertFalse(probe.canExecute(DataFormAction.Save));
             assertTrue(probe.canExecute(DataFormAction.Refresh));
             return null;
@@ -497,6 +522,7 @@ public class DataFormTest extends FxTest {
             probe.veto = false;
             assertTrue(probe.key(KeyCode.INSERT, true));
             assertEquals(DataFormState.Insert, probe.formState());
+            assertFalse(probe.isInListState());
             assertFalse(probe.canExecute(DataFormAction.Refresh));
             assertFalse(probe.canExecute(DataFormAction.Ok));
             return null;

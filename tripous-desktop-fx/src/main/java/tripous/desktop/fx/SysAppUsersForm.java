@@ -75,7 +75,7 @@ public class SysAppUsersForm extends DataForm {
                 }
                 return createAccountAsync(data.userName(), data.fullName(), data.password())
                         .thenComposeAsync(ignored -> {
-                            if (isAccountFormActive() && formState() == DataFormState.List) {
+                            if (isAccountFormActive() && isInListState()) {
                                 return executeRefreshList();
                             }
                             invalidateList();
