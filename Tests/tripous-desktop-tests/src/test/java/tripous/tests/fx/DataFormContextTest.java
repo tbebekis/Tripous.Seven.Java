@@ -70,8 +70,11 @@ import tripous.desktop.fx.DataFormContext;
 import tripous.desktop.fx.DataFormState;
 import tripous.desktop.fx.DesktopNote;
 import tripous.desktop.fx.DesktopRegistry;
+import tripous.desktop.fx.DetailGridCommandContext;
 import tripous.desktop.fx.FormDef;
 import tripous.desktop.fx.FormDisplayMode;
+import tripous.desktop.fx.GridActionType;
+import tripous.desktop.fx.GridCommandContext;
 import tripous.desktop.fx.IRegistryItemFinder;
 import tripous.desktop.fx.ModalResult;
 import tripous.desktop.fx.Ui;
@@ -303,6 +306,19 @@ public class DataFormContextTest extends FxTest {
         definition.setConnectionName(name);
         new SqlStore(connection).execSql("create table Customer (Id integer primary key, Name text)");
     }
+    /** Provides a customer with two existing detail rows. */
+    private SqlStore prepareDetails(Path directory) throws SQLException {
+        prepareDatabase(directory);
+        var store = new SqlStore(connection);
+        store.execSql("insert into Customer values (1, 'Alice')");
+        store.execSql("create table Lines (Id integer primary key, CustomerId integer, Qty integer)");
+        store.execSql("insert into Lines values (10, 1, 2), (11, 1, 3)");
+        var lines = definition.table().addDetail("Lines", "Id", "CustomerId");
+        lines.addInt64Id();
+        lines.addInt64("CustomerId");
+        lines.addInteger("Qty");
+        return store;
+    }
     /** Releases registrations and closes success notes created by this test. */
     @AfterEach
     void unregister() throws Exception {
@@ -461,18 +477,107 @@ public class DataFormContextTest extends FxTest {
             });
         }
     }
+    /** Rechecks the form veto for toolbar, shortcut and direct calls after a state transition. */
+    @Test
+    void restrictsDetailCommands(@TempDir Path directory) throws Exception {
+        prepareDetails(directory);
+        var opening = DataFormContext.create(name);
+        try (var module = opening.module()) {
+            onFx(() -> {
+                var created = new ListForm() {
+                    private boolean blockAdd = true;
+
+                    /** Restricts only the Add command of the Lines grid. */
+                    @Override
+                    public boolean canExecuteGridCommand(GridCommandContext context) {
+                        return !(blockAdd && context.command().actionType() == GridActionType.Add
+                                && "Lines".equals(context.table().name())) && super.canExecuteGridCommand(context);
+                    }
+                };
+                try {
+                    created.setup(opening).toCompletableFuture().join();
+                    var page = created.itemPage();
+                    var info = page.getDetailInfo("Lines");
+                    var grid = info.grid();
+                    var buttons = info.toolBar().getButtons();
+                    var btnAdd = buttons.getFirst();
+                    var btnDelete = buttons.getLast();
+                    var add = new DetailGridCommandContext(page.getGridCommands().getFirst(), info, page.context());
+                    var delete = new DetailGridCommandContext(page.getGridCommands().getLast(), info, page.context());
+                    assertTrue(btnAdd.isDisabled());
+                    assertTrue(btnDelete.isDisabled());
+                    created.runAction(DataFormAction.Edit);
+                    grid.getSelectionModel().clearAndSelect(0);
+                    assertFalse(btnDelete.isDisabled());
+                    assertTrue(btnAdd.isDisabled());
+                    btnAdd.fire();
+                    grid.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.INSERT, true, false, false, false));
+                    page.execute(add).toCompletableFuture().join();
+                    assertEquals(2, info.table().rowCount());
+                    created.blockAdd = false;
+                    created.updateUi();
+                    assertFalse(btnAdd.isDisabled());
+                    created.runAction(DataFormAction.List);
+                    assertFalse(page.canExecute(add));
+                    assertTrue(btnAdd.isDisabled());
+                    created.runAction(DataFormAction.Edit);
+                    grid.getSelectionModel().clearAndSelect(0);
+                    assertTrue(page.canExecute(add));
+                    assertTrue(page.canExecute(delete));
+                    opening.setInvalidActions(EnumSet.of(DataFormAction.Insert, DataFormAction.Delete));
+                    created.updateUi();
+                    assertTrue(btnAdd.isDisabled());
+                    assertTrue(btnDelete.isDisabled());
+                    assertFalse(page.canExecute(delete));
+                    assertNull(page.executeGridAdd(add).toCompletableFuture().join());
+                    opening.setInvalidActions(EnumSet.noneOf(DataFormAction.class));
+                    created.updateUi();
+                    btnAdd.fire();
+                    assertEquals(3, info.table().rowCount());
+                } finally {
+                    created.closeForm();
+                }
+                return null;
+            });
+        }
+    }
+    /** Omits restricted commands at creation and checks the Insert state separately. */
+    @Test
+    void filtersDetailToolbars(@TempDir Path directory) throws Exception {
+        prepareDetails(directory);
+        for (var restriction : List.of(DataFormAction.Insert, DataFormAction.Delete, DataFormAction.None)) {
+            boolean readOnly = restriction == DataFormAction.None;
+            var opening = DataFormContext.create(name).setInvalidActions(EnumSet.of(restriction))
+                    .setForceReadOnly(readOnly).setStartAction(restriction == DataFormAction.Delete
+                            ? DataFormAction.Insert : DataFormAction.Edit).setRowId(1L);
+            try (var module = opening.module()) {
+                onFx(() -> {
+                    var created = new ListForm();
+                    try {
+                        created.setup(opening).toCompletableFuture().join();
+                        var page = created.itemPage();
+                        var info = page.getDetailInfo("Lines");
+                        var buttons = info.toolBar().getButtons();
+                        if (readOnly) {
+                            assertTrue(buttons.isEmpty());
+                        } else {
+                            assertEquals(1, buttons.size());
+                            assertEquals(restriction == DataFormAction.Insert ? "Delete" : "Add", buttons.getFirst().getId());
+                            info.grid().getSelectionModel().selectFirst();
+                            assertFalse(buttons.getFirst().isDisabled());
+                        }
+                    } finally {
+                        created.closeForm();
+                    }
+                    return null;
+                });
+            }
+        }
+    }
     /** Ctrl+S must validate and post the active detail cell before the SQLite commit. */
     @Test
     void savesActiveDetail(@TempDir Path directory) throws Exception {
-        prepareDatabase(directory);
-        var store = new SqlStore(connection);
-        store.execSql("insert into Customer values (1, 'Alice')");
-        store.execSql("create table Lines (Id integer primary key, CustomerId integer, Qty integer)");
-        store.execSql("insert into Lines values (10, 1, 2), (11, 1, 3)");
-        var lines = definition.table().addDetail("Lines", "Id", "CustomerId");
-        lines.addInt64Id();
-        lines.addInt64("CustomerId");
-        lines.addInteger("Qty");
+        var store = prepareDetails(directory);
         var opening = DataFormContext.create(name).setStartAction(DataFormAction.Edit).setRowId(1L);
         try (var module = opening.module()) {
             onFx(() -> {

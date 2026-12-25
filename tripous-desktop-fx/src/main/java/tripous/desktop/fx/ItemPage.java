@@ -129,7 +129,7 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
     }
     /** Applies the parent opening's registry, user and permissions to a child form. */
     private boolean canOpenDialog(ReferenceMenuCommandContext command) {
-        if (dataForm == null || !dataForm.canOpenReference() || !isShowingEditor(command.caller())) {
+        if (dataForm == null || !dataForm.canEditItem() || !isShowingEditor(command.caller())) {
             return false;
         }
         var action = command.actionType();
@@ -410,6 +410,21 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
         } else {
             Platform.runLater(action);
         }
+    }
+    /** Applies the opening restrictions both when generating and when executing commands. */
+    private boolean allowsGridAction(GridActionType action) {
+        if (dataForm == null) {
+            return true;
+        }
+        if (dataForm.isReadOnlyForm()) {
+            return false;
+        }
+        var invalid = dataForm.dataFormContext().invalidActions();
+        return switch (action) {
+            case Add -> !invalid.contains(DataFormAction.Insert);
+            case Delete -> !invalid.contains(DataFormAction.Delete);
+            default -> true;
+        };
     }
     /** Rejects commands retained after the page or the originating grid was replaced. */
     private boolean isCurrent(GridCommandContext target) {
@@ -1065,11 +1080,16 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
     /** Supplies the standard detail actions in toolbar order. */
     @Override
     public List<GridCommand> getGridCommands() {
-        return List.of(
-                new GridCommand(GridActionType.Add, "Add", Texts.L("Add"), Texts.L("Add row (Shift+Insert)"),
-                        "table_add.png", new KeyCodeCombination(KeyCode.INSERT, KeyCombination.SHIFT_DOWN)),
-                new GridCommand(GridActionType.Delete, "Delete", Texts.L("Delete"), Texts.L("Delete row (Shift+Delete)"),
-                        "table_delete.png", new KeyCodeCombination(KeyCode.DELETE, KeyCombination.SHIFT_DOWN)));
+        var commands = new ArrayList<GridCommand>();
+        if (allowsGridAction(GridActionType.Add)) {
+            commands.add(new GridCommand(GridActionType.Add, "Add", Texts.L("Add"), Texts.L("Add row (Shift+Insert)"),
+                    "table_add.png", new KeyCodeCombination(KeyCode.INSERT, KeyCombination.SHIFT_DOWN)));
+        }
+        if (allowsGridAction(GridActionType.Delete)) {
+            commands.add(new GridCommand(GridActionType.Delete, "Delete", Texts.L("Delete"), Texts.L("Delete row (Shift+Delete)"),
+                    "table_delete.png", new KeyCodeCombination(KeyCode.DELETE, KeyCombination.SHIFT_DOWN)));
+        }
+        return List.copyOf(commands);
     }
     /** Checks the current parent or selection before allowing a detail action. */
     @Override
@@ -1078,6 +1098,10 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
                 || (context.gridBusy() && context.pendingCommand().get() != target)
                 || target.grid().isDisabled() || !target.grid().isEditable()
                 || !target.command().isEnabled() || !target.command().isVisible()) {
+            return false;
+        }
+        if (dataForm != null && (!dataForm.canEditItem() || !allowsGridAction(target.command().actionType())
+                || !dataForm.canExecuteGridCommand(target))) {
             return false;
         }
         var tbl = target.table();

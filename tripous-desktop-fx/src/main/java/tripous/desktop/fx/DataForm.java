@@ -391,10 +391,15 @@ public class DataForm extends AppForm {
         setIdColumnsVisible(idColumnsVisible);
     }
 
-    /** Allows reference dialogs only while the host is idle and editing an item. */
-    boolean canOpenReference() {
+    //  ● Item commands
+    /** Allows reference dialogs and detail commands only while the host is idle and editing an item. */
+    boolean canEditItem() {
         return !actionInProgress && !tabClosePending && !isDisposed() && !isClosing() && !isDisabled()
                 && !isReadOnlyForm() && (formState == DataFormState.Insert || formState == DataFormState.Edit);
+    }
+    /** Lets a form veto a detail command without bypassing the page's normal checks. */
+    public boolean canExecuteGridCommand(GridCommandContext context) {
+        return true;
     }
 
     //  ● Actions
@@ -570,6 +575,11 @@ public class DataForm extends AppForm {
         grid.setEditable(false);
         if (itemPage.isReadOnly() != isReadOnlyForm()) {
             itemPage.setReadOnly(isReadOnlyForm());
+        }
+        if (itemPage.isBindingDone()) {
+            for (var info : itemPage.context().topTableUiInfo().detailList()) {
+                info.refreshCommands();
+            }
         }
     }
     /** Returns the current ID column preference. */

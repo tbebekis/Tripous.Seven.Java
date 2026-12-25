@@ -3395,6 +3395,11 @@ The buttons and Shift+Insert / Shift+Delete share the page's grid commands.
 Add uses the current parent and Delete asks for confirmation before removing
 the selected work row. Override `ItemPage.getGridCommands()` to customize
 the actions and `canExecute()` to restrict their availability.
+A hosting form can veto a command for a particular table by overriding
+`DataForm.canExecuteGridCommand(context)`. Call `updateUi()` after changing
+the policy. Hosted grids require an editable item in Insert or Edit.
+Excluding Insert or Delete also excludes the corresponding Add or Delete
+command from the generated detail toolbar.
 
 After layout, use `page.getDetailInfo("OrderLines").toolBar()` to add controls
 to one detail, even when it has no standard commands. The toolbar appears

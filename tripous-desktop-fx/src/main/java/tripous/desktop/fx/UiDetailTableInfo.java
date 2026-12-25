@@ -130,6 +130,12 @@ public class UiDetailTableInfo {
     void attachCommands(DetailGridCommands value) {
         commands = value;
     }
+    /** Rechecks the form's restrictions without rebuilding the toolbar. */
+    void refreshCommands() {
+        if (commands != null) {
+            commands.refresh();
+        }
+    }
     /** Publishes a fully initialized grid together with its binding. */
     void attachGrid(TableView<DataRow> value, GridBinder binder) {
         setGrid(value);

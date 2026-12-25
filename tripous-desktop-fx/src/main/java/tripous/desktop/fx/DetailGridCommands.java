@@ -103,7 +103,7 @@ final class DetailGridCommands implements AutoCloseable {
         }
     }
     /** Evaluates the host policy for every button. */
-    private void refresh() {
+    void refresh() {
         var handler = context.gridHandler();
         if (!closed) {
             buttons.forEach((target, btn) -> btn.setDisable(context.gridBusy()
