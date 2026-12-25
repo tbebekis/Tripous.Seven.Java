@@ -678,6 +678,15 @@ String reply = Json.serialize(changes);
 ```
 
 `ConfigDialogChanges` carries one scope and the submitted name/value pairs.
+Use `ConfigDialog.showJsonModal(text, saveJson, caller)` to edit the packet.
+The dialog prefers User and otherwise selects the first supplied scope.
+OK sends only changes in that scope, including custom editor strings of
+any length. It skips read-only objects and closes without calling
+`saveJson` when nothing changed. An optional fourth callback opens the
+Web API address editor with the dialog as its owner. Both callbacks run
+on the JavaFX thread and return a completion stage. A failed save keeps
+the draft available for retry.
+
 The application selects visible settings and resolves defaults. On receipt
 it checks the authenticated user's permissions and validates the submitted
 values against registered definitions before calling `Config.setValue()`.

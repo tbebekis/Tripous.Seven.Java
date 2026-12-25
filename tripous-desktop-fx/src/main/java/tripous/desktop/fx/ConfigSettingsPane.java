@@ -60,7 +60,15 @@ final class ConfigSettingsPane extends TabPane {
             node.setAccessibleText(title(def));
         }
         readers.put(def, read);
-        initial.put(def, read.get());
+        initial.put(def, comparableValue(def, read.get()));
+    }
+    /** Compares the stored form of numeric drafts while allowing incomplete edits until OK. */
+    private static String comparableValue(ConfigPropertyDef def, String value) {
+        try {
+            return validate(def, value);
+        } catch (IllegalArgumentException incomplete) {
+            return value;
+        }
     }
     /** Creates the appropriate scalar control without starting database work. */
     private Node scalar(Setting setting) {
@@ -202,16 +210,26 @@ final class ConfigSettingsPane extends TabPane {
     /** Checks both scalar controls and custom editors without writing any values. */
     boolean hasChanges() {
         for (var entry : readers.entrySet()) {
-            if (!Objects.equals(initial.get(entry.getKey()), entry.getValue().get())) {
+            var def = entry.getKey();
+            if (!Objects.equals(initial.get(def), comparableValue(def, entry.getValue().get()))) {
                 return true;
             }
         }
         return false;
     }
-    /** Captures all validated editor values on the JavaFX thread before persistence begins. */
-    Map<ConfigPropertyDef, String> values() {
+    /** Captures local settings or just the changed editor representations for a JSON submission. */
+    Map<ConfigPropertyDef, String> values(boolean changedOnly) {
         var values = new LinkedHashMap<ConfigPropertyDef, String>();
-        readers.forEach((def, read) -> values.put(def, validate(def, read.get())));
+        readers.forEach((def, read) -> {
+            String value = read.get();
+            if (changedOnly && Objects.equals(initial.get(def), value)) {
+                return;
+            }
+            String validated = validate(def, value);
+            if (!changedOnly || !Objects.equals(initial.get(def), validated)) {
+                values.put(def, validated);
+            }
+        });
         return values;
     }
 }
