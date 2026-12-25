@@ -3073,6 +3073,10 @@ and enable `persistConnectionChanges`. With `allowCreateDatabases` enabled,
 adding a connection can prompt to create a missing database on supported
 providers. Deleting a connection leaves the physical database intact.
 
+Use `SqlConsoleControl.setConnection` to select or clear the active connection.
+`showSqlText` focuses the editor without executing SQL or recording history.
+The host can subscribe to log messages and close requests.
+
 `SqlConsoleHistory` keeps the exact editor text. Pass the connection's
 `DbServerType` to `add` for provider-specific quoting. Separate independent
 statements with semicolons. The final semicolon is optional. Line breaks
