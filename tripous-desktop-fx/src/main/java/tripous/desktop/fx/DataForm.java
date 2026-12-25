@@ -37,12 +37,15 @@ import javafx.scene.control.TableRow;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextInputControl;
 import javafx.scene.control.ToggleButton;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import tripous.Broadcaster;
 import tripous.Strings;
 import tripous.Texts;
 import tripous.TypeStore;
@@ -70,6 +73,7 @@ public class DataForm extends AppForm {
     private GridBinder listBinder;
     private SelectDef boundSelect;
     private SelectDef filterSelect;
+    private long listRevision;
 
     protected ItemPage itemPage;
     protected boolean listIsDirty;
@@ -105,6 +109,18 @@ public class DataForm extends AppForm {
     protected Button btnClearFilter;
     protected CheckMenuItem mnuToggleFactBoxPane;
     protected MenuItem mnuCopyFactBox;
+
+    //  ● Form helpers
+    /** Preserves invalidations that arrive while a query is in flight. */
+    private void invalidateList() {
+        listIsDirty = true;
+        listRevision++;
+    }
+    /** Requires a live item pane even when its inspector is temporarily hidden. */
+    private boolean hasFactBoxItem() {
+        return !isDisposed() && hasVisibleFactBoxes() && itemPage != null && itemPage.hasFactBoxPane()
+                && (formState == DataFormState.Insert || formState == DataFormState.Edit);
+    }
 
     //  ● Work tables
     /** Relays completed edits and bulk operations, excluding schema and proposed changes. */
@@ -342,7 +358,7 @@ public class DataForm extends AppForm {
                 }
             }
         });
-        listIsDirty = true;
+        invalidateList();
         setFiltersSideBarVisible(false);
         var action = dataFormContext().startAction();
         if (action != DataFormAction.List && action != DataFormAction.Insert && action != DataFormAction.Edit) {
@@ -643,8 +659,9 @@ public class DataForm extends AppForm {
             return null;
         }
         var menu = new ContextMenu();
-        mnuToggleFactBoxPane = MenuExtensions.addCheckBoxMenuItem(menu.getItems(), Texts.L("Show FactBox"));
-        mnuCopyFactBox = MenuExtensions.addMenuItem(menu.getItems(), Texts.L("Copy FactBox"));
+        mnuToggleFactBoxPane = MenuExtensions.addCheckBoxMenuItem(menu.getItems(), Texts.L("Show FactBox"),
+                this::executeToggleFactBoxPane);
+        mnuCopyFactBox = MenuExtensions.addMenuItem(menu.getItems(), Texts.L("Copy FactBox"), this::executeCopyFactBox);
         mnuToggleFactBoxPane.setDisable(true);
         mnuCopyFactBox.setDisable(true);
         return menu;
@@ -656,8 +673,31 @@ public class DataForm extends AppForm {
     }
     /** Reflects the pane state without changing the current item. */
     protected void updateHomeMenuItems() {
+        boolean available = hasFactBoxItem();
         if (mnuToggleFactBoxPane != null) {
-            mnuToggleFactBoxPane.setSelected(itemPage != null && pnlItem.isVisible() && itemPage.isFactBoxPaneVisible());
+            mnuToggleFactBoxPane.setDisable(!available);
+            mnuToggleFactBoxPane.setSelected(available && itemPage.isFactBoxPaneVisible());
+        }
+        if (mnuCopyFactBox != null) {
+            mnuCopyFactBox.setDisable(!available);
+        }
+    }
+    /** Shows or hides the current inspector and synchronizes the Home check mark. */
+    protected void executeToggleFactBoxPane() {
+        if (hasFactBoxItem()) {
+            itemPage.toggleFactBoxPane();
+        }
+        updateHomeMenuItems();
+    }
+    /** Copies all available sections without opening the inspector or clearing an empty selection. */
+    protected void executeCopyFactBox() {
+        if (hasFactBoxItem()) {
+            String text = itemPage.getFactBoxText();
+            if (!Strings.trim(text).isEmpty()) {
+                var content = new ClipboardContent();
+                content.putString(text);
+                Clipboard.getSystemClipboard().setContent(content);
+            }
         }
     }
     /** Reports whether the desktop preference allows the form to offer FactBox commands. */
@@ -728,7 +768,7 @@ public class DataForm extends AppForm {
                 if (isDisposed()) {
                     return CompletableFuture.completedStage(null);
                 }
-                listIsDirty = true;
+                invalidateList();
                 String message = Texts.L("Deleted") + " " + text;
                 uiLog("DELETE - " + message, module() == null ? null : module().itemTable().sqls().deleteRowSql());
                 Ui.successNote(message);
@@ -736,15 +776,41 @@ public class DataForm extends AppForm {
             }, DataForm::onUiThread);
         }, DataForm::onUiThread);
     }
+    /** Supplies the module and committed key for other open forms. */
+    protected Map<String, Object> createSavedBroadcasterArgs(Object id, boolean wasInsert) {
+        var args = new LinkedHashMap<String, Object>();
+        args.put("ModuleName", moduleDef().name());
+        args.put("Id", id);
+        args.put("WasInsert", wasInsert);
+        return args;
+    }
+    /** Defers the next query until List is requested. */
+    @Override
+    protected void handleBroadcasterEvent(String eventName, Map<String, Object> args) {
+        super.handleBroadcasterEvent(eventName, args);
+        if (args != null && (Strings.isSameText(eventName, "DataModule.Saved")
+                || Strings.isSameText(eventName, "Document.Posted"))
+                && args.get("ModuleName") instanceof String name && Strings.isSameText(name, moduleDef().name())) {
+            invalidateList();
+        }
+    }
     /** Commits posted values without reselecting and restores the active detail cells. */
     protected CompletionStage<Void> executeSave() {
         boolean inserting = formState == DataFormState.Insert;
         var selection = itemPage.captureDetailGridSelection();
         var source = dataFormContext().dataSource();
         return source.commitAsync().thenRunAsync(() -> {
+            Object id = source.lastCommittedId();
             if (!isDisposed()) {
-                listIsDirty = true;
-                listTargetId = source.lastCommittedId();
+                invalidateList();
+                listTargetId = id;
+            }
+            try {
+                Broadcaster.send("DataModule.Saved", this, createSavedBroadcasterArgs(id, inserting));
+            } catch (RuntimeException failure) {
+                Ui.reportFailure(new IllegalStateException(Texts.L("Item saved, but notification failed."), failure));
+            }
+            if (!isDisposed()) {
                 setFormState(DataFormState.Edit);
                 itemPage.refresh();
                 itemPage.restoreDetailGridSelection(selection);
@@ -765,7 +831,7 @@ public class DataForm extends AppForm {
             }
             return dataFormContext().dataSource().editAsync(id).thenRunAsync(() -> {
                 if (!isDisposed()) {
-                    listIsDirty = true;
+                    invalidateList();
                     itemPage.refresh();
                     uiLog(Texts.L("Refreshed") + " " + getItemLogText(id), null);
                 }
@@ -806,12 +872,12 @@ public class DataForm extends AppForm {
     }
     /** Forces a reload, including when called inside another guarded operation. */
     protected CompletionStage<Void> executeRefreshList() {
-        listIsDirty = true;
+        invalidateList();
         return executeList();
     }
     /** Rebuilds the criteria without running the new query. */
     protected void selectedSelectChanged() throws SQLException {
-        listIsDirty = true;
+        invalidateList();
         filterSelect = null;
         var select = cboSelectList.getValue();
         SqlFilterDefs filters = null;
@@ -840,6 +906,7 @@ public class DataForm extends AppForm {
         }
         var filters = filterPanelHandler.collectValues();
         Object target = listTargetId != null ? listTargetId : getCurrentListId();
+        long revision = listRevision;
         var previous = boundSelect;
         unbindListGrid();
         return CompletableFuture.completedStage(null)
@@ -852,7 +919,7 @@ public class DataForm extends AppForm {
                     goToListId(target);
                     if (failure == null) {
                         listTargetId = null;
-                        listIsDirty = select != cboSelectList.getValue();
+                        listIsDirty = revision != listRevision || select != cboSelectList.getValue();
                         uiLog("List SELECT - Rows: " + count, select.sqlText());
                     }
                 }, DataForm::onUiThread).thenAccept(count -> { });

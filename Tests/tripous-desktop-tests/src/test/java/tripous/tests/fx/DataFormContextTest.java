@@ -14,6 +14,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -29,6 +30,7 @@ import javafx.scene.control.Button;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TextField;
+import javafx.scene.input.Clipboard;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.stage.Stage;
@@ -38,6 +40,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tripous.Broadcaster;
+import tripous.BroadcasterArgs;
+import tripous.IBroadcasterListener;
 import tripous.TypeStore;
 import tripous.data.DataColumn;
 import tripous.data.DataFieldType;
@@ -109,6 +114,41 @@ public class DataFormContextTest extends FxTest {
     private static class ListForm extends DataForm {
         private boolean accept;
         private int questions;
+        private String copied;
+
+        /** Uses the real clipboard only on a dedicated test display. */
+        @Override
+        protected void executeCopyFactBox() {
+            copied = itemPage().getFactBoxText();
+            if (Boolean.getBoolean("tripous.test.isolatedClipboard")) {
+                super.executeCopyFactBox();
+                assertEquals(copied, Clipboard.getSystemClipboard().getString());
+            }
+        }
+        /** Checks the current command state as the Home menu opens. */
+        void checkMenu(boolean enabled, boolean checked) {
+            updateHomeMenuItems();
+            assertEquals(!enabled, mnuToggleFactBoxPane.isDisable());
+            assertEquals(!enabled, mnuCopyFactBox.isDisable());
+            assertEquals(checked, mnuToggleFactBoxPane.isSelected());
+        }
+        /** Exercises both actions while the same row remains selected. */
+        void checkInspector() {
+            checkMenu(false, false);
+            runAction(DataFormAction.Edit);
+            itemPage().setFactBoxPaneVisible(false);
+            checkMenu(true, false);
+            mnuToggleFactBoxPane.fire();
+            assertTrue(itemPage().isFactBoxPaneVisible());
+            assertTrue(mnuToggleFactBoxPane.isSelected());
+            mnuToggleFactBoxPane.fire();
+            checkMenu(true, false);
+            mnuCopyFactBox.fire();
+            assertFalse(copied.isBlank());
+            assertFalse(itemPage().isFactBoxPaneVisible());
+            runAction(DataFormAction.List);
+            checkMenu(false, false);
+        }
 
         /** Supplies deterministic answers to discard and delete prompts. */
         @Override
@@ -538,6 +578,9 @@ public class DataFormContextTest extends FxTest {
             var opening = DataFormContext.createWithDataSource(name, source).setStartAction(DataFormAction.Insert);
             onFx(() -> {
                 var created = new ListForm();
+                var events = new ArrayList<BroadcasterArgs>();
+                IBroadcasterListener listener = events::add;
+                Broadcaster.add(listener);
                 try {
                     created.setup(opening).toCompletableFuture().join();
                     var edtName = created.editor("Name");
@@ -551,9 +594,15 @@ public class DataFormContextTest extends FxTest {
                     assertTrue(calls.isEmpty());
                     assertEquals("bad", edtQty.getText());
                     assertEquals(DataFormState.Insert, created.formState());
+                    assertTrue(events.isEmpty());
                     edtQty.setText("42");
                     created.runAction(DataFormAction.Save);
                     assertEquals(List.of("Save Remote 42"), calls);
+                    assertEquals(1, events.size());
+                    var event = events.getFirst();
+                    assertSame(created, event.sender());
+                    assertEquals("DataModule.Saved", event.eventName());
+                    assertEquals(Map.of("ModuleName", definition.name(), "Id", 1L, "WasInsert", true), event.params());
                     assertFalse(edtName.isEditable());
                     created.runAction(DataFormAction.List);
                     created.accept = true;
@@ -563,6 +612,127 @@ public class DataFormContextTest extends FxTest {
                     created.runAction(DataFormAction.Delete);
                     assertEquals(List.of("Save Remote 42", "List", "Delete 1 v1", "List"), calls);
                     assertNull(created.listCurrentRow());
+                } finally {
+                    Broadcaster.remove(listener);
+                    created.closeForm();
+                }
+                return null;
+            });
+        }
+    }
+    /** Both commands are available only for an item, including with a hidden pane. */
+    @Test
+    void operatesHomeMenu(@TempDir Path directory) throws Exception {
+        prepareDatabase(directory);
+        new SqlStore(connection).execSql("insert into Customer values (1, 'Alice')");
+        var opening = DataFormContext.create(name);
+        try (var module = opening.module()) {
+            onFx(() -> {
+                var created = new ListForm();
+                try {
+                    created.setup(opening).toCompletableFuture().join();
+                    created.checkInspector();
+                } finally {
+                    created.closeForm();
+                }
+                return null;
+            });
+        }
+    }
+    /** A committed insert and update stay successful if synchronous delivery fails. */
+    @Test
+    void separatesNotificationFailures(@TempDir Path directory) throws Exception {
+        prepareDatabase(directory);
+        var opening = DataFormContext.create(name).setStartAction(DataFormAction.Insert);
+        var events = new ArrayList<BroadcasterArgs>();
+        var errors = new ArrayList<Throwable>();
+        var failure = new IllegalStateException("listener");
+        IBroadcasterListener listener = args -> {
+            events.add(args);
+            throw failure;
+        };
+        var thread = onFx(Thread::currentThread);
+        var previous = thread.getUncaughtExceptionHandler();
+        try (var module = opening.module()) {
+            onFx(() -> {
+                var created = new ListForm();
+                try {
+                    created.setup(opening).toCompletableFuture().join();
+                    thread.setUncaughtExceptionHandler((sender, error) -> errors.add(error));
+                    Broadcaster.add(listener);
+                    for (boolean insert : List.of(true, false)) {
+                        created.editor("Name").setText(insert ? "Alice" : "Bob");
+                        created.runAction(DataFormAction.Save);
+                        assertEquals(DataFormState.Edit, created.formState());
+                        assertTrue(created.listIsDirty());
+                        var event = events.getLast();
+                        assertSame(created, event.sender());
+                        assertEquals("DataModule.Saved", event.eventName());
+                        assertEquals(Map.of("ModuleName", definition.name(), "Id", module.lastCommittedId(),
+                                "WasInsert", insert), event.params());
+                    }
+                    assertEquals(2, events.size());
+                    created.runAction(DataFormAction.List);
+                    created.checkId(((Number) module.lastCommittedId()).intValue());
+                    assertEquals("Bob", created.listCurrentRow().get("Name"));
+                } finally {
+                    Broadcaster.remove(listener);
+                    created.closeForm();
+                }
+                return null;
+            });
+            onFx(() -> {
+                assertEquals(2, errors.size());
+                errors.forEach(error -> assertSame(failure, error.getCause()));
+                return null;
+            });
+        } finally {
+            thread.setUncaughtExceptionHandler(previous);
+        }
+    }
+    /** A late SELECT cannot consume a notification received after the query started. */
+    @Test
+    void preservesInvalidations(@TempDir Path directory) throws Exception {
+        prepareDatabase(directory);
+        try (var module = definition.create()) {
+            var queries = new ArrayList<CompletableFuture<Integer>>();
+            var source = (IDataModule) Proxy.newProxyInstance(IDataModule.class.getClassLoader(),
+                    new Class<?>[] { IDataModule.class }, (proxy, method, args) -> {
+                        if ("listSelectAsync".equals(method.getName())) {
+                            var pending = new CompletableFuture<Integer>();
+                            queries.add(pending);
+                            return pending;
+                        }
+                        return method.invoke(module, args);
+                    });
+            var opening = DataFormContext.createWithDataSource(name, source);
+            onFx(() -> {
+                var created = new ListForm();
+                try {
+                    var setup = created.setup(opening);
+                    queries.getFirst().complete(0);
+                    setup.toCompletableFuture().join();
+                    var params = Map.<String, Object>of("ModuleName", definition.name().toUpperCase(java.util.Locale.ROOT));
+                    Broadcaster.send("Document.Posted", this, Map.of("ModuleName", "Other"));
+                    Broadcaster.send("DataModule.Saved", this);
+                    Broadcaster.send("Other", this, params);
+                    assertFalse(created.listIsDirty());
+                    for (var event : List.of("datamodule.saved", "DOCUMENT.POSTED")) {
+                        int count = queries.size();
+                        Broadcaster.send(event, this, params);
+                        assertTrue(created.listIsDirty());
+                        assertEquals(count, queries.size());
+                        var first = created.execute(DataFormAction.List);
+                        Broadcaster.send(event, this, params);
+                        queries.getLast().complete(0);
+                        first.toCompletableFuture().join();
+                        assertTrue(created.listIsDirty());
+                        var next = created.execute(DataFormAction.List);
+                        queries.getLast().complete(0);
+                        next.toCompletableFuture().join();
+                        assertFalse(created.listIsDirty());
+                        assertEquals(count + 2, queries.size());
+                    }
                 } finally {
                     created.closeForm();
                 }

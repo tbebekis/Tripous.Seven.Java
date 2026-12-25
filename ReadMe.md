@@ -2680,6 +2680,14 @@ Use `canExecute(action)` and `execute(action)` on the JavaFX thread. A blocked
 request does nothing. An unavailable initial List, Insert or Edit fails setup.
 Override `executing()` to veto an action and `executed()` to observe success.
 
+Use Show FactBox in the Home menu to toggle the item inspector.
+Copy FactBox copies its available sections even when the pane is hidden.
+
+After a successful commit, the form sends `DataModule.Saved` with
+`ModuleName`, `Id` and `WasInsert`. Listener failures are reported separately.
+A matching `DataModule.Saved` or `Document.Posted` marks the list for
+reloading on the next List action, even during a pending query.
+
 Changing the `SelectDef` rebuilds the filter controls and marks the list dirty.
 `List` reuses clean results. `RefreshList` and the sidebar Execute button
 always query the source. Refresh restores the selected key when present,
