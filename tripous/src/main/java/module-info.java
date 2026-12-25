@@ -7,7 +7,10 @@
  */
 
 /** General-purpose classes for Tripous. */
+// The qualified export targets a downstream module compiled after core.
+@SuppressWarnings("module")
 module tripous {
     requires tools.jackson.databind;
     exports tripous;
+    exports tripous.internal to tripous.data;
 }

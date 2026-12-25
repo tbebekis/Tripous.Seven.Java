@@ -666,6 +666,9 @@ Each `ConfigDialogEntry` carries a `ConfigPropertyDef`, the displayed
 string value and optional lookup choices keyed by their stored strings.
 Use null for absent choices and an empty map for a lookup with no items.
 The application callback `applyValueFunc` stays local.
+Inside a packet, an omitted `TitleKey` displays the literal setting name.
+An explicit key requests translation even when it equals `Name`.
+Standalone descriptors retain their usual effective title key in JSON.
 
 ```java
 var packet = new ConfigDialogPacket();

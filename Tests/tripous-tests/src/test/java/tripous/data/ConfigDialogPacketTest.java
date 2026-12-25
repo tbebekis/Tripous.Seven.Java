@@ -10,6 +10,7 @@ package tripous.data;
 
 import org.junit.jupiter.api.Test;
 import tripous.Json;
+import tripous.JsonOptions;
 import tripous.UserLevel;
 
 import java.util.EnumSet;
@@ -59,6 +60,41 @@ class ConfigDialogPacketTest {
         assertNull(entries[1].choices());
         assertEquals(EnumSet.allOf(ConfigScope.class), entries[1].definition().scopes());
         assertEquals(Json.deserialize(text, Map.class), Json.deserialize(Json.serialize(packet), Map.class));
+    }
+    /** Distinguishes an implicit name from an explicit same-name key even within a larger document. */
+    @Test
+    void preservesExplicitTitleKeysOnlyInPackets() {
+        var def = new ConfigPropertyDef().setKind(ConfigValueKind.String);
+        def.setName("Currency");
+        var entry = new ConfigDialogEntry(def, "EUR", null);
+        var packet = new ConfigDialogPacket();
+        packet.scopes().put(ConfigScope.User, new ConfigDialogEntry[] {entry});
+        for (String key : new String[] {null, "", "  ", "Currency", "CurrencyTitle"}) {
+            def.setTitleKey(key);
+            boolean implicit = key == null || key.isBlank();
+            String text = Json.serialize(packet);
+            var copy = Json.deserialize(text, ConfigDialogPacket.class).scopes().get(ConfigScope.User)[0].definition();
+            assertEquals(implicit, copy.isTitleKeyEmpty());
+            assertEquals(implicit ? "Currency" : key, copy.titleKey());
+            assertEquals(implicit, def.isTitleKeyEmpty());
+            for (boolean camel : List.of(false, true)) {
+                var options = new JsonOptions();
+                options.setCamelCase(camel);
+                options.setIgnoreNullValues(false);
+                String json = Json.serialize(List.of(entry, packet, entry), options);
+                var items = Json.deserialize(json, List.class);
+                String property = camel ? "titleKey" : "TitleKey";
+                String definition = camel ? "definition" : "Definition";
+                var standalone = (Map<?, ?>) ((Map<?, ?>) items.getFirst()).get(definition);
+                assertEquals(def.titleKey(), standalone.get(property));
+                assertEquals(items.getFirst(), items.getLast());
+                var scopes = (Map<?, ?>) ((Map<?, ?>) items.get(1)).get(camel ? "scopes" : "Scopes");
+                var entries = (List<?>) scopes.values().iterator().next();
+                var nested = (Map<?, ?>) ((Map<?, ?>) entries.getFirst()).get(definition);
+                assertEquals(!implicit, nested.containsKey(property));
+                assertEquals(implicit ? null : key, nested.get(property));
+            }
+        }
     }
     /** Omits the application callback and keeps empty lookup choices distinct from missing choices. */
     @Test

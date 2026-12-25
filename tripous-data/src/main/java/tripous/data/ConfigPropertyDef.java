@@ -13,6 +13,7 @@ import tripous.JsonIgnore;
 import tripous.JsonProperty;
 import tripous.UserContext;
 import tripous.UserLevel;
+import tripous.internal.ExplicitTitleKeys;
 
 import java.util.EnumSet;
 import java.util.Objects;
@@ -20,6 +21,7 @@ import java.util.StringJoiner;
 import java.util.function.BiConsumer;
 
 /** Describes a configuration property independently of the values stored for each owner. */
+@ExplicitTitleKeys(ConfigDialogPacket.class)
 public class ConfigPropertyDef extends BaseDef {
     private String groupName;
     private UserLevel securityLevel = UserLevel.None;

@@ -73,6 +73,7 @@ public final class JsonEngine {
             }
         }
         var module = new SimpleModule();
+        module.setSerializerModifier(new TitleKeyModifier());
         module.setValueInstantiators(new DefListInstantiators());
         if (options.decimals() > 0) {
             var writer = new DecimalWriter(options.decimals());

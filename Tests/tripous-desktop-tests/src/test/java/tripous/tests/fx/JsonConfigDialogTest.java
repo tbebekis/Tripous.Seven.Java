@@ -19,6 +19,7 @@ import java.util.function.Function;
 import javafx.application.Platform;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.Label;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
@@ -27,10 +28,16 @@ import javafx.stage.Window;
 import javafx.stage.WindowEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import tripous.ILocalizer;
 import tripous.Json;
+import tripous.Texts;
 import tripous.TypeStore;
 import tripous.data.ConfigDialogChanges;
+import tripous.data.ConfigDialogEntry;
+import tripous.data.ConfigDialogPacket;
+import tripous.data.ConfigPropertyDef;
 import tripous.data.ConfigScope;
+import tripous.data.ConfigValueKind;
 import tripous.desktop.fx.ConfigDialog;
 import tripous.desktop.fx.MessageBox;
 
@@ -135,8 +142,63 @@ public class JsonConfigDialogTest extends FxTest {
             return null;
         });
     }
+    /** Returns the visible scalar label and object tab caption in the current scope. */
+    private List<String> captions() {
+        var edtCurrency = field("Currency");
+        var lblCurrency = dialog.getScene().getRoot().lookupAll(".label").stream().filter(Label.class::isInstance)
+                .map(Label.class::cast).filter(lbl -> lbl.getLabelFor() == edtCurrency).findFirst().orElseThrow();
+        var tabs = (TabPane) dialog.getScene().lookup(".tab-pane");
+        return List.of(lblCurrency.getText(), tabs.getTabs().get(1).getText());
+    }
 
     //  ● JSON settings
+    /** Shows the literal name and the translated same-name key in different scopes after JSON transfer. */
+    @Test
+    void localizesOnlyExplicitKeys() throws Exception {
+        var packet = new ConfigDialogPacket();
+        for (var scope : List.of(ConfigScope.User, ConfigScope.Company)) {
+            var currency = new ConfigPropertyDef().setKind(ConfigValueKind.String);
+            currency.setName("Currency");
+            var layout = new ConfigPropertyDef().setKind(ConfigValueKind.Object);
+            layout.setName("Layout");
+            if (scope == ConfigScope.Company) {
+                currency.setTitleKey(currency.name());
+                layout.setTitleKey(layout.name());
+            }
+            packet.scopes().put(scope, new ConfigDialogEntry[] {
+                    new ConfigDialogEntry(currency, "EUR", null), new ConfigDialogEntry(layout, "{}", null)});
+        }
+        var previous = Texts.current();
+        Texts.setCurrent(new ILocalizer() {
+            /** Resolves a setting title. */
+            @Override
+            public String getText(String key) {
+                return getText(key, key);
+            }
+            /** Supplies translations for the scalar label and object tab. */
+            @Override
+            public String getText(String key, String fallback) {
+                return "Currency".equals(key) ? "Νόμισμα" : "Layout".equals(key) ? "Διάταξη" : fallback;
+            }
+            /** Uses the same test translations in all languages. */
+            @Override
+            public String getText(String languageId, String key, String fallback) {
+                return getText(key, fallback);
+            }
+        });
+        try {
+            open(Json.serialize(packet), this::save, null);
+            assertEquals(List.of("Currency", "Layout"), onFx(this::captions));
+            select(ConfigScope.Company);
+            ready();
+            assertEquals(List.of("Νόμισμα", "Διάταξη"), onFx(this::captions));
+            accept();
+            result.get(5, TimeUnit.SECONDS);
+            assertTrue(sent.isEmpty());
+        } finally {
+            Texts.setCurrent(previous);
+        }
+    }
     /** Lookup keys keep leading zeroes and unchanged normalized objects are omitted. */
     @Test
     void savesChangedKeys() throws Exception {
