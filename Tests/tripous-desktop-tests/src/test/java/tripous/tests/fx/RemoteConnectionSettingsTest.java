@@ -110,7 +110,44 @@ public class RemoteConnectionSettingsTest extends FxTest {
         });
     }
 
+    /** Runs with isolated user settings and a working directory unrelated to the application. */
+    public static class RelativeFolder {
+        //  ● Entry point
+        /** Checks the legacy read and JSON replacement from the same relative application path. */
+        public static void main(String[] args) throws IOException {
+            Path relative = Path.of("clients", "MiniCrm");
+            SysConfig.setAppFolderPath(relative);
+            Path expected = SysConfig.configurationFolder().resolve(relative);
+            assertTrue(expected.startsWith(Path.of(args[0])));
+            Files.createDirectories(expected);
+            Files.writeString(expected.resolve("api-address.txt"), DEFAULT.toString());
+            var client = new RemoteConnectionSettings(OTHER.toString());
+            assertEquals(DEFAULT, client.load());
+            client.save(OTHER);
+            assertTrue(Files.exists(expected.resolve("connection.json")));
+            assertFalse(Files.exists(relative.resolve("connection.json")));
+            assertEquals(OTHER, client.load());
+        }
+    }
+
     //  ● Storage
+    /** Isolates platform-specific user directories without changing the test JVM's environment. */
+    @Test
+    void relativeApplicationFolder(@TempDir Path home) throws Exception {
+        var builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-Duser.home=" + home, "-cp", System.getProperty("java.class.path"),
+                RelativeFolder.class.getName(), home.toString());
+        builder.directory(Files.createDirectory(home.resolve("working")).toFile());
+        builder.environment().put("XDG_CONFIG_HOME", home.resolve("config").toString());
+        builder.environment().put("APPDATA", home.resolve("roaming").toString());
+        var process = builder.inheritIO().start();
+        try {
+            assertTrue(process.waitFor(15, TimeUnit.SECONDS));
+            assertEquals(0, process.exitValue());
+        } finally {
+            process.destroyForcibly();
+        }
+    }
     /** D-0033 rejects unsuitable addresses before creating or replacing anything. */
     @Test
     void validatesBeforeWriting() throws Exception {

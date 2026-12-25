@@ -29,18 +29,6 @@ public final class SysConfig {
         }
         return fallback;
     }
-    /** Resolves the current user's configuration directory without creating it. */
-    private static Path configurationFolder() {
-        Path home = Path.of(System.getProperty("user.home"));
-        String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
-        if (os.startsWith("windows")) {
-            return environmentFolder("APPDATA", home.resolve("AppData/Roaming"));
-        }
-        if (os.startsWith("mac") || os.startsWith("darwin")) {
-            return home.resolve("Library/Application Support");
-        }
-        return environmentFolder("XDG_CONFIG_HOME", home.resolve(".config"));
-    }
 
     //  ● Construction
     /** Prevents instantiation. */
@@ -63,6 +51,18 @@ public final class SysConfig {
     /** Sets the application name, using Tripous for null or blank input. */
     public static void setAppName(String value) {
         appName = value == null || value.isBlank() ? "Tripous" : value;
+    }
+    /** Resolves the current user's configuration directory without creating it. */
+    public static Path configurationFolder() {
+        Path home = Path.of(System.getProperty("user.home"));
+        String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
+        if (os.startsWith("windows")) {
+            return environmentFolder("APPDATA", home.resolve("AppData/Roaming"));
+        }
+        if (os.startsWith("mac") || os.startsWith("darwin")) {
+            return home.resolve("Library/Application Support");
+        }
+        return environmentFolder("XDG_CONFIG_HOME", home.resolve(".config"));
     }
     /** Returns the explicit folder or derives it from the current application name. */
     public static Path appFolderPath() {

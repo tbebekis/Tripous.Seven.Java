@@ -30,6 +30,7 @@ import javafx.stage.Window;
 import tripous.Json;
 import tripous.Strings;
 import tripous.Sys;
+import tripous.SysConfig;
 import tripous.Texts;
 
 /** Manages a desktop client's Web API address and interactive connection attempts. */
@@ -152,7 +153,11 @@ public final class RemoteConnectionSettings {
     /** Captures the application settings location and the initial prompt address. */
     public RemoteConnectionSettings(String defaultAddress) {
         this.defaultAddress = requireAddress(defaultAddress);
-        file = Sys.getAppFilePath("connection.json");
+        Path folder = SysConfig.appFolderPath();
+        if (!folder.isAbsolute()) {
+            folder = SysConfig.configurationFolder().resolve(folder);
+        }
+        file = folder.resolve("connection.json");
     }
 
     //  ● Local settings

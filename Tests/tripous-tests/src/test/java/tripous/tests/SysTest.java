@@ -118,7 +118,14 @@ class SysTest {
     void resolvesPathsAndSharesDebugMode(@TempDir Path folder) {
         assertEquals("Tripous", SysConfig.appName());
         assertEquals("SysGlobalSettings.json", Sys.sysGlobalSettingsFileName());
-        Path root = SysConfig.appFolderPath().getParent();
+        Path root = SysConfig.configurationFolder();
+        assertEquals(root.resolve("Tripous"), SysConfig.appFolderPath());
+        Path relative = Path.of("clients", "Orders");
+        SysConfig.setAppFolderPath(relative);
+        assertEquals(relative, SysConfig.appFolderPath());
+        assertEquals(relative.resolve("file.json"), Sys.getAppFilePath("file.json"));
+        assertEquals(root, SysConfig.configurationFolder());
+        SysConfig.setAppFolderPath(null);
         SysConfig.setAppName("Customers");
         assertEquals(root.resolve("Customers"), SysConfig.appFolderPath());
         SysConfig.setAppFolderPath(folder);
