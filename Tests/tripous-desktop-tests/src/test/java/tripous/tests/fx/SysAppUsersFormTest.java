@@ -9,6 +9,7 @@
 package tripous.tests.fx;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -67,6 +68,7 @@ public class SysAppUsersFormTest extends FxTest {
     /** Exposes Home items and optionally delays account writes. */
     public static class Probe extends SysAppUsersForm {
         private CompletableFuture<Void> delay;
+        private CompletableFuture<Void> pendingRefresh;
         private int writes;
         private int refreshes;
 
@@ -103,7 +105,7 @@ public class SysAppUsersFormTest extends FxTest {
         @Override
         protected CompletionStage<Void> executeRefreshList() {
             refreshes++;
-            return super.executeRefreshList();
+            return pendingRefresh == null ? super.executeRefreshList() : pendingRefresh;
         }
     }
 
@@ -139,6 +141,11 @@ public class SysAppUsersFormTest extends FxTest {
     @AfterEach
     void cleanup() throws Exception {
         onFx(() -> {
+            for (var window : List.copyOf(Window.getWindows())) {
+                if (window instanceof MessageBox || window instanceof DialogWindow) {
+                    window.hide();
+                }
+            }
             if (form != null && !form.isDisposed()) {
                 form.closeForm();
             }
@@ -189,6 +196,7 @@ public class SysAppUsersFormTest extends FxTest {
             Event.fireEvent(form.parentTabPage(), new Event(Tab.TAB_CLOSE_REQUEST_EVENT));
             assertFalse(form.isDisposed());
             assertEquals(1, form.writes);
+            assertTrue(form.isDisabled());
             return null;
         });
     }
@@ -259,6 +267,149 @@ public class SysAppUsersFormTest extends FxTest {
             assertTrue(form.canExecute(DataFormAction.Home));
             assertEquals(0, form.writes);
             assertEquals(0, form.refreshes);
+            return null;
+        });
+    }
+    /** Selects a second tab while keeping the original form alive. */
+    private void switchTab() {
+        var pager = form.parentTabControl();
+        var other = new Tab("Other");
+        pager.getTabs().add(other);
+        pager.getSelectionModel().select(other);
+        assertFalse(form.isSelectedForm());
+        assertFalse(form.isDisposed());
+    }
+    /** A standard command in progress also prevents a new Home action. */
+    @Test
+    void refreshBeforeCreation() throws Exception {
+        open(owner);
+        onFx(() -> {
+            var create = form.item("Create User");
+            form.pendingRefresh = new CompletableFuture<>();
+            var refresh = form.execute(DataFormAction.RefreshList).toCompletableFuture();
+            assertFalse(refresh.isDone());
+            create.fire();
+            assertFalse(Window.getWindows().stream().anyMatch(DialogWindow.class::isInstance));
+            form.pendingRefresh.complete(null);
+            assertTrue(refresh.isDone());
+            assertTrue(form.canExecute(DataFormAction.Home));
+            return null;
+        });
+    }
+    /** A removed tab cannot refresh even before deferred host cleanup runs. */
+    @Test
+    void removalDuringCreation() throws Exception {
+        open(owner);
+        onFx(() -> form.delay = new CompletableFuture<>());
+        submit(true, UUID.randomUUID().toString());
+        onFx(() -> {
+            form.delay.complete(null);
+            form.parentTabControl().getTabs().remove(form.parentTabPage());
+            return null;
+        });
+        onFx(() -> {
+            assertEquals(0, form.refreshes);
+            return null;
+        });
+    }
+    /** A hidden profile list must be invalidated without an immediate query. */
+    @Test
+    void switchDuringCreation() throws Exception {
+        open(owner);
+        onFx(() -> form.delay = new CompletableFuture<>());
+        submit(true, UUID.randomUUID().toString());
+        onFx(() -> {
+            assertFalse(form.listIsDirty());
+            switchTab();
+            return null;
+        });
+        form.delay.complete(null);
+        onFx(() -> {
+            assertEquals(0, form.refreshes);
+            assertTrue(form.listIsDirty());
+            form.item("Create User").fire();
+            assertFalse(Window.getWindows().stream().anyMatch(DialogWindow.class::isInstance));
+            form.setAsSelectedForm();
+            assertTrue(form.canExecute(DataFormAction.List));
+            form.execute(DataFormAction.List).toCompletableFuture().join();
+            assertFalse(form.listIsDirty());
+            return null;
+        });
+    }
+    /** A reset finishing on another tab cannot show a success message there. */
+    @Test
+    void switchDuringReset() throws Exception {
+        open(owner);
+        onFx(() -> {
+            form.execute(DataFormAction.Edit).toCompletableFuture().join();
+            form.delay = new CompletableFuture<>();
+            return null;
+        });
+        submit(false, UUID.randomUUID().toString());
+        onFx(() -> {
+            switchTab();
+            return null;
+        });
+        form.delay.complete(null);
+        onFx(() -> {
+            assertFalse(Window.getWindows().stream().anyMatch(MessageBox.class::isInstance));
+            assertFalse(form.isDisabled());
+            return null;
+        });
+    }
+    /** A failed creation on another tab cannot report an error or dirty the list. */
+    @Test
+    void switchBeforeFailure() throws Exception {
+        open(owner);
+        onFx(() -> form.delay = new CompletableFuture<>());
+        submit(true, UUID.randomUUID().toString());
+        onFx(() -> {
+            switchTab();
+            return null;
+        });
+        form.delay.completeExceptionally(new IllegalStateException("Test failure"));
+        onFx(() -> {
+            assertFalse(Window.getWindows().stream().anyMatch(MessageBox.class::isInstance));
+            assertFalse(form.listIsDirty());
+            form.setAsSelectedForm();
+            assertTrue(form.canExecute(DataFormAction.Home));
+            return null;
+        });
+    }
+    /** A failure after host shutdown cannot open an ownerless message. */
+    @Test
+    void shutdownDuringCreation() throws Exception {
+        open(owner);
+        onFx(() -> form.delay = new CompletableFuture<>());
+        submit(true, UUID.randomUUID().toString());
+        onFx(() -> {
+            host.close();
+            return null;
+        });
+        form.delay.completeExceptionally(new IllegalStateException("Test failure"));
+        onFx(() -> {
+            assertFalse(Window.getWindows().stream().anyMatch(MessageBox.class::isInstance));
+            assertEquals(0, form.refreshes);
+            return null;
+        });
+    }
+    /** A prompt accepted after a programmatic tab change must not submit a reset. */
+    @Test
+    void switchDuringPrompt() throws Exception {
+        open(owner);
+        onFx(() -> {
+            form.execute(DataFormAction.Edit).toCompletableFuture().join();
+            form.delay = new CompletableFuture<>();
+            form.item("Change Password").fire();
+            return null;
+        });
+        onFx(() -> {
+            String password = UUID.randomUUID().toString();
+            editor("New Password").setText(password);
+            editor("Confirm Password").setText(password);
+            switchTab();
+            click(true);
+            assertEquals(0, form.writes);
             return null;
         });
     }

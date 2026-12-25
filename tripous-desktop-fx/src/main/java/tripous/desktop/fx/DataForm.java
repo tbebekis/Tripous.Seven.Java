@@ -116,7 +116,7 @@ public class DataForm extends AppForm {
 
     //  ● Form helpers
     /** Preserves invalidations that arrive while a query is in flight. */
-    private void invalidateList() {
+    final void invalidateList() {
         listIsDirty = true;
         listRevision++;
     }
@@ -261,9 +261,15 @@ public class DataForm extends AppForm {
         });
     }
     /** Shares the command and tab-close guard with asynchronous Home menu operations. */
-    final CompletionStage<Void> runHomeAction(Supplier<CompletionStage<Void>> operation) {
+    protected final CompletionStage<Void> runHomeAction(Supplier<CompletionStage<Void>> operation) {
         checkFxThread();
-        return canExecute(DataFormAction.Home) ? runGuarded(false, operation) : CompletableFuture.completedStage(null);
+        if (!canExecute(DataFormAction.Home)) {
+            return CompletableFuture.completedStage(null);
+        }
+        return runGuarded(true, () -> {
+            setDisable(true);
+            return operation.get();
+        });
     }
     /** Restores command availability even when the operation fails before returning a stage. */
     private CompletionStage<Void> runGuarded(boolean lockForm, Supplier<CompletionStage<Void>> operation) {

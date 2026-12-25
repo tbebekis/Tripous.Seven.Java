@@ -9,12 +9,14 @@
 package tripous.desktop.fx;
 
 import java.sql.SQLException;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Supplier;
 
 import javafx.application.Platform;
+import javafx.scene.Node;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.MenuItem;
 import tripous.Texts;
@@ -28,9 +30,26 @@ public class SysAppUsersForm extends DataForm {
     private MenuItem mnuCreateUser;
 
     //  ● Private methods
+    /** Checks the host, selected tab and ancestor visibility after asynchronous work. */
+    private boolean isAccountFormActive() {
+        if (isDisposed() || isClosing() || getScene() == null || getScene().getWindow() == null
+                || !getScene().getWindow().isShowing()) {
+            return false;
+        }
+        var tab = parentTabPage();
+        if (tab != null && (tab.getTabPane() == null || !tab.isSelected() || tab.getContent() != this)) {
+            return false;
+        }
+        for (Node node = this; node != null; node = node.getParent()) {
+            if (!node.isVisible()) {
+                return false;
+            }
+        }
+        return true;
+    }
     /** Checks the live form and actor again when a menu item is invoked. */
     private boolean available(DataFormState state) {
-        return !isDisposed() && !isClosing() && formState() == state && canManageAccounts()
+        return isAccountFormActive() && formState() == state && canManageAccounts()
                 && (state != DataFormState.Edit || currentRow() != null);
     }
     /** Keeps the form guarded through the prompt, service call and any message. */
@@ -40,7 +59,7 @@ public class SysAppUsersForm extends DataForm {
         }
         DesktopExceptionHandler.observe(runHomeAction(() -> CompletableFuture.completedStage(null)
                 .thenCompose(ignored -> action.get()).exceptionallyComposeAsync(failure -> {
-                    if (isDisposed() || isClosing()) {
+                    if (!isAccountFormActive()) {
                         return CompletableFuture.completedStage(null);
                     }
                     var cause = failure instanceof CompletionException ? failure.getCause() : failure;
@@ -55,8 +74,13 @@ public class SysAppUsersForm extends DataForm {
                     return CompletableFuture.completedStage(null);
                 }
                 return createAccountAsync(data.userName(), data.fullName(), data.password())
-                        .thenComposeAsync(ignored -> isDisposed() || isClosing()
-                                ? CompletableFuture.completedStage(null) : executeRefreshList(), Platform::runLater);
+                        .thenComposeAsync(ignored -> {
+                            if (isAccountFormActive() && formState() == DataFormState.List) {
+                                return executeRefreshList();
+                            }
+                            invalidateList();
+                            return CompletableFuture.completedStage(null);
+                        }, Platform::runLater);
             } finally {
                 data.setPassword(null);
             }
@@ -69,13 +93,15 @@ public class SysAppUsersForm extends DataForm {
         String userName = (String) row.get("UserName");
         var context = module().userContext();
         return ChangePasswordDialog.showModal(userName, this, false).thenCompose(dialog -> {
-            if (!dialog.result() || !available(DataFormState.Edit) || currentRow() != row) {
+            if (!dialog.result() || !available(DataFormState.Edit) || currentRow() != row
+                    || !Objects.equals(id, row.get("Id"))) {
                 return CompletableFuture.completedStage(null);
             }
             return resetAccountPasswordAsync(context, id, dialog.newPassword())
-                    .thenComposeAsync(ignored -> isDisposed() || isClosing()
-                            ? CompletableFuture.completedStage(null)
-                            : MessageBox.info(Texts.L("Password changed."), this), Platform::runLater);
+                    .thenComposeAsync(ignored -> available(DataFormState.Edit) && currentRow() == row
+                            && Objects.equals(id, row.get("Id"))
+                            ? MessageBox.info(Texts.L("Password changed."), this)
+                            : CompletableFuture.completedStage(null), Platform::runLater);
         });
     }
 
