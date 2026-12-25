@@ -228,12 +228,27 @@ public class DataFormTest extends FxTest {
             assertEquals(List.of(DataFormAction.List, DataFormAction.Edit), actions);
         }
 
+        /** Simulates a pending post-save target distinct from the current list selection. */
+        void changeQuery() {
+            listTargetId = 1;
+            cboSelectList.getSelectionModel().select(1);
+        }
+        /** A failed first query cannot supply presentation metadata for a preloaded table. */
+        void checkInitialFailure() {
+            assertTrue(listIsDirty());
+            assertEquals("Title", grid.getColumns().stream()
+                    .filter(column -> "Title".equals(column.getId())).findFirst().orElseThrow().getText());
+        }
         /** Checks the grid and view after a failed reload. */
         void checkRestored() {
             assertFalse(isDisabled());
             assertTrue(listIsDirty());
             assertEquals(2, grid.getItems().size());
             assertEquals(2, getCurrentListId());
+            assertEquals(1, listTargetId);
+            assertEquals(1, cboSelectList.getSelectionModel().getSelectedIndex());
+            assertEquals("Previous", grid.getColumns().stream()
+                    .filter(column -> "Title".equals(column.getId())).findFirst().orElseThrow().getText());
             assertSame(listCurrentRow(), dataFormContext().dataSource().listTable().currentRow());
         }
         /** Checks that late results cannot reconnect a detached view. */
@@ -513,6 +528,8 @@ public class DataFormTest extends FxTest {
     /** Rebinds surviving rows on failure and ignores a late successful refresh after close. */
     @Test
     void restoresRemoteList() throws Exception {
+        definition.selectList().get(0).displayLabels().put("Title", "Previous");
+        definition.selectList().get(1).displayLabels().put("Title", "Requested");
         var failed = onFx(() -> {
             probe.useListSource = true;
             response = CompletableFuture.completedFuture(2);
@@ -520,6 +537,7 @@ public class DataFormTest extends FxTest {
             assertFalse(probe.listIsDirty());
             tblList.dataView().moveTo(1);
             assertEquals(2, probe.listCurrentRow().get("Id"));
+            probe.changeQuery();
             response = new CompletableFuture<>();
             var stage = probe.execute(DataFormAction.RefreshList);
             assertTrue(probe.isDisabled());
@@ -538,7 +556,7 @@ public class DataFormTest extends FxTest {
         retry.toCompletableFuture().join();
         var late = onFx(() -> {
             assertFalse(probe.listIsDirty());
-            assertEquals(2, probe.listCurrentRow().get("Id"));
+            assertEquals(1, probe.listCurrentRow().get("Id"));
             response = new CompletableFuture<>();
             var stage = probe.execute(DataFormAction.RefreshList);
             assertTrue(probe.closeForm());
@@ -548,6 +566,20 @@ public class DataFormTest extends FxTest {
         late.toCompletableFuture().join();
         onFx(() -> {
             probe.checkDetached();
+            return null;
+        });
+    }
+    /** Retains the source metadata when the first request fails before replacing the list. */
+    @Test
+    void rejectsFailedInitialMetadata() throws Exception {
+        definition.selectList().get(0).displayLabels().put("Title", "Failed");
+        opening.setStartAction(DataFormAction.None);
+        onFx(() -> {
+            probe.useListSource = true;
+            probe.setup(opening).toCompletableFuture().join();
+            response = CompletableFuture.failedFuture(new SQLException("First request failed"));
+            assertThrows(CompletionException.class, () -> probe.execute(DataFormAction.List).toCompletableFuture().join());
+            probe.checkInitialFailure();
             return null;
         });
     }

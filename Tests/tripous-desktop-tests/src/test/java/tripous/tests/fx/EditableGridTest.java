@@ -96,7 +96,7 @@ class EditableGridTest extends FxTest {
         node.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.TAB, reverse, false, false, false));
     }
     /** Sends the complete primary button sequence to a control in the same scene. */
-    private static void click(Node node) {
+    static void click(Node node) {
         for (var type : List.of(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED)) {
             node.fireEvent(new MouseEvent(type, 1, 1, 1, 1, MouseButton.PRIMARY, 1, false, false, false,
                     false, type == MouseEvent.MOUSE_PRESSED, false, false, false, false, true, null));

@@ -2698,8 +2698,12 @@ Changing the `SelectDef` rebuilds the filter controls and marks the list dirty.
 `List` reuses clean results. `RefreshList` and the sidebar Execute button
 always query the source. Refresh restores the selected key when present,
 falling back to the first visible row. Clearing filters leaves the current
-results in place until the next query.
+results in place until the next query. A failed query retains the previous
+column metadata and selection. A pending selection target is applied
+only after a successful load.
 
+Nonmodal forms check unposted field and detail input before discarding
+changes. Insert leaves an active draft in place.
 Save validates pending field and detail edits before committing without
 reloading the item. A successful save enters Edit. In a nonmodal form,
 cancelling a changed edit restores the item and keeps it open. Cancelling an

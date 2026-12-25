@@ -219,14 +219,22 @@ public class DataFormContextTest extends FxTest {
             assertEquals(2, grid.getItems().size());
             checkId(1);
             grid.getSelectionModel().clearAndSelect(1);
+            listTargetId = 1L;
             cboSelectList.getSelectionModel().select(2);
-            assertThrows(CompletionException.class, () -> execute(DataFormAction.List).toCompletableFuture().join());
-            assertTrue(listIsDirty());
-            checkId(3);
+            for (int attempt = 0; attempt < 2; attempt++) {
+                assertThrows(CompletionException.class, () -> runAction(DataFormAction.List));
+                assertTrue(listIsDirty());
+                assertEquals(2, cboSelectList.getSelectionModel().getSelectedIndex());
+                assertEquals("Customers", grid.getColumns().stream()
+                        .filter(column -> "Name".equals(column.getId())).findFirst().orElseThrow().getText());
+                checkId(3);
+                assertEquals(1L, listTargetId);
+            }
             cboSelectList.getSelectionModel().select(1);
-            execute(DataFormAction.List).toCompletableFuture().join();
+            runAction(DataFormAction.List);
             assertFalse(listIsDirty());
-            checkId(3);
+            checkId(1);
+            assertNull(listTargetId);
         }
     }
 
@@ -1018,8 +1026,10 @@ public class DataFormContextTest extends FxTest {
         new SqlStore(connection).execSql("insert into Customer values (1, 'Alice'), (2, 'Bob'), (3, 'Zoe')");
         definition.selectList().add("All", "select Id, Name from Customer order by Id");
         definition.selectList().add("Some", "select Id, Name from Customer where Id <> 2 order by Id")
+                .setDisplayLabels(Map.of("Name", "Customers"))
                 .addFilter("Name", "Name", DataFieldType.String);
         definition.selectList().add("Broken", "select Id, Name from MissingTable")
+                .setDisplayLabels(Map.of("Name", "Wrong label"))
                 .addFilter("Name", "Name", DataFieldType.String);
         var opening = DataFormContext.create(name);
         try (var module = opening.module()) {
@@ -1209,6 +1219,124 @@ public class DataFormContextTest extends FxTest {
                     }
                     return null;
                 });
+            }
+        }
+    }
+    /** Uses actual questions to test unposted fields and detail cells with a clean work table. */
+    private void verifyNonmodalDraft(boolean remote, String field) throws Exception {
+        try (var module = definition.create()) {
+            var source = (IDataModule) Proxy.newProxyInstance(IDataModule.class.getClassLoader(),
+                    new Class<?>[] { IDataModule.class }, (proxy, method, args) -> method.invoke(module, args));
+            var opening = DataFormContext.createWithDataSource(name, remote ? source : module)
+                    .setStartAction(DataFormAction.Edit).setRowId(1L);
+            var stage = onFx(() -> {
+                var pager = new TabPane();
+                var workspace = new AppFormPagerHandler(pager);
+                var host = new Stage();
+                host.setScene(new Scene(pager, 900, 600));
+                host.show();
+                workspace.showDataForm(opening);
+                return host;
+            });
+            var data = opening.dataForm();
+            try {
+                var edt = onFx(() -> {
+                    var top = data.itemPage().context().topTableUiInfo();
+                    stage.getScene().getRoot().applyCss();
+                    stage.getScene().getRoot().layout();
+                    if ("Lines".equals(field)) {
+                        var grid = top.detailList().getFirst().grid();
+                        grid.getSelectionModel().clearAndSelect(0);
+                        return EditableGridTest.editor(grid, 0, TextField.class);
+                    }
+                    var control = top.fieldList().stream().filter(info -> field.equals(info.fieldName()))
+                            .findFirst().orElseThrow().control();
+                    control.requestFocus();
+                    return control instanceof DatePicker picker ? picker.getEditor() : (TextField) control;
+                });
+                onFx(() -> {
+                    var owner = stage.getScene().getFocusOwner();
+                    assertSame(edt, owner instanceof DatePicker picker ? picker.getEditor() : owner, field + " before F5");
+                    edt.setText("bad");
+                    data.execute(DataFormAction.Insert).toCompletableFuture().join();
+                    assertEquals(DataFormState.Edit, data.formState());
+                    assertEquals("bad", edt.getText());
+                    assertFalse(module.hasChanges());
+                    return null;
+                });
+                for (var action : List.of(DataFormAction.List, DataFormAction.Cancel, DataFormAction.Refresh,
+                        DataFormAction.RefreshList, DataFormAction.Close)) {
+                    onFx(() -> {
+                        if (action == DataFormAction.Close) {
+                            Event.fireEvent(data.parentTabPage(), new Event(Tab.TAB_CLOSE_REQUEST_EVENT));
+                        } else if (action == DataFormAction.RefreshList && !"Lines".equals(field)) {
+                            var btn = data.getTop().lookupAll(".button").stream().filter(Button.class::isInstance)
+                                    .map(Button.class::cast).filter(button -> button.getTooltip() != null
+                                            && button.getTooltip().getText().contains("Ctrl+F5")).findFirst().orElseThrow();
+                            EditableGridTest.click(btn);
+                        } else if (action == DataFormAction.List) {
+                            stage.getScene().getFocusOwner().fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "",
+                                    KeyCode.F5, false, false, false, false));
+                        } else {
+                            data.execute(action);
+                        }
+                        return null;
+                    });
+                    onFx(() -> {
+                        answer("No");
+                        return null;
+                    });
+                    onFx(() -> {
+                        assertFalse(data.isDisposed());
+                        assertEquals(DataFormState.Edit, data.formState());
+                        assertEquals("bad", edt.getText(), field + " after " + action);
+                        assertSame(stage.getScene(), edt.getScene());
+                        var owner = stage.getScene().getFocusOwner();
+                        assertSame(edt, owner instanceof DatePicker picker ? picker.getEditor() : owner, field + " after " + action);
+                        if (!"Name".equals(field)) {
+                            assertFalse(module.hasChanges());
+                        }
+                        return null;
+                    });
+                }
+                onFx(() -> {
+                    if ("Lines".equals(field)) {
+                        edt.setText("02");
+                        data.execute(DataFormAction.Insert).toCompletableFuture().join();
+                        assertEquals(DataFormState.Edit, data.formState(), "Do not replace an active detail draft");
+                        assertEquals("02", edt.getText());
+                    }
+                    data.execute(DataFormAction.List);
+                    return null;
+                });
+                onFx(() -> {
+                    answer("Yes");
+                    return null;
+                });
+                onFx(() -> {
+                    assertEquals(DataFormState.List, data.formState());
+                    return null;
+                });
+            } finally {
+                onFx(() -> {
+                    data.closeForm();
+                    stage.close();
+                    return null;
+                });
+            }
+        }
+    }
+    /** Exercises both direct and supplied sources with incomplete nonmodal input. */
+    @Test
+    void protectsNonmodalDrafts(@TempDir Path directory) throws Exception {
+        var store = prepareDetails(directory);
+        store.execSql("alter table Customer add Qty integer");
+        store.execSql("alter table Customer add Day date");
+        definition.table().addInteger("Qty");
+        definition.table().addDate("Day");
+        for (boolean remote : List.of(false, true)) {
+            for (var field : List.of("Qty", "Day", "Lines", "Name")) {
+                verifyNonmodalDraft(remote, field);
             }
         }
     }

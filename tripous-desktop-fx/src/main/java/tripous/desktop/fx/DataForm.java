@@ -228,27 +228,30 @@ public class DataForm extends AppForm {
     private boolean hasPreparedInsert() {
         return module() != null && module().state() == DataMode.Insert;
     }
-    /** Posts input before disabling the remote form, as disabled controls skip validation. */
-    private boolean prepareEditors(DataFormAction action) {
-        if (action == DataFormAction.Save) {
-            return itemPage.applyPendingEdits();
-        }
-        if (action == DataFormAction.Insert && formState == DataFormState.Edit && itemPage.hasPendingEdits()) {
-            return itemPage.applyPendingEdits() && !hasChanges();
-        }
-        return true;
+    /** Identifies commands that may need the current editor until the discard decision. */
+    private static boolean mayDiscard(DataFormAction action) {
+        return switch (action) {
+            case List, RefreshList, Cancel, Refresh -> true;
+            default -> false;
+        };
     }
     /** Holds the guard until both the operation and its completion hook finish. */
     private CompletionStage<Void> dispatch(DataFormAction action) {
+        // Insert must not post or replace a draft, even when it parses to the existing value.
+        if (action == DataFormAction.Insert && formState == DataFormState.Edit && itemPage.hasPendingEdits()) {
+            return CompletableFuture.completedStage(null);
+        }
         actionInProgress = true;
         // A modal question already blocks input. Keep the active editor intact while it is open.
         boolean lockForm = module() == null && !(isModal() && action == DataFormAction.Cancel);
         return CompletableFuture.completedStage(null).thenCompose(ignored -> {
             updateUi();
-            if (executing(action) || isDisposed() || !prepareEditors(action)) {
+            // Post before disabling a remote form, as disabled editors skip validation.
+            if (executing(action) || isDisposed() || action == DataFormAction.Save && !itemPage.applyPendingEdits()) {
                 return CompletableFuture.<Void>completedStage(null);
             }
-            if (lockForm) {
+            boolean deferLock = lockForm && !isModal() && mayDiscard(action) && pnlItem.isVisible() && hasItemChanges();
+            if (lockForm && !deferLock) {
                 setDisable(true);
             }
             return executeCore(action).thenRunAsync(() -> {
@@ -275,6 +278,21 @@ public class DataForm extends AppForm {
     /** Connects a command button and remembers its policy for subsequent updates. */
     private void connect(ButtonBase btn, DataFormAction action) {
         commands.put(btn, action);
+        if (mayDiscard(action) || action == DataFormAction.Insert) {
+            btn.addEventFilter(MouseEvent.MOUSE_PRESSED, event -> {
+                // JavaFX normally takes focus on press, before the button action checks the draft.
+                if (event.getButton() == MouseButton.PRIMARY && btn.isFocusTraversable()
+                        && !btn.focusTraversableProperty().isBound() && itemPage != null && itemPage.isFocusWithin()
+                        && hasItemChanges()) {
+                    btn.setFocusTraversable(false);
+                    Platform.runLater(() -> {
+                        if (!btn.focusTraversableProperty().isBound()) {
+                            btn.setFocusTraversable(true);
+                        }
+                    });
+                }
+            });
+        }
         btn.setOnAction(event -> {
             if (btn == btnToggleIds) {
                 btnToggleIds.setSelected(idColumnsVisible);
@@ -331,6 +349,9 @@ public class DataForm extends AppForm {
         return answer.thenApplyAsync(yes -> {
             if (!yes || isDisposed()) {
                 return false;
+            }
+            if (module() == null && actionInProgress && !isModal()) {
+                setDisable(true);
             }
             itemPage.cancelGridEdits();
             dataFormContext().dataSource().cancel();
@@ -975,7 +996,8 @@ public class DataForm extends AppForm {
             }
         }
         var filters = filterPanelHandler.collectValues();
-        Object target = listTargetId != null ? listTargetId : getCurrentListId();
+        Object previousId = getCurrentListId();
+        Object target = listTargetId != null ? listTargetId : previousId;
         long revision = listRevision;
         var previous = boundSelect;
         unbindListGrid();
@@ -985,13 +1007,18 @@ public class DataForm extends AppForm {
                     if (isDisposed()) {
                         return;
                     }
-                    bindListGrid(failure != null && previous != null ? previous : select);
-                    goToListId(target);
-                    if (failure == null) {
-                        listTargetId = null;
-                        listIsDirty = revision != listRevision || select != cboSelectList.getValue();
-                        uiLog("List SELECT - Rows: " + count, select.sqlText());
+                    if (failure != null) {
+                        // The pending target belongs to the next successful query.
+                        invalidateList();
+                        bindListGrid(previous);
+                        goToListId(previousId);
+                        return;
                     }
+                    bindListGrid(select);
+                    goToListId(target);
+                    listTargetId = null;
+                    listIsDirty = revision != listRevision || select != cboSelectList.getValue();
+                    uiLog("List SELECT - Rows: " + count, select.sqlText());
                 }, DataForm::onUiThread).thenAccept(count -> { });
     }
     /** Binds the current list with the metadata of the query that produced it. */
