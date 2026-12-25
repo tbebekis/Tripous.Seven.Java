@@ -2659,6 +2659,11 @@ security level are captured when the command is created. The host supplies
 the action. The read-only setting controls presentation. Module permissions
 still apply to data operations.
 
+Pass a registered system module to the matching desktop registration, for
+example `SystemFormDefs.registerLanguages(SystemDefs.registerLanguagesModule("Main"))`.
+The form inherits the module title key and security level. The language
+code is editable only during insertion.
+
 ### Data form context
 
 Use `DataFormContext.create(name)` to initialize a local module, or pass

@@ -34,6 +34,7 @@ public class FormDef extends BaseDef {
 
     static {
         TypeStore.register(DataForm.class);
+        TypeStore.register(SysLanguagesForm.class);
         TypeStore.register(ItemPage.class);
         TypeStore.register(ReferenceContextMenu.class);
         TypeStore.register(ItemInfoFactBoxControl.class);
