@@ -2664,6 +2664,11 @@ example `SystemFormDefs.registerLanguages(SystemDefs.registerLanguagesModule("Ma
 The form inherits the module title key and security level. The language
 code is editable only during insertion.
 
+`SystemFormDefs.registerAppUsers()` registers `SysAppUsersForm` for profile
+editing. Active Admin and God users on a local module can use the Home
+menu to create a standard user from the list or reset the open profile's
+password while editing. Ordinary Insert and Delete commands are unavailable.
+
 ### Data form context
 
 Use `DataFormContext.create(name)` to initialize a local module, or pass

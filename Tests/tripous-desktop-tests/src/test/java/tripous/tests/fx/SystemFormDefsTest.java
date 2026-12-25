@@ -38,6 +38,7 @@ import tripous.desktop.fx.DataFormState;
 import tripous.desktop.fx.DesktopNote;
 import tripous.desktop.fx.DesktopRegistry;
 import tripous.desktop.fx.FormDef;
+import tripous.desktop.fx.SysAppUsersForm;
 import tripous.desktop.fx.SysLanguagesForm;
 import tripous.desktop.fx.SystemFormDefs;
 
@@ -136,6 +137,7 @@ class SystemFormDefsTest extends FxTest {
         module.setSecurityLevel(UserLevel.Service);
         assertThrows(NullPointerException.class, () -> SystemFormDefs.registerLanguages(null));
         checkForm(SystemFormDefs.registerSysLog(module), "SysLog", "System", true, DataForm.class);
+        checkForm(SystemFormDefs.registerAppUsers(module), "SysAppUsers", "System", false, SysAppUsersForm.class);
         checkForm(SystemFormDefs.registerLanguages(module), "SysLang", "System", false, SysLanguagesForm.class);
         checkForm(SystemFormDefs.registerCompany(module), "SysCompany", "System", false, DataForm.class);
         checkForm(SystemFormDefs.registerSysConfig(module), "SysConfig", "Setup", true, DataForm.class);

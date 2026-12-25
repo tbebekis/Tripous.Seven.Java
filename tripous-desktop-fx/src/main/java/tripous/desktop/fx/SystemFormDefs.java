@@ -33,6 +33,10 @@ public final class SystemFormDefs {
     public static FormDef registerSysLog(ModuleDef module) {
         return registerTable(module, "SysLog", "System", true, DataForm.class);
     }
+    /** Registers the application user profile editor. */
+    public static FormDef registerAppUsers(ModuleDef module) {
+        return registerTable(module, "SysAppUsers", "System", false, SysAppUsersForm.class);
+    }
     /** Registers the language editor. */
     public static FormDef registerLanguages(ModuleDef module) {
         return registerTable(module, "SysLang", "System", false, SysLanguagesForm.class);

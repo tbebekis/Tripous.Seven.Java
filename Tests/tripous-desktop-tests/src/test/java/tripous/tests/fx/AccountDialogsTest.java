@@ -38,13 +38,13 @@ public class AccountDialogsTest extends FxTest {
                 .map(DialogWindow.class::cast).findFirst().orElseThrow();
     }
     /** Finds an editor by its accessible caption. */
-    private static TextField editor(String caption) {
+    static TextField editor(String caption) {
         return dialog().getScene().getRoot().lookupAll(".label").stream().map(Label.class::cast)
                 .filter(label -> caption.equals(label.getText())).map(Label::getLabelFor)
                 .map(TextField.class::cast).findFirst().orElseThrow();
     }
     /** Fires the default or cancel button. */
-    private static void click(boolean accept) {
+    static void click(boolean accept) {
         dialog().getScene().getRoot().lookupAll(".button").stream().map(Button.class::cast)
                 .filter(button -> accept ? button.isDefaultButton() : button.isCancelButton())
                 .findFirst().orElseThrow().fire();

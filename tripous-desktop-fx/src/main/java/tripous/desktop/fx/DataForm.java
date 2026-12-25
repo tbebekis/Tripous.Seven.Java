@@ -17,6 +17,7 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import javafx.application.Platform;
 import javafx.geometry.Insets;
@@ -241,11 +242,9 @@ public class DataForm extends AppForm {
         if (action == DataFormAction.Insert && formState == DataFormState.Edit && itemPage.hasPendingEdits()) {
             return CompletableFuture.completedStage(null);
         }
-        actionInProgress = true;
         // A modal question already blocks input. Keep the active editor intact while it is open.
         boolean lockForm = module() == null && !(isModal() && action == DataFormAction.Cancel);
-        return CompletableFuture.completedStage(null).thenCompose(ignored -> {
-            updateUi();
+        return runGuarded(lockForm, () -> {
             // Post before disabling a remote form, as disabled editors skip validation.
             if (executing(action) || isDisposed() || action == DataFormAction.Save && !itemPage.applyPendingEdits()) {
                 return CompletableFuture.<Void>completedStage(null);
@@ -259,6 +258,19 @@ public class DataForm extends AppForm {
                     executed(action);
                 }
             }, DataForm::onUiThread);
+        });
+    }
+    /** Shares the command and tab-close guard with asynchronous Home menu operations. */
+    final CompletionStage<Void> runHomeAction(Supplier<CompletionStage<Void>> operation) {
+        checkFxThread();
+        return canExecute(DataFormAction.Home) ? runGuarded(false, operation) : CompletableFuture.completedStage(null);
+    }
+    /** Restores command availability even when the operation fails before returning a stage. */
+    private CompletionStage<Void> runGuarded(boolean lockForm, Supplier<CompletionStage<Void>> operation) {
+        actionInProgress = true;
+        return CompletableFuture.completedStage(null).thenCompose(ignored -> {
+            updateUi();
+            return operation.get();
         }).whenCompleteAsync((ignored, failure) -> {
             actionInProgress = false;
             if (lockForm) {
