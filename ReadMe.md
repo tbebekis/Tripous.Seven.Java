@@ -643,6 +643,18 @@ from `processBroadcasterMessage(args)`. Local subscribers registered with
 `addMessageListener()` receive the forwarding listener and the original
 arguments.
 
+## Local configuration dialog
+
+Use `ConfigDialog.showModal(context, caller)` for a signed-in user or
+`ConfigDialog.showApplicationSettings(caller)` for an application without
+accounts. Register custom JavaFX nodes implementing `IConfigEditor` in
+`TypeStore`. Their `saveValue()` must return the current representation
+without side effects because the dialog also uses it to detect changes.
+
+Switching scope prompts before discarding drafts. OK saves all editable
+values of the current scope through `Config`, one transaction per property.
+Database work and configuration callbacks run off the JavaFX thread.
+
 ## Exchanging configuration dialog settings
 
 `ConfigDialogPacket.scopes()` groups editable settings by `ConfigScope`.
