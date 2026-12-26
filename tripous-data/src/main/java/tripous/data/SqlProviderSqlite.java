@@ -357,6 +357,10 @@ public final class SqlProviderSqlite extends SqlProvider {
                 return LocalDate.parse(text);
             }
             if (type == LocalDateTime.class) {
+                // SQLite uses DATETIME for both @DATE and @DATE_TIME.
+                if (text.length() == 10) {
+                    return LocalDate.parse(text).atStartOfDay();
+                }
                 return LocalDateTime.parse(text.replace(' ', 'T'));
             }
         }

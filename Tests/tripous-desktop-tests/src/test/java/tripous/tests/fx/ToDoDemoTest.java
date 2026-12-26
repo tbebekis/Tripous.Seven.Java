@@ -10,11 +10,13 @@ package tripous.tests.fx;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.concurrent.TimeUnit;
 
 import javafx.application.Platform;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.DatePicker;
 import javafx.scene.control.SplitPane;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
@@ -107,6 +109,7 @@ class ToDoDemoTest {
                 switch (field.fieldName()) {
                     case "Title" -> ((TextField) field.control()).setText("First task");
                     case "Description" -> ((TextArea) field.control()).setText("Line one\nLine two");
+                    case "DueDate" -> ((DatePicker) field.control()).setValue(LocalDate.of(2026, 12, 17));
                     case "TodoStatusId" -> assertInstanceOf(ComboBox.class, field.control());
                 }
             }
@@ -114,6 +117,7 @@ class ToDoDemoTest {
             assertFalse(form.module().hasChanges());
             assertEquals(form.currentRow().get("CreatedAt"), form.currentRow().get("UpdatedAt"));
             form.execute(DataFormAction.List).toCompletableFuture().join();
+            assertEquals(LocalDate.of(2026, 12, 17).atStartOfDay(), form.listCurrentRow().get("DueDate"));
         }
         /** Exercises completion, reopening and the protection of referenced status rows. */
         private static void checkData() throws Exception {
@@ -125,6 +129,7 @@ class ToDoDemoTest {
                 assertTrue(module.edit(id));
                 var row = module.currentRow();
                 assertEquals("First task", row.get("Title"));
+                assertEquals(LocalDate.of(2026, 12, 17), row.get("DueDate"));
                 assertEquals("Line one\nLine two", row.get("Description"));
                 assertEquals(1, row.get("Priority"));
                 assertEquals(1, row.get("TodoStatusId"));

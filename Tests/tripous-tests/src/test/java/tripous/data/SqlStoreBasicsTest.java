@@ -10,10 +10,12 @@ package tripous.data;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tripous.TripousRuntimeException;
 
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -64,6 +66,23 @@ class SqlStoreBasicsTest {
         assertFalse(store.tableExists(name));
         store.execSql("create table " + table + " (id integer)");
         assertTrue(store.tableExists(name));
+    }
+    /** SQLite stores both calendar dates and timestamps in DATETIME columns. */
+    @Test
+    void reloadsDateOnlyValuesIntoDateTimeColumns(@TempDir Path folder) throws SQLException {
+        info.setConnectionString("Database=" + folder.resolve("dates.db"));
+        store.execSql("create table Tasks (Id integer primary key, DueDate datetime)");
+        String sql = "select DueDate from Tasks order by Id";
+        var tbl = store.select(sql);
+        assertEquals(LocalDateTime.class, tbl.findColumn("DueDate").type());
+        store.execSql("insert into Tasks values (1, '2026-12-17'), (2, '2026-12-18 15:30:45'), (3, null)");
+        assertEquals(3, store.selectTo(tbl, sql));
+        assertEquals(LocalDateTime.of(2026, 12, 17, 0, 0), tbl.rows().get(0).get("DueDate"));
+        assertEquals(LocalDateTime.of(2026, 12, 18, 15, 30, 45), tbl.rows().get(1).get("DueDate"));
+        assertTrue(tbl.rows().get(2).isNull("DueDate"));
+        store.execSql("insert into Tasks values (4, '2026-02-30')");
+        var failure = assertThrows(TripousRuntimeException.class, () -> store.selectTo(tbl, sql));
+        assertInstanceOf(IllegalArgumentException.class, failure.getCause());
     }
     /** The returned SQLite timestamp is UTC with one-second resolution. */
     @Test
