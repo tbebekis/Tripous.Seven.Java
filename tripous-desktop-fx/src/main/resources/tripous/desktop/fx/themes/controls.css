@@ -22,6 +22,7 @@
 .app-form, .modal-dialog, .dialog-pane { -fx-background-color: -tp-form; }
 .tool-bar, .tab-pane > .tab-header-area > .tab-header-background,
 .titled-pane > .title { -fx-background-color: -tp-surface; }
+.tool-bar .tripous-tool-button { -fx-hover-base: -tp-hover; }
 .tab-pane > .tab-header-area .tab { -fx-background-color: -tp-surface; }
 .tab-pane > .tab-header-area .tab:hover { -fx-background-color: -tp-hover; }
 .tab-pane > .tab-header-area .tab:selected {

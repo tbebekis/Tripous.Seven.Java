@@ -20,6 +20,7 @@ import javafx.beans.value.ChangeListener;
 import javafx.collections.ObservableList;
 import javafx.event.ActionEvent;
 import javafx.event.EventHandler;
+import javafx.geometry.Dimension2D;
 import javafx.geometry.Side;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
@@ -39,17 +40,20 @@ import tripous.CommandDef;
 
 /** Builds and arranges controls in a native JavaFX toolbar on the application thread. */
 public class ToolBar {
+    private static final Dimension2D iconSize = new Dimension2D(24, 24);
+    private static final String stylesheet = ToolBar.class.getResource("themes/toolbar.css").toExternalForm();
     private javafx.scene.control.ToolBar panel;
     private final EventHandler<MouseEvent> trackTooltip = this::trackDisabledButton;
     private final InvalidationListener resetTooltip = property -> clearTooltip();
     private ButtonBase hoveredButton;
     private Tooltip activeTooltip;
 
-    //  ● Disabled button tooltips
-    /** Tracks the native toolbar without changing the controls or their mouse handling. */
+    //  ● Panel attachment
+    /** Applies toolbar styling and tracks disabled buttons on the current panel. */
     private void attachPanel(javafx.scene.control.ToolBar value) {
         panel = value;
         if (panel != null) {
+            panel.getStylesheets().add(stylesheet);
             panel.addEventFilter(MouseEvent.MOUSE_MOVED, trackTooltip);
             panel.addEventFilter(MouseEvent.MOUSE_EXITED, trackTooltip);
         }
@@ -58,10 +62,13 @@ public class ToolBar {
     private void detachPanel() {
         clearTooltip();
         if (panel != null) {
+            panel.getStylesheets().remove(stylesheet);
             panel.removeEventFilter(MouseEvent.MOUSE_MOVED, trackTooltip);
             panel.removeEventFilter(MouseEvent.MOUSE_EXITED, trackTooltip);
         }
     }
+
+    //  ● Disabled button tooltips
     /** JavaFX picks the containing layout instead of a disabled button. */
     private void trackDisabledButton(MouseEvent event) {
         if (event.getEventType() != MouseEvent.MOUSE_MOVED) {
@@ -144,7 +151,10 @@ public class ToolBar {
     //  ● Customization
     /** Uses the tooltip as the accessible name and as a caption when the icon is missing. */
     protected void setupButton(ButtonBase btn, String imageFileName, String toolTipText) {
-        btn.setGraphic(JavaFxAssets.findImage16(imageFileName));
+        if (!btn.getStyleClass().contains("tripous-tool-button")) {
+            btn.getStyleClass().add("tripous-tool-button");
+        }
+        btn.setGraphic(JavaFxAssets.findImage(imageFileName, iconSize));
         if (toolTipText != null && !toolTipText.isBlank()) {
             if (btn.getGraphic() == null) {
                 btn.setText(toolTipText);

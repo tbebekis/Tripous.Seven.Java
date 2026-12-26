@@ -1,0 +1,26 @@
+/* Tripous.Seven | Copyright (c) 2026 Theodoros Bebekis | SPDX-License-Identifier: MIT */
+
+.tool-bar {
+    -fx-spacing: 0;
+    -fx-padding: 2;
+}
+
+/* Leave room for captions when a command has no icon. */
+.tool-bar .tripous-tool-button {
+    -fx-min-width: 32;
+    -fx-pref-height: 32;
+    -fx-padding: 1;
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-background-radius: 4;
+}
+
+.tool-bar .tripous-tool-button:hover,
+.tool-bar .tripous-tool-button:focused {
+    -fx-background-color: -fx-hover-base;
+}
+
+.tool-bar .tripous-tool-button:armed,
+.tool-bar .tripous-tool-button:selected {
+    -fx-background-color: -fx-accent;
+}

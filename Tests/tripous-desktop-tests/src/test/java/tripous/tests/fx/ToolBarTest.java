@@ -23,9 +23,11 @@ import javafx.scene.control.ContextMenu;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.Tooltip;
+import javafx.scene.image.ImageView;
 import javafx.scene.input.ContextMenuEvent;
 import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
+import javafx.scene.paint.Color;
 import javafx.stage.Stage;
 import javafx.util.Duration;
 import org.junit.jupiter.api.Test;
@@ -36,6 +38,45 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Exercises toolbar controls and dispatch with the JavaFX toolkit. */
 class ToolBarTest extends FxTest {
+    //  ● Appearance
+    /** Covers late additions, selection, text fallback and replacement of a native panel. */
+    @Test
+    void stylesToolbarButtons() throws Exception {
+        onFx(() -> {
+            var bar = new ToolBar();
+            var panel = bar.panel();
+            var scene = new Scene(panel, 600, 36);
+            var btnOpen = bar.addButton("folder.png", "Open");
+            var btnToggle = bar.addToggleButton("folder.png", "Pin");
+            var btnMenu = bar.addDropDownButton("folder.png", "Options");
+            var btnText = bar.addButton(null, "Missing image caption");
+            scene.getRoot().applyCss();
+            panel.layout();
+            for (var btn : List.of(btnOpen, btnToggle, btnMenu)) {
+                assertEquals(32, btn.getWidth());
+                assertEquals(32, btn.getHeight());
+                var icon = assertInstanceOf(ImageView.class, btn.getGraphic());
+                assertEquals(24, icon.getFitWidth());
+                assertEquals(24, icon.getFitHeight());
+                assertEquals(Color.TRANSPARENT, btn.getBackground().getFills().getFirst().getFill());
+            }
+            assertTrue(btnText.getWidth() > 32);
+            btnToggle.setSelected(true);
+            panel.applyCss();
+            assertNotEquals(Color.TRANSPARENT, btnToggle.getBackground().getFills().getFirst().getFill());
+
+            var next = new javafx.scene.control.ToolBar();
+            bar.setPanel(next);
+            assertTrue(panel.getStylesheets().isEmpty());
+            scene.setRoot(next);
+            var btnNew = bar.addButton("folder.png");
+            next.applyCss();
+            next.layout();
+            assertEquals(32, btnNew.getWidth());
+            return null;
+        });
+    }
+
     //  ● Disabled tooltips
     /** Reproduces JavaFX picking the button's parent without moving the user's pointer. */
     private static void hover(ButtonBase btn) {

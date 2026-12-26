@@ -135,18 +135,20 @@ class JavaFxAssetsTest extends FxTest {
             return null;
         });
     }
-    /** Shares decoded icons while keeping independent nodes for the scene graph. */
+    /** Uses a larger toolbar source while tree nodes retain shared small icons. */
     @Test
     void usesApplicationIconsInControls() throws Exception {
         onFx(() -> {
             var btn = new ToolBar().addButton("choice.png", "Choice");
             var icon = (ImageView) btn.getGraphic();
             var leaf = (ImageView) Ui.createLeafNode("Choice", 1, "choice.png").getGraphic();
-            assertSource("accept.png", icon);
-            assertEquals(16, icon.getFitWidth());
+            assertSource("error.png", icon);
+            assertSource("accept.png", leaf);
+            assertEquals(24, icon.getFitWidth());
             assertEquals(16, leaf.getFitHeight());
             assertNotSame(icon, leaf);
-            assertSame(icon.getImage(), leaf.getImage());
+            assertNotSame(icon.getImage(), leaf.getImage());
+            assertSame(JavaFxAssets.findImage16("choice.png").getImage(), leaf.getImage());
             return null;
         });
     }
