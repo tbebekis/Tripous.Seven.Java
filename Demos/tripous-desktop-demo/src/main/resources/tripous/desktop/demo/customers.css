@@ -13,7 +13,6 @@
 .customer-demo .button { -fx-padding: 6 12; }
 .customer-demo .table-row-cell { -fx-cell-size: 30; }
 .customer-demo .table-cell { -fx-padding: 3 8; }
-.customer-demo .table-row-cell:empty .table-cell { -fx-border-color: transparent; }
 .customer-demo .column-header { -fx-pref-height: 31; }
 .customer-demo .list-cell { -fx-padding: 6 9; }
 .customer-demo .check-box { -fx-padding: 3 0; }

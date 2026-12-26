@@ -25,6 +25,13 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.MenuItem;
+import javafx.scene.control.TableColumn;
+import javafx.scene.control.TableView;
+import javafx.scene.control.TreeItem;
+import javafx.scene.control.TreeTableColumn;
+import javafx.scene.control.TreeTableView;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.VBox;
 import javafx.scene.layout.StackPane;
 import javafx.scene.paint.Color;
 import javafx.stage.Stage;
@@ -103,7 +110,48 @@ class ThemesTest extends FxTest {
         });
     }
 
+    /** Samples the bottom and right edges of a blank field and the unused row beneath it. */
+    private static void checkGridLines(Region grid, String rowStyle, String cellStyle) {
+        var pixels = grid.snapshot(null, null).getPixelReader();
+        var cell = grid.lookup(rowStyle + ":filled > " + cellStyle);
+        assertNotNull(cell);
+        var bounds = grid.sceneToLocal(cell.localToScene(cell.getBoundsInLocal()));
+        int x = (int) bounds.getMaxX() - 1;
+        int y = (int) bounds.getMaxY() - 1;
+        int height = (int) bounds.getHeight();
+        var background = pixels.getColor(x - 5, y + 5);
+        assertNotEquals(background, pixels.getColor(x, y - 5));
+        assertNotEquals(background, pixels.getColor(x - 5, y));
+        assertEquals(background, pixels.getColor(x, y + 5));
+        assertEquals(background, pixels.getColor(x - 5, y + height));
+    }
+
     //  ● Appearance
+    /** Real rows keep borders even for null values. Unused rows blend into the grid. */
+    @Test
+    void gridLinesEndAtLastRecord() throws Exception {
+        onFx(() -> {
+            Ui.setSupportedThemes(Ui.standardThemes());
+            var grid = new TableView<String>();
+            grid.getColumns().add(new TableColumn<>("Blank"));
+            grid.getItems().add("Record");
+            var tree = new TreeTableView<>(new TreeItem<>("Record"));
+            tree.getColumns().add(new TreeTableColumn<>("Blank"));
+            var stage = new Stage();
+            stage.setScene(new Scene(new VBox(grid, tree), 280, 320));
+            stage.show();
+            try {
+                for (String theme : Ui.standardThemes()) {
+                    Ui.applyTheme(theme);
+                    checkGridLines(grid, ".table-row-cell", ".table-cell");
+                    checkGridLines(tree, ".tree-table-row-cell", ".tree-table-cell");
+                }
+            } finally {
+                stage.close();
+            }
+            return null;
+        });
+    }
     /** Normalization uses the enabled names and the selector order follows the desktop contract. */
     @Test
     void resolvesSupportedNames() {

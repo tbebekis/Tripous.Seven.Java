@@ -97,6 +97,10 @@
     -fx-text-fill: -tp-text;
     -fx-border-color: transparent -tp-grid-line -tp-grid-line transparent;
 }
+/* A blank field still belongs to a record. Hide borders only on unused rows. */
+.table-row-cell:empty > .table-cell, .tree-table-row-cell:empty > .tree-table-cell {
+    -fx-border-color: transparent;
+}
 .table-row-cell:filled:hover, .tree-table-row-cell:filled:hover,
 .list-cell:filled:hover, .tree-cell:filled:hover {
     -fx-background-color: -tp-hover;
