@@ -1,0 +1,11 @@
+<component name="ProjectRunConfigurationManager">
+    <configuration default="false" name="Hello Tripous" type="Application" factoryName="Application">
+        <option name="MAIN_CLASS_NAME" value="hellotripous.Program" />
+        <module name="hello-tripous" />
+        <option name="VM_PARAMETERS" value="--enable-native-access=javafx.graphics" />
+        <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
+        <method v="2">
+            <option name="Make" enabled="true" />
+        </method>
+    </configuration>
+</component>
