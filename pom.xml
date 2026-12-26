@@ -15,6 +15,7 @@
         <module>tripous-data-logging</module>
         <module>tripous-desktop-fx</module>
         <module>Desktop Demos/01-hello-tripous</module>
+        <module>Desktop Demos/02-notes</module>
         <module>Demos/tripous-desktop-demo</module>
         <module>Tests/tripous-tests</module>
     </modules>

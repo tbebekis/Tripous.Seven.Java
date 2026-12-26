@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.layout.VBox?>
+
+<VBox xmlns:fx="http://javafx.com/fxml/1" prefWidth="960" prefHeight="640"
+      alignment="TOP_CENTER" spacing="16" style="-fx-padding: 48 24 24 24;">
+    <Label text="Notes" style="-fx-font-size: 2em; -fx-font-weight: bold;"/>
+    <Label text="Starting…" style="-fx-font-size: 1.2em;"/>
+</VBox>

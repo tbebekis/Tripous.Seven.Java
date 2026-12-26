@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+
+<BorderPane xmlns:fx="http://javafx.com/fxml/1" prefWidth="960" prefHeight="640">
+    <top>
+        <VBox>
+            <MenuBar fx:id="MainMenu">
+                <Menu text="_File">
+                    <MenuItem fx:id="mnuNotes" text="_Notes"/>
+                    <MenuItem fx:id="mnuAppFolder" text="_Application Folder"/>
+                    <MenuItem fx:id="mnuToggleLog" text="_Toggle Log"/>
+                    <MenuItem fx:id="mnuClearLog" text="_Clear Log"/>
+                    <SeparatorMenuItem/>
+                    <MenuItem fx:id="mnuExit" text="E_xit"/>
+                </Menu>
+            </MenuBar>
+            <HBox alignment="CENTER_LEFT" spacing="4" style="-fx-padding: 0 4 0 0;">
+                <ToolBar fx:id="pnlToolBar" HBox.hgrow="ALWAYS"/>
+                <ComboBox fx:id="cboTheme" minWidth="110"/>
+            </HBox>
+        </VBox>
+    </top>
+    <center>
+        <SplitPane fx:id="pnlBody" dividerPositions="0.23">
+            <TabPane fx:id="pagerSideBar" prefWidth="220" SplitPane.resizableWithParent="false"/>
+            <SplitPane fx:id="pnlRight" orientation="VERTICAL" dividerPositions="0.83">
+                <TabPane fx:id="pagerContent"/>
+                <TextArea fx:id="edtLog" wrapText="true" prefHeight="90" SplitPane.resizableWithParent="false"/>
+            </SplitPane>
+        </SplitPane>
+    </center>
+    <bottom>
+        <HBox fx:id="StatusBar" prefHeight="28" alignment="CENTER_LEFT" style="-fx-padding: 0 5;">
+            <Label fx:id="lblStatus" maxWidth="Infinity" HBox.hgrow="ALWAYS"/>
+            <Separator orientation="VERTICAL"/>
+            <Label fx:id="lblDetails" text="Notes v1.0" prefWidth="150" alignment="CENTER"/>
+        </HBox>
+    </bottom>
+</BorderPane>
