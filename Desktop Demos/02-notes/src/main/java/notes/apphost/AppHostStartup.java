@@ -63,7 +63,7 @@ final class AppHostStartup {
             var info = Db.getDefaultConnectionInfo();
             var provider = info.getSqlProvider();
             if (!provider.databaseExists(info) && provider.canCreateDatabases() && provider.createDatabase(info)) {
-                return "An empty SQLite database has been created.\n\n" + provider.getDatabaseName(info);
+                return "An empty database has been created.\n\n" + provider.getDatabaseName(info);
             }
             return null;
         } catch (SQLException failure) {

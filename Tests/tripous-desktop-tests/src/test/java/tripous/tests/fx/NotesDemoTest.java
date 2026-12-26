@@ -207,7 +207,7 @@ class NotesDemoTest {
                     boolean first = args[1].equals("first");
                     if (first) {
                         notice("default SQLite connection");
-                        notice("empty SQLite database");
+                        notice("An empty database has been created.");
                     }
                     workspace(first);
                 }
