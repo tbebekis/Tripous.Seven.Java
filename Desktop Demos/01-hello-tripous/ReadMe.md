@@ -20,7 +20,7 @@ mvn -pl :hello-tripous javafx:run
 
 ## Code tour
 
-- `Program` launches `App`, which installs the desktop exception handler and registers the primary stage as the owner of Tripous dialogs.
+- `Program` launches `App`, which installs the desktop exception handler and creates a `MainWindow` that extends `Stage`. It registers this window as the owner of Tripous dialogs and leaves the JavaFX primary stage unused.
 - `MainWindow.fxml` defines the layout. `MainWindow` supplies itself as the controller before loading the file. Once the loader has populated the fields marked with `@FXML`, the Java code connects the menu and toolbar to the same actions.
 - `AppSettings` loads and saves the theme with Tripous JSON. The selector starts listening after the initial theme has been applied.
 - `AboutDialog` extends `DialogWindow` and loads `AboutDialog.fxml`. The Close button sets the modal result to `Ok`.

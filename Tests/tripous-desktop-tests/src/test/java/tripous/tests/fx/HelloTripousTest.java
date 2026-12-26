@@ -13,6 +13,7 @@ import java.nio.file.Path;
 
 import hellotripous.AboutDialog;
 import hellotripous.App;
+import hellotripous.MainWindow;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
@@ -39,7 +40,7 @@ class HelloTripousTest extends FxTest {
     private final Path previous = SysConfig.appFolderPath();
     private final String appName = SysConfig.appName();
     private final App app = new App();
-    private Stage window;
+    private MainWindow window;
     @TempDir Path folder;
 
     //  ● Controls
@@ -60,6 +61,14 @@ class HelloTripousTest extends FxTest {
         return Window.getWindows().stream().filter(type::isInstance).map(type::cast)
                 .filter(stage -> stage.getOwner() == window).findFirst().orElseThrow();
     }
+    /** Verifies that the demo displays its own stage and leaves the supplied one hidden. */
+    private void openWindow() throws Exception {
+        var primaryStage = new Stage();
+        app.start(primaryStage);
+        window = assertInstanceOf(MainWindow.class, Ui.mainWindow());
+        assertTrue(window.isShowing());
+        assertFalse(primaryStage.isShowing());
+    }
 
     //  ● Lifecycle
     /** Opens the actual demo with a fresh folder. */
@@ -67,8 +76,7 @@ class HelloTripousTest extends FxTest {
     void start() throws Exception {
         SysConfig.setAppFolderPath(folder);
         onFx(() -> {
-            window = new Stage();
-            app.start(window);
+            openWindow();
             return null;
         });
     }
@@ -98,14 +106,12 @@ class HelloTripousTest extends FxTest {
             assertTrue(Files.readString(file).contains("Light"));
             window.close();
             app.stop();
-            window = new Stage();
-            app.start(window);
+            openWindow();
             assertEquals("Light", theme().getValue());
             window.close();
             app.stop();
             Files.writeString(file, "{");
-            window = new Stage();
-            app.start(window);
+            openWindow();
             assertEquals("Dark", theme().getValue());
             assertEquals("{", Files.readString(file));
             return null;

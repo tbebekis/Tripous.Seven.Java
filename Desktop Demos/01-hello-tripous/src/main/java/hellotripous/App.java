@@ -25,9 +25,9 @@ public class App extends Application {
     public void start(Stage primaryStage) throws IOException {
         SysConfig.setAppName("HelloTripous");
         DesktopExceptionHandler.initialize();
-        new MainWindow(primaryStage);
-        Ui.setMainWindow(primaryStage);
-        primaryStage.show();
+        var window = new MainWindow();
+        Ui.setMainWindow(window);
+        window.show();
     }
     /** Releases the global callbacks and window reference. */
     @Override

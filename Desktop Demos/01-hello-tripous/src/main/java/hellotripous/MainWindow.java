@@ -26,9 +26,8 @@ import tripous.desktop.fx.MessageBox;
 import tripous.desktop.fx.ToolBar;
 import tripous.desktop.fx.Ui;
 
-/** Controls the primary stage and shares commands between the menu and toolbar. */
-public class MainWindow {
-    private final Stage window;
+/** Shares commands between the menu and toolbar. */
+public class MainWindow extends Stage {
     @FXML private MenuItem mnuSayHello;
     @FXML private MenuItem mnuOpenDialog;
     @FXML private MenuItem mnuClearLog;
@@ -47,7 +46,7 @@ public class MainWindow {
         mnuOpenDialog.setOnAction(event -> DesktopExceptionHandler.observe(openAboutDialog()));
         mnuClearLog.setOnAction(event -> clearLog());
         mnuAbout.setOnAction(event -> DesktopExceptionHandler.observe(openAboutDialog()));
-        mnuExit.setOnAction(event -> window.close());
+        mnuExit.setOnAction(event -> close());
     }
     /** Adds the Tripous buttons to the panel declared in FXML. */
     private void createToolBar() {
@@ -57,7 +56,7 @@ public class MainWindow {
         toolBar.addButton("draw_eraser.png", "Clear Log", this::clearLog);
         toolBar.addSeparator();
         toolBar.addButton("emotion_question.png", "About", this::openAboutDialog);
-        toolBar.addButton("door_out.png", "Exit", window::close);
+        toolBar.addButton("door_out.png", "Exit", this::close);
     }
     /** Restores the theme before listening for changes so startup never rewrites the file. */
     private void initializeThemeSelector() {
@@ -94,11 +93,11 @@ public class MainWindow {
     private CompletionStage<Void> sayHello() {
         String message = "Hello from Tripous Desktop for JavaFX.";
         LogBox.appendLine(message);
-        return MessageBox.info(message, window).thenRun(() -> lblStatus.setText("Hello command executed."));
+        return MessageBox.info(message, this).thenRun(() -> lblStatus.setText("Hello command executed."));
     }
     /** Opens the owned About dialog and reports its closure. */
     private CompletionStage<Void> openAboutDialog() {
-        return DialogWindow.showModal(AboutDialog.class, window).thenRun(() -> {
+        return DialogWindow.showModal(AboutDialog.class, this).thenRun(() -> {
             LogBox.appendLine("The About dialog was closed.");
             lblStatus.setText("About dialog closed.");
         });
@@ -110,15 +109,14 @@ public class MainWindow {
     }
 
     //  ● Construction
-    /** Loads the layout into the primary stage before wiring its controls. */
-    public MainWindow(Stage window) throws IOException {
-        this.window = window;
+    /** Loads the layout into this window before wiring its controls. */
+    public MainWindow() throws IOException {
         var loader = new FXMLLoader(MainWindow.class.getResource("MainWindow.fxml"));
         loader.setController(this);
-        window.setScene(new Scene(loader.load()));
-        window.setTitle("Hello Tripous");
-        window.setMinWidth(560);
-        window.setMinHeight(360);
+        setScene(new Scene(loader.load()));
+        setTitle("Hello Tripous");
+        setMinWidth(560);
+        setMinHeight(360);
 
         LogBox.initialize(edtLog);
         initializeMenu();
