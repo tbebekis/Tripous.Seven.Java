@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.image.ImageView?>
+<?import javafx.scene.layout.*?>
+
+<VBox xmlns:fx="http://javafx.com/fxml/1" prefWidth="420" minHeight="200"
+      spacing="16" alignment="TOP_RIGHT" style="-fx-padding: 20;">
+    <HBox spacing="16">
+        <ImageView fx:id="logo" fitWidth="88" fitHeight="88" preserveRatio="true"/>
+        <VBox spacing="8" HBox.hgrow="ALWAYS">
+            <Label text="Hello Tripous" style="-fx-font-size: 1.4em; -fx-font-weight: bold;"/>
+            <Label text="The first Tripous sample application." wrapText="true"/>
+            <Label wrapText="true"
+                   text="It demonstrates a main window, menu, toolbar, modal dialog, and Tripous message box without a database."/>
+        </VBox>
+    </HBox>
+    <Button fx:id="btnClose" text="Close" prefWidth="90" defaultButton="true" cancelButton="true"/>
+</VBox>

@@ -13,6 +13,12 @@
     <dependencies>
         <dependency>
             <groupId>tripous</groupId>
+            <artifactId>hello-tripous</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>tripous</groupId>
             <artifactId>tripous-desktop-demo</artifactId>
             <version>${project.version}</version>
             <scope>test</scope>

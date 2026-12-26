@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+
+<BorderPane xmlns:fx="http://javafx.com/fxml/1" prefWidth="720" prefHeight="460">
+    <top>
+        <VBox>
+            <MenuBar fx:id="MainMenu">
+                <Menu text="_File">
+                    <MenuItem fx:id="mnuSayHello" text="_Say Hello"/>
+                    <MenuItem fx:id="mnuOpenDialog" text="_Open Dialog"/>
+                    <SeparatorMenuItem/>
+                    <MenuItem fx:id="mnuExit" text="E_xit"/>
+                </Menu>
+                <Menu text="_Edit">
+                    <MenuItem fx:id="mnuClearLog" text="_Clear Log"/>
+                </Menu>
+                <Menu text="_Help">
+                    <MenuItem fx:id="mnuAbout" text="_About"/>
+                </Menu>
+            </MenuBar>
+            <HBox alignment="CENTER_LEFT" spacing="4" style="-fx-padding: 0 4 0 0;">
+                <ToolBar fx:id="pnlToolBar" HBox.hgrow="ALWAYS"/>
+                <ComboBox fx:id="cboTheme" minWidth="110"/>
+            </HBox>
+        </VBox>
+    </top>
+    <center>
+        <SplitPane fx:id="pnlBody" dividerPositions="0.36">
+            <VBox spacing="8" style="-fx-padding: 16;">
+                <Label text="Hello Tripous" style="-fx-font-size: 1.5em; -fx-font-weight: bold;"/>
+                <Label text="Use the menu or toolbar to execute the first commands." wrapText="true"/>
+            </VBox>
+            <SplitPane fx:id="pnlRight" orientation="VERTICAL" dividerPositions="0.74">
+                <VBox style="-fx-padding: 16;">
+                    <Label text="This first sample has no database and no RegBuilder output." wrapText="true"/>
+                </VBox>
+                <TextArea fx:id="edtLog" wrapText="true" prefHeight="90" SplitPane.resizableWithParent="false"/>
+            </SplitPane>
+        </SplitPane>
+    </center>
+    <bottom>
+        <HBox fx:id="StatusBar" prefHeight="28" alignment="CENTER_LEFT" style="-fx-padding: 0 5;">
+            <Label fx:id="lblStatus" maxWidth="Infinity" HBox.hgrow="ALWAYS"/>
+            <Separator orientation="VERTICAL"/>
+            <Label fx:id="lblDetails" prefWidth="150" alignment="CENTER"/>
+        </HBox>
+    </bottom>
+</BorderPane>
