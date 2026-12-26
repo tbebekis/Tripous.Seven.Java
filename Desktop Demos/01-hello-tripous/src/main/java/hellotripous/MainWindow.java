@@ -14,10 +14,12 @@ import java.util.concurrent.CompletionStage;
 import javafx.fxml.FXML;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Scene;
+import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.TextArea;
+import javafx.scene.image.ImageView;
 import javafx.stage.Stage;
 import tripous.desktop.fx.DesktopExceptionHandler;
 import tripous.desktop.fx.DialogWindow;
@@ -58,6 +60,12 @@ public class MainWindow {
         toolBar.addSeparator();
         toolBar.addButton("emotion_question.png", "About", this::openAboutDialog);
         toolBar.addButton("door_out.png", "Exit", window::close);
+        for (var item : pnlToolBar.getItems()) {
+            if (item instanceof Button btn && btn.getGraphic() instanceof ImageView icon) {
+                icon.setFitWidth(24);
+                icon.setFitHeight(24);
+            }
+        }
     }
     /** Restores the theme before listening for changes so startup never rewrites the file. */
     private void initializeThemeSelector() {

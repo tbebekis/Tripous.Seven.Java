@@ -20,6 +20,7 @@ import javafx.scene.control.MenuBar;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.ToolBar;
 import javafx.scene.image.ImageView;
+import javafx.scene.paint.Color;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 import org.junit.jupiter.api.AfterEach;
@@ -127,8 +128,19 @@ class HelloTripousTest extends FxTest {
         onFx(() -> {
             assertTrue(log().contains("Hello from Tripous"));
             var items = ((ToolBar) window.getScene().lookup("#pnlToolBar")).getItems();
-            assertEquals(5, items.stream().filter(Button.class::isInstance).map(Button.class::cast)
-                    .filter(btn -> btn.getGraphic() != null).count());
+            var buttons = items.stream().filter(Button.class::isInstance).map(Button.class::cast).toList();
+            assertEquals(5, buttons.size());
+            for (var btn : buttons) {
+                assertEquals(32, btn.getWidth());
+                assertEquals(32, btn.getHeight());
+                var icon = assertInstanceOf(ImageView.class, btn.getGraphic());
+                assertEquals(24, icon.getFitWidth());
+                assertEquals(24, icon.getFitHeight());
+                if (!btn.isHover() && !btn.isFocused()) {
+                    assertEquals(1, btn.getBackground().getFills().size());
+                    assertEquals(Color.TRANSPARENT, btn.getBackground().getFills().getFirst().getFill());
+                }
+            }
             ((Button) items.get(1)).fire();
             var about = dialog(AboutDialog.class);
             assertNotNull(((ImageView) about.getScene().lookup("#logo")).getImage());

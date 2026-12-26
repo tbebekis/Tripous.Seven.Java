@@ -20,7 +20,7 @@
                 </Menu>
             </MenuBar>
             <HBox alignment="CENTER_LEFT" spacing="4" style="-fx-padding: 0 4 0 0;">
-                <ToolBar fx:id="pnlToolBar" HBox.hgrow="ALWAYS"/>
+                <ToolBar fx:id="pnlToolBar" stylesheets="@MainWindow.css" HBox.hgrow="ALWAYS"/>
                 <ComboBox fx:id="cboTheme" minWidth="110"/>
             </HBox>
         </VBox>
