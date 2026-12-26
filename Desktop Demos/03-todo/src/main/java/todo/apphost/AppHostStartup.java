@@ -1,0 +1,152 @@
+/*
+ * Tripous.Seven
+ * Copyright (c) 2026 Theodoros Bebekis
+ *
+ * SPDX-License-Identifier: MIT
+ * See LICENSE for details.
+ */
+
+package todo.apphost;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.sql.SQLException;
+import java.util.EnumSet;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
+
+import javafx.application.Platform;
+import todo.MainWindow;
+import todo.ToDoForm;
+import todo.data.Registry;
+import todo.data.ToDoDataModule;
+import todo.data.TodoStatusDataModule;
+import tripous.Sys;
+import tripous.SysConfig;
+import tripous.TypeStore;
+import tripous.data.ConfigScope;
+import tripous.data.Db;
+import tripous.data.DbConfig;
+import tripous.data.DbConnectionInfo;
+import tripous.data.DbServerType;
+import tripous.data.SqlStores;
+import tripous.data.SystemSchema;
+import tripous.desktop.fx.MessageBox;
+import tripous.desktop.fx.TripousDesktopException;
+import tripous.desktop.fx.Ui;
+
+/** Sequences database work and the two independent application windows. */
+final class AppHostStartup {
+    //  ● Database
+    /** Creates the local SQLite connection only when the connection list is empty. */
+    private static String loadConnectionStrings() {
+        try {
+            Files.createDirectories(SysConfig.appFolderPath());
+            Db.connections().load();
+            if (!Db.connections().list().isEmpty()) {
+                return null;
+            }
+            var info = new DbConnectionInfo();
+            info.setName(DbConfig.defaultConnectionName());
+            info.setDbServerType(DbServerType.Sqlite);
+            String path = Sys.getAppFilePath("todo.db3").toString();
+            info.setConnectionString(info.getConnectionStringAdapter().createConnectionString(null, path, null, null));
+            Db.connections().add(info);
+            Db.connections().save();
+            return "A default SQLite connection has been created.\n\n" + info.connectionString();
+        } catch (IOException failure) {
+            throw new CompletionException(failure);
+        }
+    }
+    /** Provisions a missing database through the configured provider. */
+    private static String createDatabase() {
+        try {
+            var info = Db.getDefaultConnectionInfo();
+            var provider = info.getSqlProvider();
+            if (!provider.databaseExists(info) && provider.canCreateDatabases() && provider.createDatabase(info)) {
+                return "An empty database has been created.\n\n" + provider.getDatabaseName(info);
+            }
+            return null;
+        } catch (SQLException failure) {
+            throw new CompletionException(failure);
+        }
+    }
+    /** Applies both schema histories before registering the modules and forms. */
+    private static void initializeLibraries() {
+        try {
+            SystemSchema.register(DbConfig.defaultConnectionName()).execute();
+            Registry.registerSchemas().execute();
+            AppHost.store = SqlStores.createDefaultSqlStore();
+            TypeStore.register(ToDoDataModule.class);
+            TypeStore.register(TodoStatusDataModule.class);
+            TypeStore.register(ToDoForm.class);
+            Registry.registerDescriptors();
+            Ui.registerThemeSetting(EnumSet.of(ConfigScope.System));
+            Ui.initializeLocalLanguage();
+        } catch (SQLException failure) {
+            throw new CompletionException(failure);
+        }
+    }
+
+    //  ● Windows
+    /** Keeps first-run notices modal to the visible startup window. */
+    private static CompletionStage<Void> showNotice(String message) {
+        if (!AppHost.startupMainWindow().isShowing()) {
+            return CompletableFuture.failedStage(new IllegalStateException("Startup window closed."));
+        }
+        return message == null ? CompletableFuture.completedFuture(null)
+                : MessageBox.info(message, AppHost.startupMainWindow());
+    }
+    /** Shows the real window before closing the last visible startup stage. */
+    private static void showMainWindow() {
+        if (!AppHost.startupMainWindow().isShowing()) {
+            return;
+        }
+        try {
+            AppHostCommands.registerCommands();
+            AppHost.mainWindow = new MainWindow();
+            Ui.setMainWindow(AppHost.mainWindow);
+            AppHost.mainWindow.show();
+            AppHost.mainWindow.initializeUi();
+            AppHost.startupMainWindow().close();
+        } catch (IOException | SQLException failure) {
+            throw new TripousDesktopException(failure);
+        }
+    }
+    /** Keeps the startup window available until the error is acknowledged. */
+    private static CompletionStage<Void> startupFailed(Throwable failure) {
+        if (AppHost.mainWindow != null) {
+            AppHost.mainWindow.close();
+        }
+        var startup = AppHost.startupMainWindow();
+        if (!startup.isShowing()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        Ui.setMainWindow(startup);
+        Throwable cause = failure instanceof CompletionException ? failure.getCause() : failure;
+        return MessageBox.error(cause.getMessage() == null ? cause.toString() : cause.getMessage(), startup)
+                .whenCompleteAsync((ignored, error) -> startup.close(), Platform::runLater);
+    }
+
+    //  ● Construction
+    /** Prevents instantiation. */
+    private AppHostStartup() {
+    }
+
+    //  ● Startup
+    /** Runs file and database work off the UI thread and returns to JavaFX for each dialog. */
+    static CompletionStage<Void> start() {
+        if (!AppHost.startupMainWindow().isShowing()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        SysConfig.setAppName("Tripous.ToDo.Java");
+        return CompletableFuture.supplyAsync(AppHostStartup::loadConnectionStrings)
+                .thenComposeAsync(AppHostStartup::showNotice, Platform::runLater)
+                .thenApplyAsync(ignored -> createDatabase())
+                .thenComposeAsync(AppHostStartup::showNotice, Platform::runLater)
+                .thenRunAsync(AppHostStartup::initializeLibraries)
+                .thenRunAsync(AppHostStartup::showMainWindow, Platform::runLater)
+                .exceptionallyComposeAsync(AppHostStartup::startupFailed, Platform::runLater);
+    }
+}
