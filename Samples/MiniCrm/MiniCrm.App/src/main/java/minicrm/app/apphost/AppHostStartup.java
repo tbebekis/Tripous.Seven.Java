@@ -189,7 +189,6 @@ final class AppHostStartup {
             return login(new LoginBoxData().setSupportedCultures("en-US", "el-GR"), 3);
         }
         var context = new UserContext(user, SystemSchema.DEFAULT_COMPANY_ID);
-        Ui.setSupportedThemes(Ui.standardThemes());
         return run("Loading preferences.", () -> Ui.getConfiguredTheme(context))
                 .thenAccept(theme -> AppHost.signedIn(context, theme));
     }

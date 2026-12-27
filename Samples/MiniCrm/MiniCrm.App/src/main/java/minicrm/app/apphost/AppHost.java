@@ -55,6 +55,8 @@ public final class AppHost {
         SysConfig.setAppName(DevelopmentLogin.APP_NAME);
         Logger.initialize();
         Sys.setUiLogProc(AppHost::log);
+        Ui.setSupportedThemes(Ui.standardThemes());
+        Ui.applyTheme(Ui.DARK_THEME);
         startup = new StartupMainWindow();
         Ui.setMainWindow(startup);
         startup.setOnShown(event -> Ui.post(new AppHostStartup(startup)::start));
