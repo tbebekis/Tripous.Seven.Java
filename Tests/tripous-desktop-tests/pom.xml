@@ -9,8 +9,26 @@
         <relativePath>../../pom.xml</relativePath>
     </parent>
     <artifactId>tripous-desktop-tests</artifactId>
+    <properties>
+        <minicrm.development>false</minicrm.development>
+    </properties>
+
+    <profiles>
+        <profile>
+            <id>development</id>
+            <properties>
+                <minicrm.development>true</minicrm.development>
+            </properties>
+        </profile>
+    </profiles>
 
     <dependencies>
+        <dependency>
+            <groupId>tripous</groupId>
+            <artifactId>minicrm-app</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>tripous</groupId>
             <artifactId>minicrm-desktop</artifactId>
@@ -64,6 +82,7 @@
                 <configuration>
                     <argLine>--enable-native-access=ALL-UNNAMED</argLine>
                     <systemPropertyVariables>
+                        <minicrm.development>${minicrm.development}</minicrm.development>
                         <javafx.cachedir>${project.build.directory}/javafx-cache</javafx.cachedir>
                     </systemPropertyVariables>
                 </configuration>

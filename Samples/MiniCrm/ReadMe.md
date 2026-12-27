@@ -16,4 +16,10 @@ The `minicrm-desktop` module provides the JavaFX [MainWindow](MiniCrm.Desktop/sr
 
 Each desktop host creates a new window for the signed-in session. Call `updateSessionStatus()` and `configureUi()` before `show()`. The window creates the toolbar and passes its theme selector and two pager handlers to the host on first opening. The host supplies commands, user preferences and form data sources. This allows the local and remote applications to use the same window.
 
-Both modules are libraries. The runnable desktop host is a separate step.
+## MiniCrm.App
+
+Build the local JavaFX host from the repository root with `mvn -pl :minicrm-app -am install`. Launch it with `mvn -pl :minicrm-app javafx:run`. This stage ends with the signed-in user on the startup window.
+
+The default build uses the `Tripous.MiniCrm.Java` application folder. Confirm the suggested SQLite database or configure another provider. Startup saves the connection after schema preparation succeeds. To select an existing SQLite file for one process, set `TRIPOUS_MINI_CRM_JAVA_CONNECTION` to its path. An empty account table requires creation of the first administrator. Subsequent launches require credentials and allow three attempts.
+
+For a disposable development database, run `mvn -Pdevelopment -pl :minicrm-app compile javafx:run` after installing the dependencies. This profile uses `Tripous.MiniCrm.Java.Development` and writes its JAR under `target/development`. Do not point it at a production database. With the system setting `UseUsers` left at its development default of `false`, the sample signs in the only active user or the active account named by `TRIPOUS_MINI_CRM_DEBUG_USER`. Otherwise it prompts for credentials. The development JAR is excluded from installation and deployment.

@@ -20,6 +20,7 @@
         <module>Desktop Demos/04-password-manager</module>
         <module>Samples/MiniCrm/MiniCrm.Lib</module>
         <module>Samples/MiniCrm/MiniCrm.Desktop</module>
+        <module>Samples/MiniCrm/MiniCrm.App</module>
         <module>Demos/tripous-desktop-demo</module>
         <module>Tests/tripous-tests</module>
     </modules>
