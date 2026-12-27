@@ -51,6 +51,7 @@ public final class AppHost {
     //  ● Startup
     /** Shows a dialog owner before attempting database access. */
     public static void start() throws IOException {
+        Sys.setDebugMode(DevelopmentLogin.DEBUG_MODE);
         SysConfig.setAppName(DevelopmentLogin.APP_NAME);
         Logger.initialize();
         Sys.setUiLogProc(AppHost::log);

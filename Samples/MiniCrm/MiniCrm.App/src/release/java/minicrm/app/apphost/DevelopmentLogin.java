@@ -13,6 +13,7 @@ import tripous.AppUser;
 /** The regular application always requires account credentials after first run. */
 final class DevelopmentLogin {
     static final String APP_NAME = "Tripous.MiniCrm.Java";
+    static final boolean DEBUG_MODE = false;
 
     //  ● Construction
     /** Prevents instantiation. */

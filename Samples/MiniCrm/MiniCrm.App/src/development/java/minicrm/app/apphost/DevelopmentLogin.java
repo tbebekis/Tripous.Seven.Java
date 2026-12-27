@@ -30,6 +30,7 @@ import tripous.data.SqlStores;
 /** Optional sign-in for isolated development databases only. */
 final class DevelopmentLogin {
     static final String APP_NAME = "Tripous.MiniCrm.Java.Development";
+    static final boolean DEBUG_MODE = true;
 
     //  ● Construction
     /** Prevents instantiation. */
