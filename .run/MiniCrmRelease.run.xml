@@ -1,0 +1,25 @@
+<component name="ProjectRunConfigurationManager">
+    <configuration default="false" name="Mini CRM - Release" type="MavenRunConfiguration" factoryName="Maven">
+        <MavenSettings>
+            <option name="myRunnerParameters">
+                <MavenRunnerParameters>
+                    <option name="goals">
+                        <list>
+                            <option value="compile" />
+                            <option value="javafx:run" />
+                        </list>
+                    </option>
+                    <option name="profilesMap">
+                        <map>
+                            <entry key="development" value="false" />
+                        </map>
+                    </option>
+                    <option name="workingDirPath" value="$PROJECT_DIR$/Samples/MiniCrm/MiniCrm.App" />
+                </MavenRunnerParameters>
+            </option>
+        </MavenSettings>
+        <method v="2">
+            <option name="Maven.BeforeRunTask" enabled="true" file="$PROJECT_DIR$/pom.xml" goal="-pl :minicrm-desktop,:minicrm-lib,:tripous-data-logging -am install -DskipTests" />
+        </method>
+    </configuration>
+</component>
