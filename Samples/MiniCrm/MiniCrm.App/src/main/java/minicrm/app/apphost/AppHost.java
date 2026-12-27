@@ -9,21 +9,37 @@
 package minicrm.app.apphost;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CompletionStage;
 
 import minicrm.app.StartupMainWindow;
+import minicrm.desktop.MainWindow;
+import tripous.CommandDef;
 import tripous.Sys;
 import tripous.SysConfig;
 import tripous.Texts;
 import tripous.UserContext;
+import tripous.data.Db;
+import tripous.data.SqlStore;
 import tripous.data.logging.DbLogListener;
+import tripous.desktop.fx.AppFormPagerHandler;
+import tripous.desktop.fx.DesktopRegistryPacket;
+import tripous.desktop.fx.DesktopSessionRegistry;
 import tripous.desktop.fx.LogBox;
+import tripous.desktop.fx.TripousDesktopException;
 import tripous.desktop.fx.Ui;
 import tripous.logging.Logger;
 
 /** Owns the local Mini CRM application lifetime and authenticated context. */
 public final class AppHost {
+    static SqlStore store;
+    static AppHostCommands commands;
     private static StartupMainWindow startup;
+    private static MainWindow mainWindow;
+    private static DesktopSessionRegistry sessionRegistry;
+    private static AppFormPagerHandler sideBarHandler;
+    private static AppFormPagerHandler contentHandler;
     private static DbLogListener listener;
     private static UserContext commandContext;
 
@@ -58,7 +74,31 @@ public final class AppHost {
         }
         Ui.applyTheme(theme);
         commandContext = context;
-        startup.setMessage("Signed in as " + user.userName());
+        sessionRegistry = DesktopSessionRegistry.loadJson(DesktopRegistryPacket.exportLocalJson());
+        try {
+            mainWindow = new MainWindow();
+        } catch (IOException failure) {
+            throw new TripousDesktopException("Could not load the Mini CRM workspace.", failure);
+        }
+        commands = new AppHostCommands(context);
+        var connection = Db.getDefaultConnectionInfo();
+        mainWindow.updateSessionStatus(Sys.getReleaseVersion(AppHost.class),
+                connection.name() + " · " + connection.dbServerType(), user.userName(),
+                user.userLevel().toString(), user.cultureCode());
+        mainWindow.configureUi(toolBarCommands(), AppHost::canExecute, AppHost::executeAsync,
+                AppHostUI::initializeThemeSelector, AppHost::initializeUi);
+        Ui.setMainWindow(mainWindow);
+        mainWindow.show();
+        startup.close();
+        startup = null;
+    }
+    /** Connects the two pagers when the shared window first opens. */
+    public static void initializeUi(AppFormPagerHandler sideBar, AppFormPagerHandler content) {
+        if (sideBarHandler == null) {
+            sideBarHandler = sideBar;
+            contentHandler = content;
+            showSideBarPages();
+        }
     }
     /** Releases the session and database logging callbacks. */
     public static void stop() {
@@ -68,11 +108,59 @@ public final class AppHost {
             listener = null;
         }
         Texts.setCurrent(null);
+        commands = null;
         commandContext = null;
+        sessionRegistry = null;
+        mainWindow = null;
+        sideBarHandler = null;
+        contentHandler = null;
+        store = null;
         startup = null;
     }
 
+    //  ● Commands
+    /** Displays the navigation tree for this session. */
+    public static void showSideBarPages() {
+        AppHostUI.showSideBarPages();
+    }
+    /** Reports whether the signed-in user can execute a command. */
+    public static boolean canExecute(String name) {
+        return commands != null && commands.canExecute(name);
+    }
+    /** Runs a command in the signed-in user's context. */
+    public static CompletionStage<Object> executeAsync(String name) {
+        return commands.executeAsync(name);
+    }
+    /** Returns the visible commands in toolbar order. */
+    public static List<CommandDef> toolBarCommands() {
+        return commands.toolBarCommands();
+    }
+
     //  ● Application services
+    /** Returns the dialog owner during startup. */
+    public static StartupMainWindow startupMainWindow() {
+        return startup;
+    }
+    /** Returns the authenticated workspace. */
+    public static MainWindow mainWindow() {
+        return mainWindow;
+    }
+    /** Returns the local SQL store. */
+    public static SqlStore store() {
+        return store;
+    }
+    /** Returns the session's desktop definitions. */
+    static DesktopSessionRegistry sessionRegistry() {
+        return sessionRegistry;
+    }
+    /** Returns the navigation pager. */
+    public static AppFormPagerHandler sideBarHandler() {
+        return sideBarHandler;
+    }
+    /** Returns the workspace pager. */
+    public static AppFormPagerHandler contentHandler() {
+        return contentHandler;
+    }
     /** Returns the authenticated user and company for desktop commands. */
     public static UserContext commandContext() {
         return commandContext;

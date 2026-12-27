@@ -10,6 +10,8 @@ package tripous.tests.fx;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.concurrent.TimeUnit;
 
 import javafx.application.Platform;
@@ -20,6 +22,7 @@ import javafx.scene.control.TextField;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 import minicrm.app.App;
+import minicrm.app.CrmAppUsersForm;
 import minicrm.app.apphost.AppHost;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -30,11 +33,20 @@ import tripous.data.ConfigScope;
 import tripous.data.DataRegistry;
 import tripous.data.Db;
 import tripous.data.DbConfig;
+import tripous.data.SqlParams;
 import tripous.data.SystemSchema;
+import tripous.desktop.fx.ChangePasswordDialog;
+import tripous.desktop.fx.CommandTreeViewForm;
+import tripous.desktop.fx.ConfigDialog;
+import tripous.desktop.fx.DataForm;
+import tripous.desktop.fx.DataFormAction;
 import tripous.desktop.fx.DbConnectionEditDialog;
+import tripous.desktop.fx.DesktopSessionRegistry;
 import tripous.desktop.fx.FirstRunDialog;
+import tripous.desktop.fx.ItemStructureFactBoxControl;
 import tripous.desktop.fx.LoginDialog;
 import tripous.desktop.fx.MessageBox;
+import tripous.desktop.fx.ResourceTranslationsForm;
 import tripous.desktop.fx.Ui;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -75,6 +87,10 @@ class MiniCrmAppTest {
     }
     /** Waits for a dialog and submits its default action. */
     private static void submit(Class<? extends Stage> type, String password) throws Exception {
+        submit(type, password, "tester");
+    }
+    /** Supplies a specific user for access checks. */
+    private static void submit(Class<? extends Stage> type, String password, String user) throws Exception {
         awaitFx(() -> action(find(type)) != null || find(MessageBox.class) != null, type.getSimpleName());
         var dialog = onFx(() -> {
             Stage stage = find(type);
@@ -83,7 +99,7 @@ class MiniCrmAppTest {
             if (password != null) {
                 for (var field : scene.getRoot().lookupAll(".text-field")) {
                     if (field instanceof TextField text) {
-                        text.setText(text instanceof PasswordField ? password : "tester");
+                        text.setText(text instanceof PasswordField ? password : user);
                     }
                 }
             }
@@ -94,6 +110,109 @@ class MiniCrmAppTest {
             return stage;
         });
         awaitFx(() -> !dialog.isShowing(), "Dialog did not close");
+    }
+    //  ● Workspace
+    /** Dispatches through the same command registry as the toolbar and the tree. */
+    private static Object execute(String name) throws Exception {
+        return onFx(() -> AppHost.executeAsync(name)).toCompletableFuture().get(10, TimeUnit.SECONDS);
+    }
+    /** Checks the actual window transition and the filtered navigation. */
+    private static void workspace(boolean admin) throws Exception {
+        awaitFx(() -> AppHost.contentHandler() != null || find(MessageBox.class) != null, "Workspace startup");
+        onFx(() -> {
+            assertNull(find(MessageBox.class));
+            assertNull(AppHost.startupMainWindow());
+            assertSame(AppHost.mainWindow(), Ui.mainWindow());
+            assertTrue(AppHost.mainWindow().isShowing());
+            assertInstanceOf(CommandTreeViewForm.class, AppHost.sideBarHandler().pager().getTabs().getFirst().getContent());
+            assertEquals(admin, AppHost.canExecute("SysAppUsers"));
+            assertEquals(admin, AppHost.canExecute("StringResources"));
+            assertEquals(admin, AppHost.canExecute("ConnectionInfo"));
+            assertEquals(admin, AppHost.toolBarCommands().stream().anyMatch(d -> d.name().equals("LogSql")));
+            assertTrue(AppHost.canExecute("Customer"));
+            assertTrue(AppHost.canExecute("ChangePassword"));
+            return null;
+        });
+    }
+    /** Opens the session forms and reselects an existing customer without replacing its source. */
+    private static void forms() throws Exception {
+        var customer = assertInstanceOf(DataForm.class, execute("Customer"));
+        awaitFx(() -> customer.isSetupDone() && !customer.isListEmpty(), "Customer list");
+        assertInstanceOf(DesktopSessionRegistry.class, customer.dataFormContext().registryFinder());
+        assertSame(AppHost.commandContext(), customer.module().userContext());
+        assertEquals(ItemStructureFactBoxControl.class.getName(),
+                customer.moduleDef().factBoxes().get("Structure").desktopControlClassName());
+        for (String name : new String[]{"ActivityType", "Contact", "Activity", "SysLang", "SysLog", "SysNumberSeries", "SysAppUsers"}) {
+            var form = assertInstanceOf(DataForm.class, execute(name));
+            awaitFx(form::isSetupDone, name);
+            if (name.equals("SysAppUsers")) {
+                assertInstanceOf(CrmAppUsersForm.class, form);
+            }
+        }
+        var resources = assertInstanceOf(ResourceTranslationsForm.class, execute("StringResources"));
+        awaitFx(resources::isSetupDone, "Translations");
+        assertSame(customer, execute("customer"));
+        onFx(() -> {
+            assertTrue(customer.isSelectedForm());
+            assertEquals(9, AppHost.contentHandler().pager().getTabs().size());
+            assertTrue(customer.closeForm());
+            return null;
+        });
+        assertNotSame(customer, execute("Customer"));
+        assertNull(onFx(() -> find(MessageBox.class)));
+    }
+    /** Verifies revocation through the profile editor and the personal password command. */
+    private static void password(boolean reset) throws Exception {
+        var context = AppHost.commandContext();
+        var user = context.currentUser();
+        var now = LocalDateTime.now(ZoneOffset.UTC);
+        var store = AppHost.store();
+        store.execSql("insert into AppUserSession (Id,AppUserId,CreatedAt,ExpiresAt,RefreshTokenVersion)"
+                + " values (:Id,:User,:StartTime,:EndTime,1)", new SqlParams().add("Id", user.id())
+                .add("User", user.id()).add("StartTime", now).add("EndTime", now.plusDays(1)));
+        if (reset) {
+            var form = assertInstanceOf(CrmAppUsersForm.class, execute("SysAppUsers"));
+            awaitFx(() -> form.canExecute(DataFormAction.Edit), "Edit profile");
+            onFx(() -> form.execute(DataFormAction.Edit)).toCompletableFuture().get(10, TimeUnit.SECONDS);
+            onFx(() -> {
+                assertEquals(user.id(), form.currentRow().get("Id"));
+                var home = form.lookupAll(".button").stream().filter(Button.class::isInstance).map(Button.class::cast)
+                        .filter(button -> button.getContextMenu() != null && button.getContextMenu().getItems().stream()
+                                .anyMatch(item -> "Change Password".equals(item.getText()))).findFirst().orElseThrow();
+                home.fire();
+                var menu = home.getContextMenu();
+                menu.hide();
+                menu.getItems().stream().filter(item -> "Change Password".equals(item.getText()))
+                        .findFirst().orElseThrow().fire();
+                return null;
+            });
+        } else {
+            onFx(() -> AppHost.executeAsync("ChangePassword"));
+        }
+        awaitFx(() -> action(find(ChangePasswordDialog.class)) != null, "Password prompt");
+        onFx(() -> {
+            if (!reset) {
+                AccountDialogsTest.editor("Current Password").setText("sample-test-2!");
+            }
+            AccountDialogsTest.editor("New Password").setText("replacement-3!");
+            AccountDialogsTest.editor("Confirm Password").setText("replacement-3!");
+            AccountDialogsTest.click(true);
+            return null;
+        });
+        awaitFx(() -> find(MessageBox.class) != null, "Password confirmation");
+        onFx(() -> {
+            var dialog = find(MessageBox.class);
+            assertTrue(((TextArea) dialog.getScene().lookup(".text-area")).getText().contains("Password changed"));
+            action(dialog).fire();
+            return null;
+        });
+        assertEquals(1, store.integerResult("select count(*) from AppUserSession where RevokedAt is not null"
+                + " and AppUserId = :Id", 0, new SqlParams().add("Id", user.id())));
+        var accounts = new AppUserAccounts(Db.getDefaultConnectionInfo());
+        assertNotNull(accounts.authenticate(user.userName(), "replacement-3!"));
+        if (reset) {
+            accounts.changePassword(context, "replacement-3!", "sample-test-1!");
+        }
     }
     /** Checks the actual session after the account dialogs complete. */
     private static void exercise(String scenario, boolean development) throws Exception {
@@ -118,17 +237,32 @@ class MiniCrmAppTest {
             awaitFx(() -> !Ui.mainWindow().isShowing(), "Startup still open");
             assertNull(AppHost.commandContext());
             return;
+        } else if (scenario.equals("standard")) {
+            submit(LoginDialog.class, "sample-test-2!", "second");
+            workspace(false);
+            assertEquals("second", AppHost.commandContext().currentUser().userName());
+            password(false);
+            execute("Logout");
+            assertFalse(onFx(() -> AppHost.mainWindow().isShowing()));
+            return;
         } else if (!development || scenario.equals("required") || scenario.equals("multiple")) {
             submit(LoginDialog.class, "incorrect");
             submit(LoginDialog.class, "sample-test-1!");
         }
-        awaitFx(() -> AppHost.commandContext() != null, "No authenticated session");
+        workspace(true);
+        if (scenario.equals("first")) {
+            forms();
+            var dialog = onFx(() -> AppHost.executeAsync("ApplicationSettings"));
+            submit(ConfigDialog.class, null);
+            dialog.toCompletableFuture().get(10, TimeUnit.SECONDS);
+            password(true);
+        }
         var context = AppHost.commandContext();
         assertTrue(context.currentUser().isGod());
         assertEquals("tester", context.currentUser().userName());
         assertEquals(SystemSchema.DEFAULT_COMPANY_ID, context.companyId());
         assertEquals(development, DataRegistry.configProperties().containsName("UseUsers"));
-        if (development && scenario.equals("restart")) {
+        if (scenario.equals("restart")) {
             new AppUserAccounts(Db.getDefaultConnectionInfo()).createUser(context, "second", "Second", "sample-test-2!");
         }
         if (scenario.equals("named")) {
@@ -151,6 +285,7 @@ class MiniCrmAppTest {
             launch("named", "tester");
         }
         launch("required", "tester");
+        launch("standard", "");
     }
     /** Runs one isolated startup using the production host and dialogs. */
     public static void main(String[] args) throws Exception {

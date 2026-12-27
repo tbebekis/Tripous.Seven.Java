@@ -18,7 +18,7 @@ Each desktop host creates a new window for the signed-in session. Call `updateSe
 
 ## MiniCrm.App
 
-Build the local JavaFX host from the repository root with `mvn -pl :minicrm-app -am install`. Launch it with `mvn -pl :minicrm-app javafx:run`. This stage ends with the signed-in user on the startup window.
+Build the local JavaFX host from the repository root with `mvn -pl :minicrm-app -am install`. Launch it with `mvn -pl :minicrm-app javafx:run`. After sign-in the shared main window shows the commands available to the current account. Select Customers, Contacts or Activities in the CRM group to open a tab. Selecting an open form returns to its tab. Password changes and administrative resets revoke the affected account’s remote sessions in the same transaction.
 
 The default build uses the `Tripous.MiniCrm.Java` application folder. Confirm the suggested SQLite database or configure another provider. Startup saves the connection after schema preparation succeeds. To select an existing SQLite file for one process, set `TRIPOUS_MINI_CRM_JAVA_CONNECTION` to its path. An empty account table requires creation of the first administrator. Subsequent launches require credentials and allow three attempts.
 

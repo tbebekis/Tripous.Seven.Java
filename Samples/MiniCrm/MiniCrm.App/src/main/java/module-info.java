@@ -14,6 +14,6 @@ module minicrm.app {
     requires javafx.fxml;
     requires org.xerial.sqlitejdbc;
 
-    exports minicrm.app to javafx.graphics;
+    exports minicrm.app to javafx.graphics, tripous;
     opens minicrm.app to javafx.fxml;
 }

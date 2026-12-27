@@ -151,12 +151,14 @@ final class AppHostStartup {
                 saveConnections();
             }
             AppHost.enableLogging(info.name());
-            Texts.setCurrent(new SysStrResLocalizer(SqlStores.createDefaultSqlStore()));
+            AppHost.store = SqlStores.createDefaultSqlStore();
+            Texts.setCurrent(new SysStrResLocalizer(AppHost.store));
             Registry.registerDescriptors();
             AppSettings.registerDesktopPreferences();
             DevelopmentLogin.registerSettings();
             return StartupInfo.resolve(false, database.getAccounts().hasUsers(), false).step();
         }).thenCompose(step -> {
+            AppHostForms.registerForms();
             if (step == StartupStep.RequiresFirstRun) {
                 return firstRun();
             }
