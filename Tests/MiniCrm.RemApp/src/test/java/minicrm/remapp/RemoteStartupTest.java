@@ -127,6 +127,96 @@ class RemoteStartupTest extends ApiTestHost {
                         && "Execute".equals(button.getTooltip().getText()))
                 .map(Button.class::cast).findFirst().orElseThrow().fire();
     }
+    /** Waits for the toolbar selection and the applied JavaFX palette to agree. */
+    private static ComboBox<?> theme(MainWindow main, String name) throws Exception {
+        return until(() -> main.getScene().lookup("#cboTheme") instanceof ComboBox<?> selector
+                && name.equals(selector.getValue()) && !selector.isDisabled()
+                && main.getScene().getStylesheets().getFirst().endsWith("/" + name.toLowerCase(java.util.Locale.ROOT) + ".css")
+                ? selector : null);
+    }
+    /** Changes the next address independently of the current HTTP session. */
+    private void nextServer(ConfigDialog dialog, String address) throws Exception {
+        fx(() -> {
+            press(dialog, "Web API Address");
+            return null;
+        });
+        var prompt = window(InputBox.class);
+        fx(() -> {
+            ((TextField) prompt.getScene().lookup(".text-field")).setText(address);
+            press(prompt, "OK");
+            return null;
+        });
+        var message = window(MessageBox.class);
+        assertTrue(Files.readString(folder.resolve("connection.json")).contains(address));
+        fx(() -> {
+            press(message, "Close");
+            return null;
+        });
+        window(ConfigDialog.class);
+    }
+    /** Verifies toolbar persistence, rejection, the JSON dialog and separate connection preferences. */
+    @SuppressWarnings("unchecked")
+    private void settings(String address) throws Exception {
+        var main = window(MainWindow.class);
+        var selector = (ComboBox<String>) theme(main, "Dark");
+        fx(() -> {
+            selector.setValue("Forest");
+            assertTrue(selector.isDisabled());
+            return null;
+        });
+        theme(main, "Forest");
+        fx(() -> {
+            selector.setValue("Unknown");
+            return null;
+        });
+        var error = window(MessageBox.class);
+        fx(() -> {
+            assertEquals("Forest", selector.getValue());
+            press(error, "Close");
+            return null;
+        });
+        theme(main, "Forest");
+        fx(() -> {
+            select(main, "ApplicationSettings");
+            return null;
+        });
+        var dialog = window(ConfigDialog.class);
+        var editor = fx(() -> (ComboBox<String>) dialog.getScene().getRoot().lookupAll(".combo-box").stream()
+                .filter(node -> Ui.THEME.equals(node.getId())).findFirst().orElseThrow());
+        fx(() -> {
+            assertEquals("Forest", editor.getValue());
+            editor.setValue("Invalid");
+            press(dialog, "OK");
+            return null;
+        });
+        until(() -> dialog.getScene().getRoot().lookupAll(".label").stream()
+                .anyMatch(node -> node instanceof Label label && "Invalid theme.".equals(label.getText()))
+                ? Boolean.TRUE : null);
+        fx(() -> {
+            assertTrue(dialog.isShowing());
+            assertEquals("Forest", selector.getValue());
+            editor.setValue("Coffee");
+            return null;
+        });
+        nextServer(dialog, address + "next/");
+        fx(() -> {
+            press(dialog, "OK");
+            return null;
+        });
+        until(() -> dialog.isShowing() ? null : Boolean.TRUE);
+        theme(main, "Coffee");
+        fx(() -> {
+            select(main, "ApplicationSettings");
+            return null;
+        });
+        var reopened = window(ConfigDialog.class);
+        nextServer(reopened, address);
+        fx(() -> {
+            press(reopened, "Cancel");
+            return null;
+        });
+        until(() -> reopened.isShowing() ? null : Boolean.TRUE);
+    }
     /** Checks duplicate suppression, session bindings, references and server diagnostics. */
     private static void workspace() throws Exception {
         var main = window(MainWindow.class);
@@ -210,6 +300,7 @@ class RemoteStartupTest extends ApiTestHost {
             return null;
         });
         var main = window(MainWindow.class);
+        theme(main, "Dark");
         until(() -> main.getScene().lookup(".tree-view") instanceof TreeView<?> tree
                 && !tree.getRoot().getChildren().isEmpty() ? tree : null);
         fx(() -> {
@@ -307,6 +398,7 @@ class RemoteStartupTest extends ApiTestHost {
                 press(first, "OK");
                 return null;
             });
+            settings(address);
             workspace();
             regularWorkspace(app);
             assertTrue(Files.readString(folder.resolve("connection.json")).contains(address));
@@ -342,6 +434,7 @@ class RemoteStartupTest extends ApiTestHost {
                 press(retry, "OK");
                 return null;
             });
+            theme(window(MainWindow.class), "Coffee");
             close(app, "tester");
             assertEquals("el-GR", Files.readString(folder.resolve("LoginCulture.txt")));
 

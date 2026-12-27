@@ -79,13 +79,21 @@ public final class AppHost {
     }
     /** Sends a desktop operation and rejects business failures before consuming its result. */
     static CompletionStage<Map<String, Object>> operation(String name) {
+        return operation(name, Map.of());
+    }
+    /** Attaches structured parameters before the client serializes the request. */
+    static CompletionStage<Map<String, Object>> operation(String name, Map<String, Object> parameters) {
         var request = new RemoteRequest();
         request.setId(UUID.randomUUID().toString());
         request.setClientType(RemoteClientType.Desktop);
         request.setOperationName(name);
+        parameters.forEach(request::setParam);
         return api.executeAsync(request).thenApply(result -> {
-            if (!Boolean.TRUE.equals(result.get("IsSuccess")))
-                throw new IllegalStateException("Could not execute " + name + ".");
+            if (!Boolean.TRUE.equals(result.get("IsSuccess"))) {
+                String fallback = "Could not execute " + name + ".";
+                throw new IllegalStateException(result.get("ErrorText") instanceof String message
+                        && !message.isBlank() ? message : fallback);
+            }
             return result;
         });
     }

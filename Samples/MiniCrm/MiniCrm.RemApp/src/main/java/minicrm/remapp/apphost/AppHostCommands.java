@@ -27,6 +27,7 @@ final class AppHostCommands {
     private final DesktopSessionRegistry registry;
     private final DefList<CommandDef> definitions = new DefList<>(CommandDef.class);
     private final UserContext context;
+    private final AppHostUI ui;
     private final RemAppCommandRegistry commands;
 
     //  ● Server actions
@@ -54,6 +55,7 @@ final class AppHostCommands {
     /** Binds local actions only to known commands and adds the desktop About dialog. */
     private void register(MainWindow main, AppHostForms forms) {
         commands.registerLocal(definitions.get("ShowAppFolder"), main::showAppFolder);
+        commands.registerLocal(definitions.get("ApplicationSettings"), () -> ui.showApplicationSettings(main));
         commands.registerLocal(definitions.get("ToggleLog"), main::toggleLog);
         commands.registerLocal(definitions.get("ClearLog"), LogBox::clear);
         commands.registerLocal(definitions.get("ToggleCommands"), main::toggleLeftSidebar);
@@ -78,7 +80,8 @@ final class AppHostCommands {
 
     //  ● Construction
     /** Resolves definitions in isolation before publishing the authenticated window. */
-    AppHostCommands(UserContext context, Map<String, Object> packet) {
+    AppHostCommands(UserContext context, Map<String, Object> packet, AppHostUI ui) {
+        this.ui = ui;
         this.context = context;
         commands = new RemAppCommandRegistry(context);
         registry = DesktopSessionRegistry.loadJson(Json.serialize(packet.get("Registry")));
@@ -110,13 +113,11 @@ final class AppHostCommands {
         }
         var menu = groups.entrySet().stream().sorted(Comparator.comparing(group -> "CRM".equalsIgnoreCase(group.getKey())))
                 .map(group -> commands.createGroup(group.getKey(), group.getValue())).toList();
-        main.configureUi(toolbar, commands::canExecute, commands::executeAsync, selector -> {
-            selector.getItems().setAll(Ui.supportedThemes());
-            selector.setValue(Ui.DARK_THEME);
-            selector.setOnAction(event -> Ui.applyTheme(selector.getValue()));
-        }, (sidebar, content) -> {
-            forms.setContent(content);
-            sidebar.showAppForm(CommandTreeViewForm.createFormContext(menu, commands::canExecute, commands::executeAsync));
-        });
+        main.configureUi(toolbar, commands::canExecute, commands::executeAsync, ui::initializeThemeSelector,
+                (sidebar, content) -> {
+                    forms.setContent(content);
+                    sidebar.showAppForm(CommandTreeViewForm.createFormContext(menu,
+                            commands::canExecute, commands::executeAsync));
+                });
     }
 }

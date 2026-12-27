@@ -26,4 +26,10 @@ Build from the repository root with `mvn -pl :minicrm-remapp -am install`. With 
 
 The toolbar and sidebar use the commands available to the signed-in user. Opening an existing form selects its tab. New forms load their lookups asynchronously and use the same session definitions for reference dialogs. The API handles reads, edits and FactBox requests.
 
-Administrators can view connection metadata and toggle SQL logging on the server. The client requests SQL statements after the server confirms the change. The theme selector applies to the current session. Persistent settings, account administration, password changes and translations are pending.
+Administrators can view connection metadata and toggle SQL logging on the server. The client requests SQL statements after the server confirms the change.
+
+## Application settings
+
+The client loads the signed-in user’s theme before opening the workspace. The toolbar saves a theme selection to the API and restores the previous choice if the server rejects it. **Application Settings** edits the scopes supplied by the server, sends only changed values and reloads the effective settings after saving.
+
+**Web API Address** saves a local preference for the next sign-in. Editing the address leaves the current session connected to its original server. Account administration, password changes and translations are pending.

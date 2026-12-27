@@ -232,11 +232,18 @@ final class AppHostStartup {
         failureMessage = "Could not initialize the signed-in Mini CRM session.";
         owner.setStatus("Loading the Mini CRM session…");
         var api = AppHost.api();
+        var ui = new AppHostUI(address);
         return api.getStartupInfo(true).thenComposeAsync(info -> {
             if (cancelled)
                 throw new CancellationException();
             if (info.step() != StartupStep.Ready)
                 throw new IllegalStateException("The API did not accept the signed-in session.");
+            failureMessage = "Could not load the Mini CRM settings.";
+            return ui.applyStartupSettings();
+        }, Platform::runLater).thenComposeAsync(ignored -> {
+            if (cancelled)
+                throw new CancellationException();
+            failureMessage = "Could not load the Mini CRM session profile.";
             return AppHost.operation("App.GetStringResources");
         }, Platform::runLater).thenComposeAsync(result -> {
             if (cancelled)
@@ -248,7 +255,7 @@ final class AppHostStartup {
             owner.setStatus("Loading the desktop registry…");
             failureMessage = "Could not load the Mini CRM desktop registry.";
             return AppHost.operation("App.GetDesktopRegistry")
-                    .thenApplyAsync(packet -> new AppHostCommands(new UserContext(user), packet))
+                    .thenApplyAsync(packet -> new AppHostCommands(new UserContext(user), packet, ui))
                     .thenAcceptAsync(commands -> {
                         if (cancelled)
                             return;
