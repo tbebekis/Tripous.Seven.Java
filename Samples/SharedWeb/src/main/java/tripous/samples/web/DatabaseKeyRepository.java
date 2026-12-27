@@ -36,11 +36,17 @@ import tripous.data.DbConnectionInfo;
 /** Append-only Tink key ring shared by the web hosts of one application database. */
 public final class DatabaseKeyRepository {
     private static final Duration LIFETIME = Duration.ofDays(90);
+    private static final Duration PROPAGATION = Duration.ofDays(2);
+    private static final Duration CACHE_LIFETIME = Duration.ofHours(24);
     private final Supplier<DbConnectionInfo> connection;
     private final Supplier<Instant> clock;
     private final KeyCertificate certificate;
     private Aead current;
-    private Instant expires;
+    private Instant refreshAt;
+
+    /** A successor can already be available for reads before it becomes primary. */
+    private record Ring(List<KeysetHandle> keys, int primaryId, Instant nextChange) {
+    }
 
     /** Database values are kept verbatim for the certificate label. */
     private record Entry(String created, String xml) {
@@ -83,7 +89,7 @@ public final class DatabaseKeyRepository {
 
     //  ● Database access
     /** Reads outside SqlStore diagnostics so key material never enters statement logs. */
-    private List<KeysetHandle> load(DbConnectionInfo info, Instant now) throws SQLException, GeneralSecurityException {
+    private Ring load(DbConnectionInfo info, Instant now) throws SQLException, GeneralSecurityException {
         var settings = info.getSqlProvider().normalizeConnectionString(info.jdbcConnectionSettings());
         var keys = new ArrayList<KeysetHandle>();
         var entries = new HashMap<String, Entry>();
@@ -95,21 +101,29 @@ public final class DatabaseKeyRepository {
                     entries.put(rows.getString(1), new Entry(rows.getString(2), rows.getString(3)));
             }
         }
-        Instant last = null;
+        Instant lastExpiry = null;
+        Instant activeExpiry = null;
+        int primaryId = 0;
         for (int i = 1; i <= entries.size(); i++) {
             var entry = entries.get(id(i));
             if (entry == null)
                 throw new GeneralSecurityException("Missing key generation.");
             Instant created = Instant.parse(entry.created());
-            if (last != null && created.isBefore(last.plus(LIFETIME)))
+            if (lastExpiry != null && created.isBefore(lastExpiry.minus(PROPAGATION)))
                 throw new GeneralSecurityException("Invalid key creation time.");
             var key = decode(entry.xml(), id(i) + ":" + entry.created());
             if (key.getPrimary().getId() != i)
                 throw new GeneralSecurityException("Unexpected key generation.");
             keys.add(key);
-            last = created;
+            // An early successor starts at its predecessor's expiry. A late one starts immediately.
+            boolean active = lastExpiry == null || !now.isBefore(lastExpiry) && !now.isBefore(created);
+            lastExpiry = created.plus(LIFETIME);
+            if (active) {
+                primaryId = i;
+                activeExpiry = lastExpiry;
+            }
         }
-        if (last == null || !now.isBefore(last.plus(LIFETIME))) {
+        if (lastExpiry == null || !now.isBefore(lastExpiry.minus(PROPAGATION))) {
             var key = KeysetHandle.newBuilder().setConfiguration(RegistryConfiguration.get())
                     .addEntry(KeysetHandle.generateEntryFromParameters(PredefinedAeadParameters.AES256_GCM)
                             .withFixedId(keys.size() + 1).makePrimary()).build();
@@ -128,13 +142,16 @@ public final class DatabaseKeyRepository {
                     throw new SQLException("Could not store the data protection key.");
             }
             keys.add(key);
-            last = now;
+            if (lastExpiry == null || !now.isBefore(lastExpiry)) {
+                primaryId = keys.size();
+                activeExpiry = now.plus(LIFETIME);
+            }
         }
-        expires = last.plus(LIFETIME);
-        return keys;
+        Instant nextChange = primaryId == keys.size() ? activeExpiry.minus(PROPAGATION) : activeExpiry;
+        return new Ring(keys, primaryId, nextChange);
     }
     /** A competing process may have committed the same generation. Reload its key once. */
-    private List<KeysetHandle> refresh(DbConnectionInfo info, Instant now) throws GeneralSecurityException, SQLException {
+    private Ring refresh(DbConnectionInfo info, Instant now) throws GeneralSecurityException, SQLException {
         try {
             return load(info, now);
         } catch (SQLException failure) {
@@ -162,10 +179,10 @@ public final class DatabaseKeyRepository {
     }
 
     //  ● Rotation
-    /** Uses the latest key for writes and keeps all previous key IDs for reads. */
+    /** Refreshes on demand at least daily and at preparation and activation boundaries. */
     synchronized Aead activeRing() {
         Instant now = clock.get();
-        if (current != null && now.isBefore(expires))
+        if (current != null && now.isBefore(refreshAt))
             return current;
         current = null;
         var info = connection.get();
@@ -173,16 +190,18 @@ public final class DatabaseKeyRepository {
             throw new IllegalStateException("The application database is not ready.");
         try {
             AeadConfig.register();
-            var keys = refresh(info, now);
+            var ring = refresh(info, now);
             var builder = KeysetHandle.newBuilder().setConfiguration(RegistryConfiguration.get());
-            for (var key : keys) {
+            for (var key : ring.keys()) {
                 var primary = key.getPrimary();
                 var entry = KeysetHandle.importKey(primary.getKey()).withFixedId(primary.getId());
-                if (key == keys.getLast())
+                if (primary.getId() == ring.primaryId())
                     entry.makePrimary();
                 builder.addEntry(entry);
             }
             current = builder.build().getPrimitive(RegistryConfiguration.get(), Aead.class);
+            Instant daily = now.plus(CACHE_LIFETIME);
+            refreshAt = daily.isBefore(ring.nextChange()) ? daily : ring.nextChange();
             return current;
         } catch (Exception failure) {
             // Provider diagnostics may contain bound key material.
