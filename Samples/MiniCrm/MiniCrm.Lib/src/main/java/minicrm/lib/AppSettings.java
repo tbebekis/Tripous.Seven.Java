@@ -71,11 +71,20 @@ public final class AppSettings {
         if (def.kind() == ConfigValueKind.Object && Strings.isBlank(def.editorClassName())) {
             throw new SecurityException("The requested setting is read-only.");
         }
-        if (def.kind() != ConfigValueKind.Object && value != null && value.length() > 512
-                || def.kind() == ConfigValueKind.Boolean && !"true".equalsIgnoreCase(value) && !"false".equalsIgnoreCase(value)
-                || Theme.equals(def.name()) && (value == null || !themes.contains(value))
-                || def.kind() == ConfigValueKind.Lookup && !choices(def).containsKey(value)) {
+        if (def.kind() != ConfigValueKind.Object && value != null && value.length() > 512) {
             throw new IllegalArgumentException("Invalid value for '" + def.titleKey() + "'.");
+        }
+        if (def.kind() == ConfigValueKind.Boolean) {
+            String text = Strings.trim(value);
+            if (!"true".equalsIgnoreCase(text) && !"false".equalsIgnoreCase(text)) {
+                throw new IllegalArgumentException("Invalid value for '" + def.titleKey() + "'.");
+            }
+        }
+        if (Theme.equals(def.name()) && (value == null || !themes.contains(value))) {
+            throw new IllegalArgumentException("Invalid theme.");
+        }
+        if (def.kind() == ConfigValueKind.Lookup && !choices(def).containsKey(value)) {
+            throw new IllegalArgumentException("Invalid choice for '" + def.titleKey() + "'.");
         }
     }
 

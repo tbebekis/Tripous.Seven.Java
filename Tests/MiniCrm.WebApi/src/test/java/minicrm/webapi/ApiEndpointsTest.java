@@ -196,6 +196,15 @@ class ApiEndpointsTest {
         var changes = Map.of("Scope", "User", "Values", Map.of("Ui.Theme", "Forest"));
         operation(regular, "Settings.Save", Map.of("Changes", Json.serialize(changes)), false);
         operation(regular, "Settings.Save", Map.of("Changes", changes), true);
+        var invalidTheme = Map.of("Scope", "User", "Values", Map.of("Ui.Theme", "Unknown"));
+        assertEquals("Invalid theme.", operation(regular, "Settings.Save",
+                Map.of("Changes", invalidTheme), false).get("ErrorText"));
+        var invalidChoice = Map.of("Scope", "User", "Values", Map.of("MiniCrm.DefaultActivityTypeId", "99"));
+        assertEquals("Invalid choice for 'Default Activity Type'.", operation(regular, "Settings.Save",
+                Map.of("Changes", invalidChoice), false).get("ErrorText"));
+        var tooLong = Map.of("Scope", "User", "Values", Map.of("Ui.Theme", "x".repeat(513)));
+        assertEquals("Invalid value for 'Theme'.", operation(regular, "Settings.Save",
+                Map.of("Changes", tooLong), false).get("ErrorText"));
         var packet = (Map<?, ?>) operation(regular, "Settings.Load", Map.of(), true).get("Settings");
         var scopes = (Map<?, ?>) packet.get("Scopes");
         assertFalse(scopes.containsKey("System"));

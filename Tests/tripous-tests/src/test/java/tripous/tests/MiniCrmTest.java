@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -164,6 +165,25 @@ class MiniCrmTest {
                 assertEquals(1, data.listSelect(select, filters));
                 assertEquals("CUST-001", data.listTable().rows().getFirst().get("CustomerId"));
             }
+        }
+    }
+    /** Accepts padded Boolean text only through the local settings path. */
+    @Test
+    void localBooleanSettings() throws Exception {
+        var context = new UserContext(host.createFirstAccount("crmadmin", "CRM Admin", "Demo!Pass12345"));
+        var def = DataRegistry.addConfigProperty("UseUsers");
+        def.setTitleKey("Use Users");
+        def.setKind(ConfigValueKind.Boolean).setScopes(EnumSet.of(ConfigScope.System));
+        for (String value : List.of("\u00a0TrUe\u0085", " false\t")) {
+            String changes = Json.serialize(new ConfigDialogChanges(ConfigScope.System, Map.of("UseUsers", value)));
+            assertThrows(SecurityException.class, () -> AppSettings.saveJson(changes, context));
+            AppSettings.saveJson(changes, context, true);
+            assertEquals(value, Config.getValue("UseUsers", ConfigScope.System, context));
+        }
+        for (String value : List.of(" ", "tr ue", "1")) {
+            String changes = Json.serialize(new ConfigDialogChanges(ConfigScope.System, Map.of("UseUsers", value)));
+            assertEquals("Invalid value for 'Use Users'.", assertThrows(IllegalArgumentException.class,
+                    () -> AppSettings.saveJson(changes, context, true)).getMessage());
         }
     }
     /** Validates scoped settings, login and session cleanup. */
