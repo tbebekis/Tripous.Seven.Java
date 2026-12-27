@@ -26,4 +26,4 @@ For a disposable development database, run `mvn -Pdevelopment -pl :minicrm-app c
 
 ## MiniCrm.WebApi
 
-[MiniCrm.WebApi](MiniCrm.WebApi/ReadMe.md) is the Spring Boot HTTPS host for the remote clients. The initial host exposes the service page and readiness probe. Database setup, sessions and remote routes follow separately.
+[MiniCrm.WebApi](MiniCrm.WebApi/ReadMe.md) is the Spring Boot HTTPS host for the remote clients. The host prepares the database and reports setup status on its home page. Sessions and remote routes follow separately.

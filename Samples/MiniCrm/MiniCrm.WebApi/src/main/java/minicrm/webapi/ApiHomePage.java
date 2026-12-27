@@ -8,6 +8,8 @@
 
 package minicrm.webapi;
 
+import java.sql.SQLException;
+
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -19,6 +21,14 @@ import org.springframework.web.util.HtmlUtils;
 /** Public introduction and host readiness for the remote clients. */
 @RestController
 final class ApiHomePage {
+    private final AppDb database;
+
+    //  ● Construction
+    /** Keeps the shared database so the page reflects setup without a restart. */
+    ApiHomePage(AppDb database) {
+        this.database = database;
+    }
+
     //  ● Public routes
     /** Reports web host availability independently of database setup. */
     @GetMapping("/health/ready")
@@ -27,7 +37,9 @@ final class ApiHomePage {
     }
     /** Displays the service address without exposing local configuration. */
     @GetMapping(value = "/", produces = MediaType.TEXT_HTML_VALUE)
-    String show(HttpServletRequest request) {
+    String show(HttpServletRequest request) throws SQLException {
+        var accounts = database.getAccounts();
+        String status = accounts != null && accounts.hasUsers() ? "Ready" : "Setup required";
         return """
                 <!doctype html>
                 <html lang="en">
@@ -56,11 +68,11 @@ final class ApiHomePage {
                       <dt>API URL</dt>
                       <dd><code>%s</code></dd>
                       <dt>Status</dt>
-                      <dd>Setup required</dd>
+                      <dd>%s</dd>
                     </dl>
                   </main>
                 </body>
                 </html>
-                """.formatted(HtmlUtils.htmlEscape(request.getRequestURL().toString()));
+                """.formatted(HtmlUtils.htmlEscape(request.getRequestURL().toString()), status);
     }
 }

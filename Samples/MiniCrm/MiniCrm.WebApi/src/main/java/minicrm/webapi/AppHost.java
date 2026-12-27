@@ -9,8 +9,10 @@
 package minicrm.webapi;
 
 import java.io.IOException;
+import java.sql.SQLException;
 
 import jakarta.servlet.Filter;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import minicrm.lib.AppSettings;
 import org.springframework.boot.SpringApplication;
@@ -19,7 +21,11 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.env.Environment;
+import tripous.StartupInfo;
+import tripous.StartupStep;
 import tripous.SysConfig;
+import tripous.UserContext;
+import tripous.data.AppUserAccounts;
 import tripous.logging.FileLogListener;
 import tripous.logging.Logger;
 import tripous.remoteops.RemOp;
@@ -48,15 +54,36 @@ public final class AppHost implements AutoCloseable {
         listener = new FileLogListener(null, NAME + ".log");
     }
 
+    //  ● Database
+    /** Prepares configured services before the server starts accepting requests. */
+    @Bean
+    AppDb database(Environment environment) throws IOException, SQLException {
+        var database = new AppDb(environment);
+        database.initialize();
+        return database;
+    }
+    /** Resolves the next step and only queries login cultures when sign-in is required. */
+    static StartupInfo getStartupInfo(AppUserAccounts accounts, UserContext context) throws SQLException {
+        var info = StartupInfo.resolve(accounts == null, accounts == null ? null : accounts.hasUsers(), context != null);
+        return info.step() == StartupStep.RequiresLogin ? info.withSupportedCultures(AppDb.loadLoginCultures()) : info;
+    }
+
     //  ● HTTP
     /** Rejects insecure requests and prevents caching of API responses. */
     @Bean
-    Filter httpsFilter() {
+    Filter httpsFilter(AppDb database) {
         return (request, response, chain) -> {
             var http = (HttpServletResponse) response;
             http.setHeader("Cache-Control", "no-store");
             if (!request.isSecure()) {
                 http.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+                return;
+            }
+            String path = ((HttpServletRequest) request).getServletPath();
+            if ((path.equals("/api") || path.startsWith("/api/"))
+                    && !path.equals("/api/startup") && !path.startsWith("/api/startup/")
+                    && database.getReadyConnection() == null) {
+                http.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
                 return;
             }
             chain.doFilter(request, response);
