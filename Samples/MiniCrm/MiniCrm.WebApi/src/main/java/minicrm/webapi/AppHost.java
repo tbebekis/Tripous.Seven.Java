@@ -98,7 +98,7 @@ public final class AppHost implements AutoCloseable {
         database.initialize();
         return database;
     }
-    /** Loads the optional certificate at startup and defers database access until first use. */
+    /** Loads the optional certificate and preloads keys only when the database is ready. */
     @Bean
     static DataProtectionProvider dataProtection(AppDb database, Environment environment)
             throws IOException, GeneralSecurityException {
@@ -113,7 +113,15 @@ public final class AppHost implements AutoCloseable {
             } else {
                 repository = new DatabaseKeyRepository(database::getReadyConnection, Path.of(path), password);
             }
-            return new DataProtectionProvider(NAME, repository);
+            var provider = new DataProtectionProvider(NAME, repository);
+            if (database.getReadyConnection() != null) {
+                try {
+                    provider.preload();
+                } catch (IllegalStateException failure) {
+                    Logger.warn(NAME, "KeyRingPreload", "Could not preload data protection keys. The first use will retry.");
+                }
+            }
+            return provider;
         } finally {
             Arrays.fill(password, (char) 0);
         }

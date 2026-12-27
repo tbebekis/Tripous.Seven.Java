@@ -33,6 +33,9 @@ import tripous.data.DbSchemas;
 import tripous.data.DbServerType;
 import tripous.data.Schemas;
 import tripous.data.SqlStore;
+import tripous.logging.LogEntry;
+import tripous.logging.LogListener;
+import tripous.logging.Logger;
 import tripous.samples.web.WebApiSetup;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -146,7 +149,10 @@ class AppDbTest {
         Path chosen = folder.resolve("chosen.db3");
         db.createDatabase(DbServerType.Sqlite, "Data Source=" + chosen);
         assertTrue(Files.exists(chosen));
+        var store = new SqlStore(db.getReadyConnection());
+        assertEquals(0, store.integerResult("select count(*) from DataProtectionKey", -1));
         String token = protector.protect("after setup");
+        assertEquals(1, store.integerResult("select count(*) from DataProtectionKey", -1));
         var restarted = AppHost.dataProtection(db, env).createProtector("MiniCrm.Access.v1");
         assertEquals("after setup", restarted.unprotect(token));
         assertTrue(Files.exists(folder.resolve("mini-crm.db3.connections.json")));
@@ -166,6 +172,40 @@ class AppDbTest {
         assertEquals(StartupStep.RequiresLogin, state.step());
         assertTrue(state.supportedCultures().length > 0);
         assertEquals(StartupStep.Ready, AppHost.getStartupInfo(db.getAccounts(), new UserContext(user)).step());
+    }
+    /** A transient failure logs a warning and leaves the same provider usable after recovery. */
+    @Test
+    void retryFailedPreload() throws Exception {
+        var env = new MockEnvironment();
+        var db = new AppDb(env);
+        db.initialize();
+        db.createDatabase(DbServerType.Sqlite, "Data Source=" + folder.resolve("retry.db3"));
+        var store = new SqlStore(db.getReadyConnection());
+        store.execSql("""
+                create trigger blockPreload before insert on DataProtectionKey
+                begin select raise(abort, 'temporary failure'); end
+                """);
+        var warnings = new ArrayList<String>();
+        var listener = new LogListener(false) {
+            @Override
+            public void processLog(LogEntry entry) {
+                if ("KeyRingPreload".equals(entry.eventId()))
+                    warnings.add(entry.text());
+            }
+        };
+        listener.register();
+        try {
+            var provider = AppHost.dataProtection(db, env);
+            Logger.flush();
+            assertEquals(List.of("Could not preload data protection keys. The first use will retry."), warnings);
+            assertEquals(0, store.integerResult("select count(*) from DataProtectionKey", -1));
+            store.execSql("drop trigger blockPreload");
+            var protector = provider.createProtector("MiniCrm.Access.v1");
+            assertEquals("recovered", protector.unprotect(protector.protect("recovered")));
+            assertEquals(1, store.integerResult("select count(*) from DataProtectionKey", -1));
+        } finally {
+            listener.unregister();
+        }
     }
     /** A failed second batch preserves the first commit and leaves active sessions untouched. */
     @Test
@@ -261,7 +301,11 @@ class AppDbTest {
         env.setActiveProfiles(profile);
         var db = new AppDb(env);
         db.initialize();
-        var sessions = AppHost.apiSessions(db, AppHost.dataProtection(db, env));
+        var store = new SqlStore(db.getReadyConnection());
+        assertEquals(0, store.integerResult("select count(*) from DataProtectionKey", -1));
+        var provider = AppHost.dataProtection(db, env);
+        assertEquals(1, store.integerResult("select count(*) from DataProtectionKey", -1));
+        var sessions = AppHost.apiSessions(db, provider);
         var tokens = sessions.login(db.getAccounts(), "tester", password, null);
         assertTrue(sessions.authenticate(tokens.accessToken()).userContext().currentUser().isGod());
         var restarted = AppHost.apiSessions(db, AppHost.dataProtection(db, env));

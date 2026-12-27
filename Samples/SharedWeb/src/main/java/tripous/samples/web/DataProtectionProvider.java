@@ -58,6 +58,10 @@ public final class DataProtectionProvider {
         var handle = KeysetHandle.generateNew(PredefinedAeadParameters.AES256_GCM, configuration);
         return handle.getPrimitive(configuration, Aead.class);
     }
+    /** Loads the current key ring without issuing a token. Later operations retry a failed load. */
+    public void preload() {
+        keySource.get();
+    }
     /** Binds both names to the ciphertext with length prefixes to prevent ambiguous pairs. */
     public DataProtector createProtector(String purpose) {
         byte[] usage = encodeName(purpose);
