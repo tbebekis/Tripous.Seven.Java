@@ -8,6 +8,7 @@
 
 package minicrm.webapi.remoteoperations;
 
+import tripous.Strings;
 import tripous.remoteops.*;
 
 /** Resets an account password and revokes all its sessions in the same transaction. */
@@ -24,7 +25,7 @@ public final class ResetPasswordOperation extends PasswordOperation {
     public RemoteResponse execute(RemoteRequest request) {
         String id = readText(request, "UserId");
         String password = readText(request, "NewPassword");
-        if (id == null || id.isBlank() || password == null || password.isBlank())
+        if (Strings.isBlank(id) || Strings.isBlank(password))
             return failure("The target account and new password are required.");
         return executeAccountOperation((accounts, sessions) ->
                 accounts.resetPassword(userContext(), id, password, sessions::revokeForUser));

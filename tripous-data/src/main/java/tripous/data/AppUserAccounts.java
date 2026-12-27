@@ -10,6 +10,7 @@ package tripous.data;
 
 import tripous.AppUser;
 import tripous.Sec;
+import tripous.Strings;
 import tripous.UserContext;
 import tripous.UserLevel;
 
@@ -80,7 +81,7 @@ public class AppUserAccounts {
                 if (!Sec.verifyPassword(password, oldHash, oldSalt, passwordIterations)) {
                     return null;
                 }
-                String culture = cultureCode == null || cultureCode.isBlank() ? rows.getString(5) : cultureCode;
+                String culture = Strings.isBlank(cultureCode) ? rows.getString(5) : cultureCode;
                 user = profile(rows, culture).lastLoginAt(Instant.now()).build();
             }
             var params = new SqlParams().add("LastLoginAt", LocalDateTime.ofInstant(user.lastLoginAt(), ZoneOffset.UTC))
@@ -102,14 +103,14 @@ public class AppUserAccounts {
     //  ● Validation
     /** Checks a required nonblank input without modifying whitespace in passwords. */
     private static void requireText(String value, String name) {
-        if (value == null || value.isBlank()) {
+        if (Strings.isBlank(value)) {
             throw new IllegalArgumentException(name + " is required.");
         }
     }
     /** Trims account names and checks the corresponding schema length. */
     private static String checkedName(String value, String name, int maximum) {
         requireText(value, name);
-        String result = value.strip();
+        String result = Strings.trim(value);
         if (result.length() > maximum) {
             throw new IllegalArgumentException(name + " exceeds " + maximum + " characters.");
         }
@@ -118,7 +119,7 @@ public class AppUserAccounts {
     /** Requires an identified administrator or God user before consulting the database. */
     private static AppUser administrator(UserContext context) {
         var actor = context == null ? null : context.currentUser();
-        if (actor == null || actor.id() == null || actor.id().isBlank() || !(actor.isAdmin() || actor.isGod())) {
+        if (actor == null || Strings.isBlank(actor.id()) || !(actor.isAdmin() || actor.isGod())) {
             throw new SecurityException("An administrator or God user is required.");
         }
         return actor;
@@ -216,7 +217,7 @@ public class AppUserAccounts {
     }
     /** Keeps the session language. Null selects the stored preference and empty means no language. */
     public AppUser findActiveProfile(String id, String sessionCultureCode) throws SQLException {
-        if (id == null || id.isBlank()) {
+        if (Strings.isBlank(id)) {
             return null;
         }
         String sql = "select " + profileFields + " from " + tableName + " where Id = :Id and " + active;
@@ -289,10 +290,10 @@ public class AppUserAccounts {
      */
     public AppUser authenticate(String userName, String password, String cultureCode,
                                 IAuthenticationAction beforeCommit) throws SQLException {
-        if (userName == null || userName.isBlank() || password == null || password.isEmpty()) {
+        if (Strings.isBlank(userName) || password == null || password.isEmpty()) {
             return null;
         }
-        return readActiveUser(userName.strip(), password, cultureCode, beforeCommit);
+        return readActiveUser(Strings.trim(userName), password, cultureCode, beforeCommit);
     }
 
     //  ● Password changes
@@ -308,7 +309,7 @@ public class AppUserAccounts {
         }
         requireText(newPassword, "New password");
         String id = context == null || context.currentUser() == null ? null : context.currentUser().id();
-        if (id == null || id.isBlank()) {
+        if (Strings.isBlank(id)) {
             throw new SecurityException("An active account is required.");
         }
         try (var transaction = store.beginTransactionContext()) {

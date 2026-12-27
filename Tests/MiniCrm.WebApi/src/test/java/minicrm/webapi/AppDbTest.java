@@ -202,6 +202,52 @@ class AppDbTest {
         worker.cleanUp();
         assertEquals(1, store.integerResult(count, -1));
     }
+    /** A Unicode-only bootstrap field must not trigger installation in either profile. */
+    @ParameterizedTest
+    @ValueSource(strings = {"development", "production"})
+    void blankBootstrap(String profile) throws Exception {
+        String spaces = "\u0085\u00A0\u2007\u202F";
+        var path = folder.resolve("blank.db3");
+        var env = new MockEnvironment().withProperty("minicrm.connection-string", "Data Source=" + path);
+        env.setActiveProfiles(profile);
+        for (String field : List.of("user-name", "full-name", "password")) {
+            env.setProperty("minicrm.bootstrap.user-name", "tester");
+            env.setProperty("minicrm.bootstrap.full-name", "Test Account");
+            env.setProperty("minicrm.bootstrap.password", UUID.randomUUID().toString());
+            env.setProperty("minicrm.bootstrap." + field, spaces);
+            var db = new AppDb(env);
+            db.initialize();
+            assertNull(db.getReadyConnection());
+            assertFalse(Files.exists(path));
+        }
+    }
+    /** Account names use .NET trimming while passwords retain every character. */
+    @Test
+    void unicodeAccountFields() throws Exception {
+        String spaces = "\u0085\u00A0\u2007\u202F";
+        var db = new AppDb(new MockEnvironment().withProperty("minicrm.connection-string", spaces));
+        db.initialize();
+        assertNull(db.getConfiguredConnection());
+        assertThrows(IllegalArgumentException.class, () -> db.createDatabase(DbServerType.Sqlite, spaces));
+        db.createDatabase(DbServerType.Sqlite, "Data Source=" + folder.resolve("unicode.db3"));
+        var accounts = db.getAccounts();
+        String core = UUID.randomUUID().toString();
+        String password = spaces + core + spaces;
+        assertThrows(IllegalArgumentException.class, () -> accounts.createFirstAdministrator(spaces, "Test", password));
+        assertThrows(IllegalArgumentException.class, () -> accounts.createFirstAdministrator("tester", "Test", spaces));
+        String name = "t".repeat(64);
+        String full = "F".repeat(96);
+        var user = accounts.createFirstAdministrator(spaces + name + spaces, spaces + full + spaces, password);
+        assertEquals(name, user.userName());
+        assertEquals(full, user.fullName());
+        assertNull(accounts.authenticate(name, core));
+        var profile = accounts.authenticate(spaces + name + spaces, password, spaces);
+        assertEquals("en-US", profile.cultureCode());
+        var owner = new UserContext(user);
+        assertThrows(IllegalArgumentException.class, () -> accounts.createUser(owner, "other", "Other", spaces));
+        assertThrows(IllegalArgumentException.class, () -> accounts.changePassword(owner, password, spaces));
+        assertThrows(IllegalArgumentException.class, () -> accounts.resetPassword(owner, user.id(), spaces));
+    }
     /** Valid unattended credentials allow automatic database creation in either profile. */
     @ParameterizedTest
     @ValueSource(strings = {"development", "production"})

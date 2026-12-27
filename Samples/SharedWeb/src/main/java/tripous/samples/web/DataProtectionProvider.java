@@ -19,6 +19,7 @@ import com.google.crypto.tink.KeysetHandle;
 import com.google.crypto.tink.RegistryConfiguration;
 import com.google.crypto.tink.aead.AeadConfig;
 import com.google.crypto.tink.aead.PredefinedAeadParameters;
+import tripous.Strings;
 
 /** Creates purpose-specific protectors within one web application's key ring. */
 public final class DataProtectionProvider {
@@ -28,7 +29,7 @@ public final class DataProtectionProvider {
     //  ● Context
     /** Preserves exact names and rejects text that UTF-8 would silently replace. */
     private static byte[] encodeName(String name) {
-        if (name == null || name.isBlank() || !StandardCharsets.UTF_8.newEncoder().canEncode(name))
+        if (Strings.isBlank(name) || !StandardCharsets.UTF_8.newEncoder().canEncode(name))
             throw new IllegalArgumentException("A valid application name and purpose are required.");
         return name.getBytes(StandardCharsets.UTF_8);
     }

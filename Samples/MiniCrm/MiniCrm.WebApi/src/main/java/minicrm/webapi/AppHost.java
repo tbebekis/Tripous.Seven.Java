@@ -30,6 +30,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import tripous.StartupInfo;
 import tripous.StartupStep;
+import tripous.Strings;
 import tripous.SysConfig;
 import tripous.UserContext;
 import tripous.data.AppUserAccounts;
@@ -105,7 +106,7 @@ public final class AppHost implements AutoCloseable {
         char[] password = environment.getProperty("minicrm.key-certificate-password", "").toCharArray();
         try {
             DatabaseKeyRepository repository;
-            if (path == null || path.isBlank()) {
+            if (Strings.isBlank(path)) {
                 if (password.length != 0)
                     throw new IllegalStateException("Missing data protection certificate path.");
                 repository = new DatabaseKeyRepository(database::getReadyConnection);

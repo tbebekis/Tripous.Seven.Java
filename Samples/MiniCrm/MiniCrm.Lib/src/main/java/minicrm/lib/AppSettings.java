@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 
 import tripous.Json;
+import tripous.Strings;
 import tripous.UserContext;
 import tripous.data.*;
 
@@ -29,11 +30,11 @@ public final class AppSettings {
     /** Requires an active account and administrative access for shared scopes. */
     private static boolean canEdit(ConfigScope scope, UserContext context) {
         var user = context == null ? null : context.currentUser();
-        if (scope == null || user == null || !user.isActive() || user.id() == null || user.id().isBlank()) {
+        if (scope == null || user == null || !user.isActive() || Strings.isBlank(user.id())) {
             return false;
         }
         return scope == ConfigScope.User || (user.isAdmin() || user.isGod())
-                && (scope == ConfigScope.System || context.companyId() != null && !context.companyId().isBlank());
+                && (scope == ConfigScope.System || !Strings.isBlank(context.companyId()));
     }
     /** Applies the application allowlist after checking the registered descriptor. */
     private static boolean isAvailable(ConfigPropertyDef def, UserContext context, ConfigScope scope, boolean local) {
@@ -67,7 +68,7 @@ public final class AppSettings {
     }
     /** Checks a submitted setting against its server definition. */
     private static void validate(ConfigPropertyDef def, String value) throws SQLException {
-        if (def.kind() == ConfigValueKind.Object && (def.editorClassName() == null || def.editorClassName().isBlank())) {
+        if (def.kind() == ConfigValueKind.Object && Strings.isBlank(def.editorClassName())) {
             throw new SecurityException("The requested setting is read-only.");
         }
         if (def.kind() != ConfigValueKind.Object && value != null && value.length() > 512

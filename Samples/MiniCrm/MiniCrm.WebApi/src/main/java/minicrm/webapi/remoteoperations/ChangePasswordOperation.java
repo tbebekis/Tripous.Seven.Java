@@ -8,6 +8,7 @@
 
 package minicrm.webapi.remoteoperations;
 
+import tripous.Strings;
 import tripous.remoteops.*;
 
 /** Changes the password and retains only the initiating session. */
@@ -24,7 +25,7 @@ public final class ChangePasswordOperation extends PasswordOperation {
     public RemoteResponse execute(RemoteRequest request) {
         String current = readText(request, "CurrentPassword");
         String next = readText(request, "NewPassword");
-        if (current == null || current.isEmpty() || next == null || next.isBlank())
+        if (current == null || current.isEmpty() || Strings.isBlank(next))
             return failure("The current and new passwords are required.");
         return executeAccountOperation((accounts, sessions) ->
                 accounts.changePassword(userContext(), current, next, (transaction, id) ->

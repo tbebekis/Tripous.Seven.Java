@@ -74,7 +74,7 @@ class DataProtectionTest {
     @Test
     void validatesText() throws Exception {
         var provider = DataProtectionProvider.createEphemeral(APP);
-        for (String name : new String[] {null, "", "  ", "\uD800"}) {
+        for (String name : new String[] {null, "", "  ", "\u0085\u00A0\u202F", "\uD800"}) {
             assertThrows(IllegalArgumentException.class, () -> new DataProtectionProvider(name, () -> null));
             assertThrows(IllegalArgumentException.class, () -> provider.createProtector(name));
         }

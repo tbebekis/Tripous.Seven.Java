@@ -41,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Exercises a real embedded HTTPS host with an isolated account, certificate and database. */
 class ApiEndpointsTest {
+    private static final String SPACES = "\u0085\u00A0\u2007\u202F";
     @TempDir Path folder;
     private final String storePassword = UUID.randomUUID().toString();
     private final Path keytool = Path.of(System.getProperty("java.home"), "bin", "keytool");
@@ -120,7 +121,9 @@ class ApiEndpointsTest {
         send("startup/database", setup, 204);
         assertTrue(send("startup", null, 200).contains("RequiresFirstRun"));
         send("login", "{}", 503);
-        String first = Json.serialize(Map.of("UserName", "tester", "FullName", "Δοκιμή", "Password", password));
+        send("startup/first-account", Json.serialize(Map.of("UserName", "tester", "FullName", "Test", "Password", SPACES)), 400);
+        send("startup/first-account", Json.serialize(Map.of("UserName", SPACES, "FullName", "Test", "Password", password)), 400);
+        String first = Json.serialize(Map.of("UserName", SPACES + "tester", "FullName", "Δοκιμή" + SPACES, "Password", password));
         send("startup/first-account", first, 403, "Forwarded", "for=127.0.0.1");
         send("startup/first-account", "{}", 400);
         var tokens = Json.deserialize(send("startup/first-account", first, 200), TokenResponse.class);
@@ -139,7 +142,8 @@ class ApiEndpointsTest {
         send("refresh", "{\"RefreshToken\":false}", 400);
         send("login", "{\"CultureCode\":\"not-supported\"}", 400);
         send("login", "{\"UserName\":\"tester\",\"Password\":\"wrong\"}", 401);
-        String input = Json.serialize(Map.of("UserName", "tester", "Password", password, "CultureCode", cultures[0]));
+        send("login", Json.serialize(Map.of("UserName", "tester", "Password", "wrong", "CultureCode", SPACES)), 401);
+        String input = Json.serialize(Map.of("UserName", "tester" + SPACES, "Password", password, "CultureCode", cultures[0]));
         var tokens = Json.deserialize(send("login", input, 200), TokenResponse.class);
         assertTrue(tokens.expiresIn() > 0 && tokens.expiresIn() <= 900);
         String refresh = Json.serialize(Map.of("RefreshToken", tokens.refreshToken()));
@@ -305,7 +309,8 @@ class ApiEndpointsTest {
     }
     /** Exercises password whitespace, transaction rollback and session revocation over HTTPS. */
     private void operations(String god, SqlStore store) throws Exception {
-        String password = " " + UUID.randomUUID() + " ";
+        String core = UUID.randomUUID().toString();
+        String password = SPACES + core + SPACES;
         var create = Map.of("UserName", "regular", "FullName", "Regular User", "Password", password);
         operation(god, "AppUser.Create", create, true);
         var duplicate = operation(god, "AppUser.Create", create, false);
@@ -322,11 +327,13 @@ class ApiEndpointsTest {
         desktopRegistry(regular, false);
 
         String id = store.stringResult("select Id from " + DbConfig.sysAppUserTableName() + " where UserName = 'regular'", null);
-        String replacement = " " + UUID.randomUUID() + " ";
+        String replacement = SPACES + UUID.randomUUID() + SPACES;
         var change = Map.of("CurrentPassword", password, "NewPassword", replacement);
         var reset = Map.of("UserId", id, "NewPassword", UUID.randomUUID().toString());
         operation(regular, "AppUser.ResetPassword", reset, false);
-        operation(regular, "AppUser.ChangePassword", Map.of("CurrentPassword", password.strip(), "NewPassword", replacement), false);
+        operation(god, "AppUser.ResetPassword", Map.of("UserId", id, "NewPassword", SPACES), false);
+        operation(regular, "AppUser.ChangePassword", Map.of("CurrentPassword", password, "NewPassword", SPACES), false);
+        operation(regular, "AppUser.ChangePassword", Map.of("CurrentPassword", core, "NewPassword", replacement), false);
         store.execSql("create trigger failRevoke before update of RevokedAt on AppUserSession begin select raise(abort,'failed'); end");
         operation(god, "AppUser.ResetPassword", reset, false);
         var failure = operation(regular, "AppUser.ChangePassword", change, false);

@@ -16,6 +16,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 
 import tripous.AppUser;
+import tripous.Strings;
 import tripous.data.*;
 
 /** Coordinates first-run setup and publishes the account service after successful preparation. */
@@ -106,7 +107,7 @@ public abstract class AppDbBase {
         try (var tbl = SqlStores.createDefaultSqlStore().select(sql)) {
             for (var row : tbl.rows()) {
                 String culture = (String) row.get("CultureName");
-                if (culture != null && !culture.isBlank() && cultures.stream().noneMatch(culture::equalsIgnoreCase)) {
+                if (!Strings.isBlank(culture) && cultures.stream().noneMatch(culture::equalsIgnoreCase)) {
                     cultures.add(culture);
                 }
             }
@@ -125,7 +126,7 @@ public abstract class AppDbBase {
         }
         var info = connection;
         if (info == null) {
-            if (serverType == null || connectionString == null || connectionString.isBlank()) {
+            if (serverType == null || Strings.isBlank(connectionString)) {
                 throw new IllegalArgumentException("Supply a database provider and connection string.");
             }
             info = new DbConnectionInfo();

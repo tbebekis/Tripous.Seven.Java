@@ -18,6 +18,7 @@ import minicrm.lib.Registry;
 import org.springframework.core.env.Environment;
 import tripous.StartupInfo;
 import tripous.StartupStep;
+import tripous.Strings;
 import tripous.Sys;
 import tripous.data.AppUserAccounts;
 import tripous.data.DbConfig;
@@ -55,7 +56,7 @@ final class AppDb extends AppDbBase {
     void initialize() throws IOException, SQLException {
         String value = configuration.getProperty("minicrm.connection-string");
         DbConnectionInfo info;
-        if (value != null && !value.isBlank()) {
+        if (!Strings.isBlank(value)) {
             info = new DbConnectionInfo();
             info.setName(DbConfig.defaultConnectionName());
             info.setDbServerType(configuration.getProperty("minicrm.db-server-type", DbServerType.class, DbServerType.Sqlite));

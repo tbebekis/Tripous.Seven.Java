@@ -18,8 +18,15 @@ public final class Strings {
     private static boolean isWhitespace(char ch) {
         return ch >= '\t' && ch <= '\r' || ch == '\u0085' || Character.isSpaceChar(ch);
     }
-    /** Tests whether the text is missing or consists entirely of whitespace. */
-    private static boolean isBlank(String text) {
+
+    //  ● Construction
+    /** Prevents instantiation. */
+    private Strings() {
+    }
+
+    //  ● Whitespace
+    /** Tests whether the text is null, empty or composed entirely of .NET whitespace. */
+    public static boolean isBlank(String text) {
         if (text == null) {
             return true;
         }
@@ -30,13 +37,6 @@ public final class Strings {
         }
         return true;
     }
-
-    //  ● Construction
-    /** Prevents instantiation. */
-    private Strings() {
-    }
-
-    //  ● Whitespace
     /** Trims both ends using .NET whitespace rules. Null returns an empty string. */
     public static String trim(String text) {
         if (text == null) {

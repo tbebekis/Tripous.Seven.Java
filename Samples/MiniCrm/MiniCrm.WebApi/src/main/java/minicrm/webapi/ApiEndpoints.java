@@ -28,6 +28,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import tripous.Json;
 import tripous.JsonOptions;
+import tripous.Strings;
 import tripous.UserContext;
 import tripous.data.Db;
 import tripous.data.DbServerType;
@@ -221,11 +222,12 @@ final class ApiEndpoints {
             return ResponseEntity.status(403).build();
         var fields = fields(body);
         var input = new FirstAccountRequest(fields.text("UserName"), fields.text("FullName"), fields.text("Password"));
-        if (input.userName() == null || input.userName().isBlank() || input.userName().strip().length() > 64
-                || input.fullName() == null || input.fullName().isBlank() || input.fullName().strip().length() > 96
-                || input.password() == null || input.password().isBlank())
+        String name = Strings.trim(input.userName());
+        String fullName = Strings.trim(input.fullName());
+        if (name.isEmpty() || name.length() > 64 || fullName.isEmpty() || fullName.length() > 96
+                || Strings.isBlank(input.password()))
             return ResponseEntity.badRequest().build();
-        var user = database.createFirstAccount(input.userName(), input.fullName(), input.password());
+        var user = database.createFirstAccount(name, fullName, input.password());
         if (user == null)
             return ResponseEntity.status(409).build();
         return ok(sessions.getObject().createSession(user));
@@ -243,7 +245,7 @@ final class ApiEndpoints {
         var fields = fields(body);
         var input = new LoginRequest(fields.text("UserName"), fields.text("Password"), fields.text("CultureCode"));
         String culture = null;
-        if (input.cultureCode() != null && !input.cultureCode().isBlank()) {
+        if (!Strings.isBlank(input.cultureCode())) {
             culture = Arrays.stream(AppDb.loadLoginCultures()).filter(input.cultureCode()::equalsIgnoreCase)
                     .findFirst().orElse(null);
             if (culture == null)

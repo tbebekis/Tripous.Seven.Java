@@ -11,6 +11,7 @@ package tripous.samples.web;
 import java.sql.SQLException;
 
 import org.springframework.core.env.Environment;
+import tripous.Strings;
 import tripous.data.AppUserAccounts;
 
 /** Optional unattended installation for sample hosts. */
@@ -28,10 +29,10 @@ public final class FirstAccount {
     //  ● Bootstrap
     /** Checks the trimmed account limits before allowing automatic database creation. */
     public boolean hasCredentials() {
-        String name = configuration.getProperty(prefix + "user-name", "").strip();
-        String fullName = configuration.getProperty(prefix + "full-name", "").strip();
+        String name = Strings.trim(configuration.getProperty(prefix + "user-name"));
+        String fullName = Strings.trim(configuration.getProperty(prefix + "full-name"));
         return !name.isEmpty() && name.length() <= 64 && !fullName.isEmpty() && fullName.length() <= 96
-                && !configuration.getProperty(prefix + "password", "").isBlank();
+                && !Strings.isBlank(configuration.getProperty(prefix + "password"));
     }
     /** Leaves an existing installation untouched even when its administrator needs recovery. */
     public void bootstrap(AppUserAccounts accounts) throws SQLException {

@@ -65,13 +65,13 @@ public final class ApiSessions {
     }
     /** Rejects invalid credentials without masking key repository or database failures. */
     private SessionToken read(DataProtector protector, String text, Instant now) {
-        if (text == null || text.length() > 4096 || text.isBlank())
+        if (text == null || text.length() > 4096 || Strings.isBlank(text))
             return null;
         try {
             var token = Json.deserialize(protector.unprotect(text), SessionToken.class, json);
             if (token == null || token.expiresAt() == null || !token.expiresAt().isAfter(now)
-                    || token.sessionId() == null || token.sessionId().isBlank()
-                    || token.userId() == null || token.userId().isBlank() || token.version() < 1)
+                    || Strings.isBlank(token.sessionId())
+                    || Strings.isBlank(token.userId()) || token.version() < 1)
                 return null;
             return token;
         } catch (GeneralSecurityException failure) {
@@ -116,7 +116,7 @@ public final class ApiSessions {
     }
     /** Supplies a clock for deterministic lifetime checks. */
     ApiSessions(DbConnectionInfo connection, DataProtectionProvider protection, String applicationName, Supplier<Instant> clock) {
-        if (applicationName == null || applicationName.isBlank())
+        if (Strings.isBlank(applicationName))
             throw new IllegalArgumentException("Application name is required.");
         this.clock = Objects.requireNonNull(clock);
         access = protection.createProtector(applicationName + ".Access.v1");
