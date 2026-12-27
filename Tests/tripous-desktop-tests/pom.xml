@@ -13,6 +13,12 @@
     <dependencies>
         <dependency>
             <groupId>tripous</groupId>
+            <artifactId>minicrm-desktop</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>tripous</groupId>
             <artifactId>password-manager</artifactId>
             <version>${project.version}</version>
             <scope>test</scope>

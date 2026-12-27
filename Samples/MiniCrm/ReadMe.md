@@ -10,8 +10,10 @@ A host derives from `AppDbBase` and initializes the database before calling `Reg
 
 An activity may omit its contact. When a contact is selected, it must belong to the activity customer. Changing the customer clears the previous selection. The module checks ownership inside the save transaction, including customer detail rows. A contact referenced by an activity cannot move to another customer.
 
-## Desktop application
+## MiniCrm.Desktop
 
-The first target is a JavaFX application that connects directly to a database. The C# reference separates the data definitions and sample records in `MiniCrm.Lib`, the shared desktop window in `MiniCrm.Desktop`, and the startup and session logic in `MiniCrm.App`.
+The `minicrm-desktop` module provides the JavaFX [MainWindow](MiniCrm.Desktop/src/main/java/minicrm/desktop/MainWindow.java) and its [FXML layout](MiniCrm.Desktop/src/main/resources/minicrm/desktop/MainWindow.fxml). Build it from the repository root with `mvn -pl :minicrm-desktop -am install`.
 
-The desktop host is a separate step. The shared library has no application entry point.
+Each desktop host creates a new window for the signed-in session. Call `updateSessionStatus()` and `configureUi()` before `show()`. The window creates the toolbar and passes its theme selector and two pager handlers to the host on first opening. The host supplies commands, user preferences and form data sources. This allows the local and remote applications to use the same window.
+
+Both modules are libraries. The runnable desktop host is a separate step.

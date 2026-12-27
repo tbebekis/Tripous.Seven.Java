@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+
+<BorderPane xmlns:fx="http://javafx.com/fxml/1" prefWidth="960" prefHeight="640">
+    <top>
+        <HBox alignment="CENTER_LEFT" spacing="4" style="-fx-padding: 0 4 0 0;">
+            <ToolBar fx:id="pnlToolBar" HBox.hgrow="ALWAYS"/>
+            <ComboBox fx:id="cboTheme" minWidth="110"/>
+        </HBox>
+    </top>
+    <center>
+        <SplitPane fx:id="pnlBody" dividerPositions="0.23">
+            <TabPane fx:id="pagerSideBar" prefWidth="220" SplitPane.resizableWithParent="false"/>
+            <SplitPane fx:id="pnlRight" orientation="VERTICAL" dividerPositions="0.84">
+                <TabPane fx:id="pagerContent"/>
+                <TextArea fx:id="edtLog" editable="false" wrapText="true" prefHeight="90"
+                          SplitPane.resizableWithParent="false"/>
+            </SplitPane>
+        </SplitPane>
+    </center>
+    <bottom>
+        <HBox fx:id="StatusBar" alignment="CENTER_LEFT" prefHeight="28" spacing="10"
+              style="-fx-padding: 2 12; -fx-font-size: 11px;">
+            <Label fx:id="lblApplication" style="-fx-font-size: 13px;" prefWidth="150" minWidth="0"/>
+            <Separator orientation="VERTICAL"/>
+            <Label fx:id="lblConnection" minWidth="0" maxWidth="Infinity" HBox.hgrow="ALWAYS" alignment="CENTER"/>
+            <Separator orientation="VERTICAL"/>
+            <Label fx:id="lblUser" minWidth="0" prefWidth="140" alignment="CENTER"/>
+            <Separator orientation="VERTICAL"/>
+            <Label fx:id="lblUserRole" minWidth="0" prefWidth="160" alignment="CENTER"/>
+            <Separator orientation="VERTICAL"/>
+            <Label fx:id="lblLanguage" minWidth="0" prefWidth="115" alignment="CENTER"/>
+            <Separator orientation="VERTICAL"/>
+            <Label fx:id="lblStatus" text="Ready"/>
+        </HBox>
+    </bottom>
+</BorderPane>
