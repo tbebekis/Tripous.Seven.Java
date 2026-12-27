@@ -11,4 +11,12 @@ Start with the [Desktop Demos](../Desktop%20Demos/ReadMe.md) for individual Trip
 
 ## Data protection
 
-`DataProtectionProvider.createEphemeral("MiniCrm.WebApi")` creates a fresh in-memory key for isolated use. Create separate protectors with `MiniCrm.Access.v1` and `MiniCrm.Refresh.v1`. Google Tink authenticates the application name and purpose with each AES-256-GCM ciphertext. Tokens use unpadded Base64 URL encoding. An ephemeral provider cannot recover tokens from a previous instance. Web hosts use a shared [database key repository](MiniCrm/MiniCrm.WebApi/ReadMe.md#data-protection) instead. The Web API does not yet issue tokens.
+`DataProtectionProvider.createEphemeral("MiniCrm.WebApi")` creates a fresh in-memory key for isolated use. Create separate protectors with `MiniCrm.Access.v1` and `MiniCrm.Refresh.v1`. Google Tink authenticates the application name and purpose with each AES-256-GCM ciphertext. Tokens use unpadded Base64 URL encoding. An ephemeral provider cannot recover tokens from a previous instance. Web hosts use a shared [database key repository](MiniCrm/MiniCrm.WebApi/ReadMe.md#data-protection) instead. The Web API registers the session service lazily so initial installation can run without a database.
+
+## API sessions
+
+`ApiSessions.login()` writes the session in the same transaction as the account login. `createSession()` accepts an already authenticated profile. Both return a `TokenResponse` with `AccessToken`, `RefreshToken` and `ExpiresIn` (seconds). Keep both credentials out of logs.
+
+Access lasts up to 15 minutes within a fixed eight-hour session. `authenticate()` checks the current account and session in the database on each request. It returns the verified token and a fresh user context, or null for rejected credentials. `revoke()` ends that session.
+
+Call `refresh()` once per refresh token and replace both credentials together. Serialize refresh requests per session. Replaying a spent refresh token revokes the entire session, including tokens issued by a concurrent successful refresh.

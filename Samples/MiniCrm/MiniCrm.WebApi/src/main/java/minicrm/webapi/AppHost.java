@@ -23,6 +23,7 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.env.Environment;
 import tripous.StartupInfo;
@@ -33,6 +34,7 @@ import tripous.data.AppUserAccounts;
 import tripous.logging.FileLogListener;
 import tripous.logging.Logger;
 import tripous.remoteops.RemOp;
+import tripous.samples.web.ApiSessions;
 import tripous.samples.web.DatabaseKeyRepository;
 import tripous.samples.web.DataProtectionProvider;
 import tripous.samples.web.WebApiSetup;
@@ -88,6 +90,15 @@ public final class AppHost implements AutoCloseable {
         } finally {
             Arrays.fill(password, (char) 0);
         }
+    }
+    /** Resolves the session store only after installation has supplied a ready connection. */
+    @Bean
+    @Lazy
+    static ApiSessions apiSessions(AppDb database, DataProtectionProvider protection) {
+        var connection = database.getReadyConnection();
+        if (connection == null)
+            throw new IllegalStateException("The Mini CRM database is not ready.");
+        return new ApiSessions(connection, protection, "MiniCrm");
     }
     /** Resolves the next step and only queries login cultures when sign-in is required. */
     static StartupInfo getStartupInfo(AppUserAccounts accounts, UserContext context) throws SQLException {

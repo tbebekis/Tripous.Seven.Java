@@ -179,7 +179,12 @@ class AppDbTest {
         env.setActiveProfiles(profile);
         var db = new AppDb(env);
         db.initialize();
-        assertTrue(db.getAccounts().authenticate("tester", password).isGod());
+        var sessions = AppHost.apiSessions(db, AppHost.dataProtection(db, env));
+        var tokens = sessions.login(db.getAccounts(), "tester", password, null);
+        assertTrue(sessions.authenticate(tokens.accessToken()).userContext().currentUser().isGod());
+        var restarted = AppHost.apiSessions(db, AppHost.dataProtection(db, env));
+        var next = restarted.refresh(tokens.refreshToken());
+        assertNotNull(sessions.authenticate(next.accessToken()));
         assertFalse(Files.exists(folder.resolve("mini-crm.db3.connections.json")));
     }
     /** Incomplete or invalid credentials leave missing databases untouched. */
