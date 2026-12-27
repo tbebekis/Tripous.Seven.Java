@@ -9,8 +9,9 @@
 package minicrm.lib;
 
 import tripous.data.*;
+import tripous.samples.SessionSchema;
 
-/** Registers customers, contacts, activity types and activities. */
+/** Registers customers, contacts, activity types, activities and session storage. */
 public class SchemaVersion1 extends SchemaVersionDef {
     //  ● Schema registration
     /** Creates the tables in dependency order. */
@@ -81,6 +82,7 @@ public class SchemaVersion1 extends SchemaVersionDef {
                 )
                 """);
         version.tables().add(tblActivity);
+        SessionSchema.registerSessionTables(version);
     }
     /** Returns the schema version. */
     @Override

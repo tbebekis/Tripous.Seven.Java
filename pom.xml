@@ -19,6 +19,7 @@
         <module>Desktop Demos/03-todo</module>
         <module>Desktop Demos/04-password-manager</module>
         <module>Samples/Shared</module>
+        <module>Samples/SharedWeb</module>
         <module>Samples/MiniCrm/MiniCrm.Lib</module>
         <module>Samples/MiniCrm/MiniCrm.Desktop</module>
         <module>Samples/MiniCrm/MiniCrm.App</module>

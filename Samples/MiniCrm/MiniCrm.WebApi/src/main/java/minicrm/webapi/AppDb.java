@@ -23,8 +23,8 @@ import tripous.data.AppUserAccounts;
 import tripous.data.DbConfig;
 import tripous.data.DbConnectionInfo;
 import tripous.data.DbServerType;
-import tripous.samples.FirstAccount;
-import tripous.samples.LocalSetup;
+import tripous.samples.web.FirstAccount;
+import tripous.samples.web.LocalSetup;
 
 /** Prepares the Web API database and controls local setup. */
 final class AppDb extends AppDbBase {

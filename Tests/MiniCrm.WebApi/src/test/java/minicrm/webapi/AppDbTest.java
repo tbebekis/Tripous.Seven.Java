@@ -32,7 +32,7 @@ import tripous.data.DbConfig;
 import tripous.data.DbSchemas;
 import tripous.data.DbServerType;
 import tripous.data.Schemas;
-import tripous.samples.WebApiSetup;
+import tripous.samples.web.WebApiSetup;
 
 import static org.junit.jupiter.api.Assertions.*;
 

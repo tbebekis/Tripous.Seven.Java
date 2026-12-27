@@ -16,7 +16,7 @@ import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-import tripous.samples.WebApiSetup;
+import tripous.samples.web.WebApiSetup;
 
 /** Public introduction and host readiness for the remote clients. */
 @RestController

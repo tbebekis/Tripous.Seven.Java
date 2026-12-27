@@ -4,9 +4,11 @@ Mini CRM follows a customer through related contacts and activities. The custome
 
 ## MiniCrm.Lib
 
-The Maven module `minicrm-lib` contains the shared schema, example records, application settings, commands, account and session services, and four CRM modules. It depends on `tripous-data` and runs without JavaFX. Build it from the repository root with `mvn -pl :minicrm-lib -am install`.
+The Maven module `minicrm-lib` contains the shared schema, example records, application settings, commands, account and session services, and four CRM modules. It depends on `tripous-data` and `samples-shared` and runs without JavaFX or Spring. Build it from the repository root with `mvn -pl :minicrm-lib -am install`.
 
-A host derives from `AppDbBase` and initializes the database before calling `Registry.registerDescriptors()`. The activity list uses the selected provider to format contact names. Schema version 2 includes `AppUserSession` and `DataProtectionKey` for future web hosts.
+A host derives from `AppDbBase` and initializes the database before calling `Registry.registerDescriptors()`. The activity list uses the selected provider to format contact names. All hosts use schema version 1, including `AppUserSession`, its foreign key and three indexes, and `DataProtectionKey`.
+
+Use a fresh sample database for this revision. A database already marked version 1 without the session tables will skip their creation. There is no automatic migration or downgrade from the earlier version 2 layout.
 
 An activity may omit its contact. When a contact is selected, it must belong to the activity customer. Changing the customer clears the previous selection. The module checks ownership inside the save transaction, including customer detail rows. A contact referenced by an activity cannot move to another customer.
 

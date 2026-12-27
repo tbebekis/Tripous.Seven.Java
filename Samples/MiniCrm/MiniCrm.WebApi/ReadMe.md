@@ -1,6 +1,6 @@
 # MiniCrm.WebApi
 
-The Spring Boot host runs on JDK 25 with embedded Tomcat. Spring dependencies stay in this module. The server uses Tripous logging, MiniCrm.Lib and Tripous.RemoteOps without JavaFX.
+The Spring Boot host runs on JDK 25 with embedded Tomcat. This module supplies Spring MVC to the shared web helpers in `samples-shared-web`. The server uses Tripous logging, MiniCrm.Lib and Tripous.RemoteOps without JavaFX.
 
 ## Local development
 

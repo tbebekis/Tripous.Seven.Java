@@ -99,6 +99,25 @@ class MiniCrmTest {
     }
 
     //  ● Shared services
+    /** All hosts install session storage in the first CRM schema version. */
+    @Test
+    void sessionSchema() throws Exception {
+        var schema = Registry.registerSchemas(name);
+        assertEquals(1, schema.versions().size());
+        assertTrue(schema.exists(1));
+        var ini = new DbIni(host.getReadyConnection());
+        assertEquals(1, ini.readInteger("Database.Version." + name + "." + Registry.SchemaDomain, -1));
+        assertEquals("Id,FriendlyName,Xml", store.stringResult(
+                "select group_concat(name) from pragma_table_info('DataProtectionKey')"));
+        assertEquals(1, store.integerResult("""
+                select count(*) from pragma_foreign_key_list('AppUserSession')
+                where "table" = 'SYS_APP_USER' and "from" = 'AppUserId' and "to" = 'Id'
+                """, -1));
+        for (String column : List.of("AppUserId", "ExpiresAt", "RevokedAt")) {
+            String index = "IX_AppUserSession_" + column;
+            assertEquals(column, store.stringResult("select name from pragma_index_info('" + index + "')"));
+        }
+    }
     /** Checks the sample version, system registrations and all four lists. */
     @Test
     void startsAndLists() throws Exception {

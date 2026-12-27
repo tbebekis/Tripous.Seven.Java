@@ -6,16 +6,20 @@
  * See LICENSE for details.
  */
 
-package minicrm.lib;
+package tripous.samples;
 
 import tripous.data.*;
 
 /** Registers web sessions and data protection keys. */
-public class SchemaVersion2 extends SchemaVersionDef {
+public final class SessionSchema {
+    //  ● Construction
+    /** Prevents instantiation. */
+    private SessionSchema() {
+    }
+
     //  ● Schema registration
-    /** Creates the tables in dependency order. */
-    @Override
-    protected void registerInternal(SchemaVersion version) {
+    /** Adds the session tables and indexes to the host application's schema version. */
+    public static void registerSessionTables(SchemaVersion version) {
         String users = DbConfig.sysAppUserTableName();
         DataTableDef.validateIdentifier(users);
         var tblAppUserSession = new SchemaItem();
@@ -46,10 +50,5 @@ public class SchemaVersion2 extends SchemaVersionDef {
         version.statementsAfter().add("CREATE INDEX IX_AppUserSession_AppUserId ON AppUserSession (AppUserId)");
         version.statementsAfter().add("CREATE INDEX IX_AppUserSession_ExpiresAt ON AppUserSession (ExpiresAt)");
         version.statementsAfter().add("CREATE INDEX IX_AppUserSession_RevokedAt ON AppUserSession (RevokedAt)");
-    }
-    /** Returns the schema version. */
-    @Override
-    public int versionNumber() {
-        return 2;
     }
 }

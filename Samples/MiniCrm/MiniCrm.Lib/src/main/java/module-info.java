@@ -9,5 +9,6 @@
 /** Shared Mini CRM services for desktop and web applications. */
 module minicrm.lib {
     requires transitive tripous.data;
+    requires samples.shared;
     exports minicrm.lib;
 }

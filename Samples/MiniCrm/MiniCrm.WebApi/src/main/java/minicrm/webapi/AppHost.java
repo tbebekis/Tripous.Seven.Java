@@ -30,7 +30,7 @@ import tripous.data.AppUserAccounts;
 import tripous.logging.FileLogListener;
 import tripous.logging.Logger;
 import tripous.remoteops.RemOp;
-import tripous.samples.WebApiSetup;
+import tripous.samples.web.WebApiSetup;
 
 /** Configures the Mini CRM HTTPS host and owns its Tripous log listener. */
 @SpringBootApplication(proxyBeanMethods = false)

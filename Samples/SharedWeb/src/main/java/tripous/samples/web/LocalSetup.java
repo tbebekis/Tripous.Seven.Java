@@ -6,7 +6,7 @@
  * See LICENSE for details.
  */
 
-package tripous.samples;
+package tripous.samples.web;
 
 import java.net.InetAddress;
 
