@@ -1,0 +1,38 @@
+/*
+ * Tripous.Seven
+ * Copyright (c) 2026 Theodoros Bebekis
+ *
+ * SPDX-License-Identifier: MIT
+ * See LICENSE for details.
+ */
+
+package minicrm.remapp;
+
+import java.io.IOException;
+
+import javafx.fxml.FXML;
+import javafx.fxml.FXMLLoader;
+import javafx.scene.control.Label;
+import javafx.scene.Scene;
+import javafx.stage.Stage;
+
+/** Owns early dialogs while the remote session is established. */
+public class StartupMainWindow extends Stage {
+    @FXML private Label lblStatus;
+
+    //  ● Construction
+    /** Loads the startup message before the first HTTPS request. */
+    public StartupMainWindow() throws IOException {
+        var loader = new FXMLLoader(StartupMainWindow.class.getResource("StartupMainWindow.fxml"));
+        loader.setController(this);
+        setScene(new Scene(loader.load()));
+        setTitle("Mini CRM");
+        setMaximized(true);
+    }
+
+    //  ● Startup status
+    /** Displays the latest startup status. */
+    public void setStatus(String message) {
+        lblStatus.setText(message);
+    }
+}

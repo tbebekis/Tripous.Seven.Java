@@ -1,0 +1,141 @@
+/*
+ * Tripous.Seven
+ * Copyright (c) 2026 Theodoros Bebekis
+ *
+ * SPDX-License-Identifier: MIT
+ * See LICENSE for details.
+ */
+
+package minicrm.remapp.apphost;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+
+import javafx.application.Platform;
+import minicrm.desktop.MainWindow;
+import minicrm.remapp.StartupMainWindow;
+import minicrm.remclient.WebApiClient;
+import tripous.Sys;
+import tripous.SysConfig;
+import tripous.desktop.fx.LogBox;
+import tripous.desktop.fx.RemoteConnectionSettings;
+import tripous.desktop.fx.Ui;
+import tripous.logging.FileLogListener;
+import tripous.logging.Logger;
+
+/** Owns the remote Mini CRM windows, transport and signed-in session. */
+public final class AppHost {
+    static RemoteConnectionSettings connectionSettings;
+    private static FileLogListener listener;
+    private static StartupMainWindow startup;
+    private static MainWindow mainWindow;
+    private static HttpClient http;
+    private static WebApiClient api;
+    private static boolean signingOut;
+
+    //  ● Construction
+    /** Prevents instantiation. */
+    private AppHost() {
+    }
+
+    //  ● Startup
+    /** Installs the startup owner before opening connection or login dialogs. */
+    public static void start() throws IOException {
+        Sys.setDebugMode(DevelopmentLogin.DEBUG_MODE);
+        SysConfig.setAppName(DevelopmentLogin.APP_NAME);
+        Logger.initialize();
+        listener = new FileLogListener(null, "MiniCrm.RemApp.log");
+        Sys.setUiLogProc(AppHost::log);
+        Ui.setSupportedThemes(Ui.standardThemes());
+        Ui.applyTheme(Ui.DARK_THEME);
+        connectionSettings = new RemoteConnectionSettings("https://localhost:8443/");
+        startup = new StartupMainWindow();
+        var flow = new AppHostStartup(startup);
+        startup.setOnHidden(event -> flow.cancel());
+        startup.setOnShown(event -> Ui.post(flow::start));
+        Ui.setMainWindow(startup);
+        startup.show();
+    }
+    /** Replaces the transport only when the user starts a new connection attempt. */
+    static void useServer(HttpClient client, URI address) {
+        disconnect();
+        http = client;
+        api = new WebApiClient(client, address, AppHost::log);
+    }
+    /** Releases outstanding HTTP work without waiting on the JavaFX thread. */
+    static void disconnect() {
+        if (http != null)
+            http.shutdownNow();
+        http = null;
+        api = null;
+    }
+    /** Switches owners only after the new session has been accepted by the server. */
+    static void signedIn(URI address, String user, String level, String culture) throws IOException {
+        var main = new MainWindow();
+        main.setTitle("Mini CRM — " + user);
+        main.updateSessionStatus(Sys.getReleaseVersion(AppHost.class), "https://" + address.getAuthority(),
+                user, level, culture);
+        main.setOnCloseRequest(event -> {
+            event.consume();
+            close();
+        });
+        mainWindow = main;
+        Ui.setMainWindow(main);
+        main.show();
+        startup.setOnHidden(null);
+        startup.close();
+        startup = null;
+    }
+
+    //  ● Shutdown
+    /** Allows at most three seconds for server revocation, including any token refresh. */
+    static CompletableFuture<Void> signOut() {
+        return api.signOutAsync().toCompletableFuture().orTimeout(3, TimeUnit.SECONDS).exceptionally(failure -> {
+            Sys.logWarn("The Mini CRM API did not confirm logout.");
+            return null;
+        });
+    }
+    /** Keeps the workspace alive while the server revokes the session. */
+    public static void close() {
+        if (signingOut || mainWindow == null)
+            return;
+        signingOut = true;
+        var owner = mainWindow;
+        owner.getScene().getRoot().setDisable(true);
+        signOut().whenCompleteAsync((ignored, failure) -> {
+            disconnect();
+            owner.close();
+        }, Platform::runLater);
+    }
+    /** Detaches application services when the JavaFX lifetime ends. */
+    public static void stop() {
+        disconnect();
+        if (listener != null) {
+            Logger.flush();
+            listener.unregister();
+            listener = null;
+        }
+        connectionSettings = null;
+        startup = null;
+        mainWindow = null;
+        signingOut = false;
+    }
+
+    //  ● Services
+    /** Returns the current remote session client. */
+    public static WebApiClient api() {
+        return api;
+    }
+    /** Returns the signed-in workspace. */
+    public static MainWindow mainWindow() {
+        return mainWindow;
+    }
+    /** Forwards diagnostics to the shared window once its log is available. */
+    public static void log(String text) {
+        if (LogBox.isInitialized())
+            LogBox.appendLine(text);
+    }
+}

@@ -1,0 +1,23 @@
+# MiniCrm.RemApp
+
+The JavaFX client connects to [MiniCrm.WebApi](../MiniCrm.WebApi/ReadMe.md) over HTTPS. This step opens the signed-in workspace and displays the account, role, language and server. Command registration and navigation follow in the next step.
+
+## IntelliJ
+
+Follow the Web API instructions to create the development certificate, then reload the Maven project. Select **Mini CRM Remote** to start the development server and client together. If the API is already running, select **Mini CRM RemApp - Development**. Use **Mini CRM RemApp - Release** for an API with a certificate trusted by the JDK.
+
+Accept the initial address `https://localhost:8443/` or enter the HTTPS root of another server. Each attempt waits up to ten seconds for readiness and startup information. The address dialog allows a retry. The login dialog offers **Change Server**.
+
+On the API host, confirm the database settings or choose a database when prompted. The server creates the schema. The SQLite path belongs to the API host. The first administrator signs in immediately after account creation. Later runs use the normal login dialog.
+
+## Profiles
+
+The development build uses the trust store in `~/.config/tripous/minicrm-java-tls/client.p12` and its sibling `client.pass` only for `https://localhost:8443/` and `https://127.0.0.1:8443/`. Other addresses use the JDK trust settings.
+
+Optional development sign-in requires `MINICRM_AUTO_SIGN_IN=true`, `MINICRM_BOOTSTRAP_USER_NAME` and `MINICRM_BOOTSTRAP_PASSWORD` in the client environment. It applies only to the two development addresses. Missing or rejected credentials leave the login dialog available. Keep secrets outside shared run configurations. The release build excludes the development login source and uses the standard JDK trust settings for every address.
+
+The client remembers the confirmed server in `connection.json` and the selected login language in `LoginCulture.txt`. The configuration folders are `Tripous.MiniCrm.Java.RemApp.Development` and `Tripous.MiniCrm.Java.RemApp`. Tokens stay in memory. Normal window close allows up to three seconds for logout.
+
+## Terminal
+
+Build from the repository root with `mvn -pl :minicrm-remapp -am install`. With the API running, launch the development client with `mvn -Pdevelopment -pl :minicrm-remapp compile javafx:run`. Omit `-Pdevelopment` for the release client.

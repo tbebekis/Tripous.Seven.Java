@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.layout.VBox?>
+
+<VBox xmlns:fx="http://javafx.com/fxml/1" prefWidth="1000" prefHeight="700"
+      alignment="TOP_CENTER" spacing="16" style="-fx-padding: 48 24 24 24;">
+    <Label text="Mini CRM" style="-fx-font-size: 2em; -fx-font-weight: bold;"/>
+    <Label fx:id="lblStatus" text="Waiting to connect to the Mini CRM API…" style="-fx-font-size: 1.2em;"/>
+</VBox>

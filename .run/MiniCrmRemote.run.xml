@@ -1,0 +1,7 @@
+<component name="ProjectRunConfigurationManager">
+    <configuration default="false" name="Mini CRM Remote" type="CompoundRunConfigurationType">
+        <toRun name="Mini CRM Web API - Development" type="MavenRunConfiguration" />
+        <toRun name="Mini CRM RemApp - Development" type="MavenRunConfiguration" />
+        <method v="2" />
+    </configuration>
+</component>
