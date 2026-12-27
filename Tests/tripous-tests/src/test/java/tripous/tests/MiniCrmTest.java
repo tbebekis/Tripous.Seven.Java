@@ -78,7 +78,7 @@ class MiniCrmTest {
         file = directory.resolve("connections.json");
         host.open(file);
         assertNull(host.getReadyConnection());
-        host.createDatabase(DbServerType.Sqlite, "Database=" + directory.resolve("crm.db") + ";foreign_keys=true");
+        host.createDatabase(DbServerType.Sqlite, "Database=" + directory.resolve("crm.db"));
         store = SqlStores.createDefaultSqlStore();
         Registry.registerDescriptors();
         AppSettings.registerDesktopPreferences();

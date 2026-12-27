@@ -79,6 +79,48 @@ class SqlProviderTest {
     }
 
     //  ● Connections
+    /** Each new connection enforces references even if the previous one disabled them. */
+    @Test
+    void enablesForeignKeysOnEveryOpen(@TempDir Path directory) throws SQLException {
+        var info = new DbConnectionInfo();
+        info.setConnectionString("Database=" + directory.resolve("references.db"));
+        var store = new SqlStore(info);
+        store.execSql("create table Parent(Id integer primary key)");
+        store.execSql("create table Child(ParentId integer references Parent(Id))");
+        store.execSql("insert into Parent values(1)");
+        store.execSql("insert into Child values(1)");
+        store.execSql("pragma foreign_keys=off");
+        assertEquals(1, store.integerResult("pragma foreign_keys", -1));
+        assertThrows(SQLException.class, () -> store.execSql("insert into Child values(2)"));
+        assertThrows(SQLException.class, () -> store.execSql("delete from Parent where Id=1"));
+        assertEquals(1, store.integerResult("select count(*) from Child", -1));
+        assertTrue(info.jdbcConnectionSettings().properties().isEmpty());
+    }
+    /** Checks the actual driver state for memory, URI, native and cross-language options. */
+    @Test
+    void honorsExplicitForeignKeySettings() throws SQLException {
+        var info = new DbConnectionInfo();
+        for (String option : new String[]{"", ";foreign_keys=true", ";Foreign Keys=True", ";FOREIGN_KEYS=ON",
+                "?foreign_keys=off;Foreign Keys=True"}) {
+            info.setConnectionString("Database=:memory:" + option);
+            assertEquals(1, new SqlStore(info).integerResult("pragma foreign_keys", -1), option);
+        }
+        for (String option : new String[]{"foreign_keys=false", "Foreign Keys=False", "FOREIGN_KEYS=0", "ForeignKeys=off"}) {
+            info.setConnectionString("Database=:memory:;" + option);
+            assertEquals(0, new SqlStore(info).integerResult("pragma foreign_keys", -1), option);
+        }
+        info.setConnectionString("Database=file::memory:?cache=private&foreign_keys=off");
+        assertEquals(0, new SqlStore(info).integerResult("pragma foreign_keys", -1));
+    }
+    /** Invalid or conflicting options must not silently disable enforcement. */
+    @Test
+    void rejectsAmbiguousForeignKeys() {
+        var provider = SqlProviders.sqlite();
+        for (String option : new String[]{"foreign_keys=typo", "Foreign Keys=false;foreign_keys=true"}) {
+            var settings = provider.connectionStringAdapter().toJdbcConnectionSettings("Database=:memory:;" + option);
+            assertThrows(IllegalArgumentException.class, () -> provider.normalizeConnectionString(settings));
+        }
+    }
     /** Round-trips Unicode text and confirms that cached settings open independent connections. */
     @Test
     void opensIndependentMemoryDatabases() throws SQLException {

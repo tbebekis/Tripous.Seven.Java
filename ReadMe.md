@@ -12,6 +12,13 @@ The Java data layer includes connection adapters and JDBC runtime drivers for SQ
 
 On JDK 25, allow the SQLite driver to load its native library with `--enable-native-access=org.xerial.sqlitejdbc` on the module path or `--enable-native-access=ALL-UNNAMED` on the class path.
 
+The SQLite provider enables foreign keys on every new connection, including
+saved connections with no explicit setting. To opt out for a connection,
+use `Database=example.db;Foreign Keys=False` or `foreign_keys=false`.
+Explicit connection properties take precedence over JDBC URL options.
+Use `PRAGMA foreign_key_check` to identify existing violations. Enabling
+enforcement does not repair earlier data.
+
 ## Altering tables
 
 The provider generates SQL and the store executes it. Pass trusted SQL for

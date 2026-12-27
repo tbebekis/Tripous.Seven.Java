@@ -23,6 +23,7 @@ import java.time.LocalDateTime;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Properties;
 import java.util.regex.Pattern;
 
 /** SQLite database access through the standard JDBC API. */
@@ -65,17 +66,25 @@ public final class SqlProviderSqlite extends SqlProvider {
         }
         return settings.url().substring(prefix.length());
     }
+    /** Returns the last matching URL option, following the SQLite JDBC driver's order. */
+    private static String queryOption(String text, String key) {
+        int query = text.indexOf('?');
+        String value = null;
+        if (query >= 0) {
+            for (String option : text.substring(query + 1).split("&")) {
+                int separator = option.indexOf('=');
+                if (separator >= 0 && key.equalsIgnoreCase(option.substring(0, separator).trim())) {
+                    value = option.substring(separator + 1).trim();
+                }
+            }
+        }
+        return value;
+    }
     /** Returns the driver flags, giving explicit JDBC properties precedence over URL options. */
     private static int flags(JdbcConnectionSettings settings) {
         String value = settings.properties().getProperty("open_mode");
-        String text = source(settings);
-        int query = text.indexOf('?');
-        if (value == null && query >= 0) {
-            for (String option : text.substring(query + 1).split("&")) {
-                if (option.regionMatches(true, 0, "open_mode=", 0, 10)) {
-                    value = option.substring(10);
-                }
-            }
+        if (value == null) {
+            value = queryOption(source(settings), "open_mode");
         }
         if (value == null) {
             return readWrite | create;
@@ -85,6 +94,34 @@ public final class SqlProviderSqlite extends SqlProvider {
         } catch (NumberFormatException ex) {
             throw new IllegalArgumentException("Invalid SQLite open_mode.");
         }
+    }
+    /** Rejects unrecognized values instead of letting SQLite interpret them as false. */
+    private static boolean foreignKeysEnabled(String value) {
+        return switch (value.strip().toLowerCase(Locale.ROOT)) {
+            case "1", "true", "yes", "on" -> true;
+            case "0", "false", "no", "off" -> false;
+            default -> throw new IllegalArgumentException("Invalid SQLite foreign_keys option.");
+        };
+    }
+    /** Maps explicit connection options to the native pragma before the driver starts a transaction. */
+    private static void configureForeignKeys(Properties properties, String source) {
+        Boolean enabled = null;
+        for (String key : properties.stringPropertyNames()) {
+            if (key.equalsIgnoreCase("foreign_keys") || key.equalsIgnoreCase("Foreign Keys")
+                    || key.equalsIgnoreCase("ForeignKeys")) {
+                boolean value = foreignKeysEnabled(properties.getProperty(key));
+                if (enabled != null && enabled != value) {
+                    throw new IllegalArgumentException("Conflicting SQLite foreign key options.");
+                }
+                enabled = value;
+                properties.remove(key);
+            }
+        }
+        if (enabled == null) {
+            String value = queryOption(source, "foreign_keys");
+            enabled = value == null || foreignKeysEnabled(value);
+        }
+        properties.setProperty("foreign_keys", enabled.toString());
     }
     /** Resolves ordinary file names only. SQLite URIs and special databases belong to the driver. */
     private Path filePath(JdbcConnectionSettings settings) {
@@ -205,19 +242,21 @@ public final class SqlProviderSqlite extends SqlProvider {
     }
 
     //  ● Connections
-    /** Resolves application paths at each open and preserves JDBC options. */
+    /** Enables foreign keys by default for all data sources and resolves ordinary file paths. */
     @Override
     public JdbcConnectionSettings normalizeConnectionString(JdbcConnectionSettings settings) {
+        String text = source(settings);
+        var properties = settings.properties();
+        configureForeignKeys(properties, text);
         Path path = filePath(settings);
         if (path == null) {
-            return settings;
+            return new JdbcConnectionSettings(settings.url(), properties);
         }
-        String text = source(settings);
         int query = text.indexOf('?');
         // A URI bypasses the driver's temporary create/delete probe for ordinary file names.
         String name = (flags(settings) & create) == 0 ? path.toUri().toASCIIString() : path.toString();
         return new JdbcConnectionSettings(prefix + name + (query < 0 ? "" : text.substring(query)),
-                settings.properties());
+                properties);
     }
     /** Disables SQLITE_OPEN_CREATE while retaining read-only access and other driver flags. */
     @Override
