@@ -50,6 +50,10 @@ public final class HttpsTest {
             if (!html.contains("Mini CRM Web API") || !html.contains(home.toString())) {
                 throw new AssertionError("Missing API title or address.");
             }
+            String startup = get(client, home.resolve("/api/startup"), 200);
+            if (!startup.contains("\"Step\"")) {
+                throw new AssertionError("Missing startup step.");
+            }
             if (!get(client, home.resolve("/health/ready"), 204).isEmpty()) {
                 throw new AssertionError("The readiness response must be empty.");
             }

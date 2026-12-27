@@ -9,7 +9,6 @@
 package minicrm.webapi;
 
 import java.io.IOException;
-import java.net.InetAddress;
 import java.nio.file.Path;
 import java.sql.SQLException;
 
@@ -24,11 +23,13 @@ import tripous.data.AppUserAccounts;
 import tripous.data.DbConfig;
 import tripous.data.DbConnectionInfo;
 import tripous.data.DbServerType;
+import tripous.samples.FirstAccount;
+import tripous.samples.LocalSetup;
 
-/** Prepares the Web API database and controls local development setup. */
+/** Prepares the Web API database and controls local setup. */
 final class AppDb extends AppDbBase {
     private final Environment configuration;
-    private final boolean development;
+    private final FirstAccount firstAccount;
     private final Path connectionFile = Sys.getAppFilePath("mini-crm.db3.connections.json");
     private final Path suggestedPath = Sys.getAppFilePath("mini-crm.db3");
 
@@ -37,7 +38,7 @@ final class AppDb extends AppDbBase {
     AppDb(Environment configuration) {
         super(configuration.getProperty("minicrm.load-sample-data", Boolean.class, false));
         this.configuration = configuration;
-        development = configuration.matchesProfiles("development");
+        firstAccount = new FirstAccount(configuration, "minicrm");
     }
 
     //  ● Connections
@@ -50,7 +51,7 @@ final class AppDb extends AppDbBase {
                 .createConnectionString(null, suggestedPath.toString(), null, null));
         return info;
     }
-    /** Prefers explicit configuration and only considers saved settings in development. */
+    /** Prefers explicit configuration and falls back to the current profile’s saved settings. */
     void initialize() throws IOException, SQLException {
         String value = configuration.getProperty("minicrm.connection-string");
         DbConnectionInfo info;
@@ -59,41 +60,22 @@ final class AppDb extends AppDbBase {
             info.setName(DbConfig.defaultConnectionName());
             info.setDbServerType(configuration.getProperty("minicrm.db-server-type", DbServerType.class, DbServerType.Sqlite));
             info.setConnectionString(value);
-        } else if (development) {
-            info = loadSavedConnection(connectionFile, createSqliteConnection(), null);
         } else {
-            throw new IllegalStateException("Configure minicrm.connection-string before starting Mini CRM in production.");
+            info = loadSavedConnection(connectionFile, createSqliteConnection(), null);
         }
-        initializeConnection(info, development ? connectionFile : null, development);
+        initializeConnection(info, connectionFile, !firstAccount.hasCredentials());
     }
-    /** Production has no interactive setup, so an empty account table requires an initial God account. */
+    /** Applies optional unattended setup before registering the application descriptors. */
     @Override
     protected void onPrepared(AppUserAccounts accounts) throws SQLException {
-        if (!development && !accounts.hasUsers()) {
-            String name = configuration.getProperty("minicrm.bootstrap.user-name", "");
-            String fullName = configuration.getProperty("minicrm.bootstrap.full-name", "");
-            String password = configuration.getProperty("minicrm.bootstrap.password", "");
-            if (name.isBlank() || fullName.isBlank() || password.isBlank()) {
-                throw new IllegalStateException("No Mini CRM accounts exist. Configure minicrm.bootstrap.user-name, "
-                        + "minicrm.bootstrap.full-name and minicrm.bootstrap.password for the first administrator.");
-            }
-            accounts.createFirstAdministrator(name, fullName, password);
-        }
+        firstAccount.bootstrap(accounts);
         Registry.registerDescriptors();
     }
 
     //  ● Local setup
-    /** Checks the transport and numeric peer address without resolving names or trusting forwarded headers. */
+    /** Allows the local operator to install the application in either profile. */
     boolean canRunSetup(HttpServletRequest request) {
-        if (!development || !request.isSecure()) {
-            return false;
-        }
-        String peer = request.getRemoteAddr();
-        try {
-            return peer != null && InetAddress.ofLiteral(peer).isLoopbackAddress();
-        } catch (IllegalArgumentException invalidAddress) {
-            return false;
-        }
+        return LocalSetup.isAllowed(request);
     }
     /** Advertises only the actions available to this client at the current startup step. */
     StartupInfo getSetupInfo(StartupInfo info, HttpServletRequest request) {

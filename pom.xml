@@ -18,6 +18,7 @@
         <module>Desktop Demos/02-notes</module>
         <module>Desktop Demos/03-todo</module>
         <module>Desktop Demos/04-password-manager</module>
+        <module>Samples/Shared</module>
         <module>Samples/MiniCrm/MiniCrm.Lib</module>
         <module>Samples/MiniCrm/MiniCrm.Desktop</module>
         <module>Samples/MiniCrm/MiniCrm.App</module>
@@ -39,6 +40,7 @@
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <javafx.version>25</javafx.version>
+        <spring-boot.version>4.2.1</spring-boot.version>
         <sqlite-jdbc.version>3.55.0.0</sqlite-jdbc.version>
         <postgresql.version>42.7.15</postgresql.version>
         <mysql-connector-j.version>26.10.0</mysql-connector-j.version>

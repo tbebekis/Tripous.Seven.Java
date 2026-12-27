@@ -18,6 +18,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.mock.web.MockHttpServletRequest;
 import tripous.StartupInfo;
@@ -30,6 +32,7 @@ import tripous.data.DbConfig;
 import tripous.data.DbSchemas;
 import tripous.data.DbServerType;
 import tripous.data.Schemas;
+import tripous.samples.WebApiSetup;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -79,46 +82,60 @@ class AppDbTest {
     private static MockHttpServletRequest request(String peer, boolean secure) {
         var request = new MockHttpServletRequest();
         request.setRemoteAddr(peer);
+        request.setLocalAddr("127.0.0.1");
+        request.setServerName("localhost");
         request.setSecure(secure);
         return request;
     }
-    /** Remote callers cannot use forwarding headers to advertise setup privileges. */
-    @Test
-    void localSetupOnly() {
+    /** Both profiles require local sockets, a local host and no forwarding headers. */
+    @ParameterizedTest
+    @ValueSource(strings = {"development", "production"})
+    void localSetupOnly(String profile) {
         var env = new MockEnvironment();
-        var production = new AppDb(env);
-        assertFalse(production.canRunSetup(request("127.0.0.1", true)));
-        env.setActiveProfiles("development");
+        env.setActiveProfiles(profile);
         var db = new AppDb(env);
-        assertTrue(db.canRunSetup(request("::1", true)));
+        var local = request("::1", true);
+        local.setLocalAddr("::1");
+        for (String host : List.of("LOCALHOST", "127.0.0.1", "[::1]", "::1")) {
+            local.setServerName(host);
+            assertTrue(db.canRunSetup(local), host);
+        }
+        local.setServerName("external.example");
+        assertFalse(db.canRunSetup(local));
+        local.setServerName("localhost");
+        local.setLocalAddr("192.0.2.1");
+        assertFalse(db.canRunSetup(local));
         assertTrue(db.canRunSetup(request("::ffff:127.0.0.1", true)));
         assertFalse(db.canRunSetup(request("127.0.0.1", false)));
         assertFalse(db.canRunSetup(request("localhost", true)));
-        var remote = request("192.0.2.1", true);
-        remote.addHeader("X-Forwarded-For", "127.0.0.1");
-        assertFalse(db.canRunSetup(remote));
-        var state = db.getSetupInfo(new StartupInfo(StartupStep.RequiresConnectionSetup), remote);
-        assertFalse(state.canSetUpDatabase());
-        assertNull(state.defaultDatabasePath());
+        assertFalse(db.canRunSetup(request("192.0.2.1", true)));
+        for (String header : List.of("Forwarded", "X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host")) {
+            var forwarded = request("127.0.0.1", true);
+            forwarded.addHeader(header, "127.0.0.1");
+            var state = db.getSetupInfo(new StartupInfo(StartupStep.RequiresConnectionSetup), forwarded);
+            assertFalse(state.canSetUpDatabase());
+            assertNull(state.defaultDatabasePath());
+            assertFalse(db.getSetupInfo(new StartupInfo(StartupStep.RequiresFirstRun), forwarded).canCreateFirstAccount());
+        }
     }
 
     //  ● Database preparation
-    /** Production never opens the interactive setup path when configuration is absent. */
-    @Test
-    void missingProductionConfiguration() {
-        var db = new AppDb(new MockEnvironment());
-        var error = assertThrows(IllegalStateException.class, db::initialize);
-        assertTrue(error.getMessage().contains("minicrm.connection-string"));
-        assertNull(db.getReadyConnection());
-    }
     /** Confirms each setup step, including persistence of the chosen connection. */
-    @Test
-    void firstRun() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"development", "production"})
+    void firstRun(String profile) throws Exception {
         var env = new MockEnvironment().withProperty("minicrm.load-sample-data", "true");
-        env.setActiveProfiles("development");
+        env.setActiveProfiles(profile);
         var db = new AppDb(env);
+        var setup = new WebApiSetup(db::getAccounts);
         var local = request("127.0.0.1", true);
         db.initialize();
+        assertTrue(setup.isBlocked("/api/operations"));
+        assertTrue(setup.isBlocked("/api/startupExtra"));
+        assertFalse(setup.isBlocked("/api/startup"));
+        assertFalse(setup.isBlocked("/api/startup/database"));
+        assertFalse(setup.isBlocked("/health/ready"));
+        assertTrue(setup.show("MiniCrm", "Mini CRM", "/").contains("Database setup required"));
         var state = db.getSetupInfo(AppHost.getStartupInfo(db.getAccounts(), null), local);
         assertTrue(state.canSetUpDatabase());
         assertEquals(folder.resolve("mini-crm.db3").toString(), state.defaultDatabasePath());
@@ -130,41 +147,43 @@ class AppDbTest {
         assertTrue(DataRegistry.modules().containsName("Customer"));
         state = db.getSetupInfo(AppHost.getStartupInfo(db.getAccounts(), null), local);
         assertTrue(state.canCreateFirstAccount());
+        assertTrue(setup.isBlocked("/api/operations"));
+        assertTrue(setup.show("MiniCrm", "Mini CRM", "/").contains("Administrator setup required"));
         assertFalse(state.canSetUpDatabase());
         assertNull(state.defaultDatabasePath());
         var user = db.createFirstAccount("tester", "Test Account", UUID.randomUUID().toString());
         assertTrue(user.isGod());
+        assertFalse(setup.isBlocked("/api/operations"));
+        assertTrue(setup.show("MiniCrm", "Mini CRM", "/").contains("<h2>Ready</h2>"));
         assertNull(db.createFirstAccount("second", "Another Account", UUID.randomUUID().toString()));
         state = AppHost.getStartupInfo(db.getAccounts(), null);
         assertEquals(StartupStep.RequiresLogin, state.step());
         assertTrue(state.supportedCultures().length > 0);
         assertEquals(StartupStep.Ready, AppHost.getStartupInfo(db.getAccounts(), new UserContext(user)).step());
     }
-    /** A partial bootstrap cannot leave production running without a usable account. */
-    @Test
-    void productionBootstrap() throws Exception {
+    /** Valid unattended credentials allow automatic database creation in either profile. */
+    @ParameterizedTest
+    @ValueSource(strings = {"development", "production"})
+    void bootstrap(String profile) throws Exception {
         String password = UUID.randomUUID().toString();
         var env = new MockEnvironment()
-                .withProperty("minicrm.connection-string", "Data Source=" + folder.resolve("production.db3"))
+                .withProperty("minicrm.connection-string", "Data Source=" + folder.resolve("auto.db3"))
+                .withProperty("minicrm.bootstrap.user-name", "tester")
+                .withProperty("minicrm.bootstrap.full-name", "Test Account")
                 .withProperty("minicrm.bootstrap.password", password);
+        env.setActiveProfiles(profile);
         var db = new AppDb(env);
-        var error = assertThrows(IllegalStateException.class, db::initialize);
-        assertTrue(error.getMessage().contains("minicrm.bootstrap"));
-        assertFalse(error.getMessage().contains(password));
-        assertNull(db.getAccounts());
-        assertNull(Db.connections().find(name));
-        env.setProperty("minicrm.bootstrap.user-name", "tester");
-        env.setProperty("minicrm.bootstrap.full-name", "Test Account");
         db.initialize();
         assertTrue(db.getAccounts().authenticate("tester", password).isGod());
         assertFalse(Files.exists(folder.resolve("mini-crm.db3.connections.json")));
     }
-    /** A configured missing database needs confirmation but no path suggestion. */
+    /** Incomplete or invalid credentials leave missing databases untouched. */
     @Test
-    void configuredDevelopment() throws Exception {
+    void incompleteBootstrap() throws Exception {
         var path = folder.resolve("missing.db3");
-        var env = new MockEnvironment().withProperty("minicrm.connection-string", "Data Source=" + path);
-        env.setActiveProfiles("development");
+        var env = new MockEnvironment().withProperty("minicrm.connection-string", "Data Source=" + path)
+                .withProperty("minicrm.bootstrap.password", UUID.randomUUID().toString());
+        env.setActiveProfiles("production");
         var db = new AppDb(env);
         db.initialize();
         assertNotNull(db.getConfiguredConnection());
@@ -173,5 +192,11 @@ class AppDbTest {
         var state = db.getSetupInfo(AppHost.getStartupInfo(null, null), request("::1", true));
         assertTrue(state.canSetUpDatabase());
         assertNull(state.defaultDatabasePath());
+        env.setProperty("minicrm.bootstrap.user-name", "x".repeat(65));
+        env.setProperty("minicrm.bootstrap.full-name", "Test Account");
+        db.initialize();
+        assertFalse(Files.exists(path));
+        db.createDatabase(null, null);
+        assertFalse(db.getAccounts().hasUsers());
     }
 }

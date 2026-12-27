@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.sql.SQLException;
 
 import jakarta.servlet.Filter;
+import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import minicrm.lib.AppSettings;
@@ -29,6 +30,7 @@ import tripous.data.AppUserAccounts;
 import tripous.logging.FileLogListener;
 import tripous.logging.Logger;
 import tripous.remoteops.RemOp;
+import tripous.samples.WebApiSetup;
 
 /** Configures the Mini CRM HTTPS host and owns its Tripous log listener. */
 @SpringBootApplication(proxyBeanMethods = false)
@@ -69,9 +71,14 @@ public final class AppHost implements AutoCloseable {
     }
 
     //  ● HTTP
+    /** Shares the current installation state between the home page and the API filter. */
+    @Bean
+    WebApiSetup webApiSetup(AppDb database) {
+        return new WebApiSetup(database::getAccounts);
+    }
     /** Rejects insecure requests and prevents caching of API responses. */
     @Bean
-    Filter httpsFilter(AppDb database) {
+    Filter httpsFilter(WebApiSetup setup) {
         return (request, response, chain) -> {
             var http = (HttpServletResponse) response;
             http.setHeader("Cache-Control", "no-store");
@@ -80,11 +87,13 @@ public final class AppHost implements AutoCloseable {
                 return;
             }
             String path = ((HttpServletRequest) request).getServletPath();
-            if ((path.equals("/api") || path.startsWith("/api/"))
-                    && !path.equals("/api/startup") && !path.startsWith("/api/startup/")
-                    && database.getReadyConnection() == null) {
-                http.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-                return;
+            try {
+                if (setup.isBlocked(path)) {
+                    http.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+                    return;
+                }
+            } catch (SQLException failure) {
+                throw new ServletException("Could not check the Mini CRM installation.", failure);
             }
             chain.doFilter(request, response);
         };

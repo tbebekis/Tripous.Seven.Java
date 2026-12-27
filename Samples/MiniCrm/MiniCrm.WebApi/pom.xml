@@ -10,10 +10,14 @@
     </parent>
     <artifactId>minicrm-webapi</artifactId>
     <properties>
-        <spring-boot.version>4.2.1</spring-boot.version>
         <maven.compiler.parameters>true</maven.compiler.parameters>
     </properties>
     <dependencies>
+        <dependency>
+            <groupId>tripous</groupId>
+            <artifactId>samples-shared</artifactId>
+            <version>${project.version}</version>
+        </dependency>
         <dependency>
             <groupId>tripous</groupId>
             <artifactId>minicrm-lib</artifactId>

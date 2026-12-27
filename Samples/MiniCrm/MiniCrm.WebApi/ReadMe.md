@@ -28,18 +28,30 @@ The server uses the MiniCrm.Lib schema and account services. Supply Spring confi
 
 | Variable | Purpose |
 | --- | --- |
-| `MINICRM_CONNECTION_STRING` | Tripous connection string, required in production. For local SQLite use `Data Source=/absolute/path/mini-crm.db3`. |
+| `MINICRM_CONNECTION_STRING` | Optional explicit Tripous connection string. For local SQLite use `Data Source=/absolute/path/mini-crm.db3`. |
 | `MINICRM_DB_SERVER_TYPE` | Sqlite (default), PostgreSql, MySql, Firebird, MsSql or Oracle. |
 | `MINICRM_LOAD_SAMPLE_DATA` | Seed the CRM demo records and CUSTOMER number series. Defaults to false. The IntelliJ Development configuration enables it for demo databases. |
-| `MINICRM_BOOTSTRAP_USER_NAME` | Initial production administrator login. |
-| `MINICRM_BOOTSTRAP_FULL_NAME` | Initial production administrator display name. |
-| `MINICRM_BOOTSTRAP_PASSWORD` | Initial production administrator password. |
+| `MINICRM_BOOTSTRAP_USER_NAME` | Optional first administrator login. |
+| `MINICRM_BOOTSTRAP_FULL_NAME` | Optional first administrator display name. |
+| `MINICRM_BOOTSTRAP_PASSWORD` | Optional first administrator password. |
 
 Use the IntelliJ sample configuration only with demo databases. For your own data, leave sample loading disabled and provision the CUSTOMER number series separately.
 
-Development prefers the explicit connection, then the saved connection in `mini-crm.db3.connections.json`, then an existing `mini-crm.db3`. These files live under the Web API development application directory, normally `~/.config/Tripous.MiniCrm.Java.WebApi.Development/` on Linux. Protect the connection file as a secret. The host can start without a database and waits for confirmation before creating a missing database. Only a local HTTPS client in Development is eligible for interactive setup. The HTTP setup routes are planned for the endpoints step.
+### Installation in either profile
 
-Production requires an explicit connection and applies schema updates before accepting requests. If the account table is empty, provide all three bootstrap values through a secret store. Startup fails if any is missing or blank. After the first God account is created, remove those values. Existing accounts are left unchanged.
+Keep the service local during installation. Set `SERVER_ADDRESS=127.0.0.1` when deploying on the host. Complete setup and verify sign-in **before** enabling a reverse proxy or publishing the service. Only a direct HTTPS request with a loopback listener address, loopback peer and local Host is eligible for interactive setup. Forwarding headers disqualify the request.
+
+The host first checks explicit configuration, then the saved connection in `mini-crm.db3.connections.json`, then an existing `mini-crm.db3`. Both files belong to the current profile's application directory. On Linux the default locations are `~/.config/Tripous.MiniCrm.Java.WebApi.Development/` and `~/.config/Tripous.MiniCrm.Java.WebApi/`. Protect the connection file as a secret.
+
+Open the HTTPS root to check the current step.
+
+1. **Database setup required** — Supply or confirm the connection locally. A missing database waits for confirmation unless a connection and complete bootstrap settings are available.
+2. **Administrator setup required** — The database is prepared and its account table is empty. Create the first God locally or supply all three bootstrap settings and restart.
+3. **Ready** — Sign in with an existing account. If administrator access has been lost, recover the account. Bootstrap cannot replace existing users.
+
+For unattended setup, supply the connection and all three bootstrap settings through a secret store. The trimmed user name and full name must be nonempty and at most 64 and 96 characters respectively. The password must contain a non-whitespace character. Remove the bootstrap values after installation. Missing or partial settings leave the host running. Database preparation errors still stop startup.
+
+The Java host currently exposes the status page and GET /api/startup. Interactive client screens, setup POST routes and authentication are later steps. Until those are implemented, use unattended provisioning or an already prepared database to reach Ready.
 
 ## Verification
 
@@ -50,7 +62,7 @@ java Tests/MiniCrm.WebApi/HttpsTest.java
 curl --cacert "$HOME/.config/tripous/minicrm-java-tls/localhost.pem" -i https://localhost:8443/health/ready
 ```
 
-The Java check opens the home page and verifies the readiness response with the client truststore. GET /health/ready returns 204 when the HTTPS host is up. It does not check database readiness. The home page reports Ready once the database has accounts. Until the database is prepared, requests under /api outside the /api/startup subtree receive HTTP 503. Responses use Cache-Control no-store. Authentication and operation endpoints are outside this initial host.
+The Java check opens the home page and verifies the readiness response with the client truststore. GET /health/ready returns 204 when the HTTPS host is up. It does not check database readiness. The home page reports Ready once the database has accounts. Until the database and first account are prepared, requests under /api outside the /api/startup subtree receive HTTP 503. Responses use Cache-Control no-store. Authentication and operation endpoints are outside this initial host.
 
 ## Production
 
@@ -60,7 +72,7 @@ The executable JAR defaults to the production profile. Supply `MINICRM_TLS_KEYST
 java --enable-native-access=ALL-UNNAMED -jar Samples/MiniCrm/MiniCrm.WebApi/target/minicrm-webapi-0.1.0-SNAPSHOT.jar
 ```
 
-Use a single profile. The host requires HTTPS at Tomcat and ignores forwarded headers. Both profiles use the same artifact.
+Use a single profile. The host requires HTTPS at Tomcat and rejects forwarded requests for interactive setup. Both profiles use the same artifact.
 
 ## Logging
 
