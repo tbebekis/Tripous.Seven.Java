@@ -28,8 +28,10 @@ import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.stage.Window;
+import javafx.stage.WindowEvent;
 import tripous.Sys;
 import tripous.Texts;
 
@@ -94,6 +96,7 @@ public class TripousAboutDialog extends DialogWindow {
         lblApplication.setWrapText(true);
         lblApplication.setStyle("-fx-font-size: 1.35em; -fx-font-weight: bold;");
         lblDescription.setWrapText(true);
+        lblDescription.setMinHeight(Region.USE_PREF_SIZE);
         var link = new Hyperlink(Texts.L("Tripous.Seven on GitHub"));
         link.setPadding(Insets.EMPTY);
         link.setTooltip(new Tooltip(PROJECT.toString()));
@@ -112,17 +115,28 @@ public class TripousAboutDialog extends DialogWindow {
         content.setPadding(new Insets(24));
         content.setPrefWidth(480);
         setScene(new Scene(content));
+        addEventHandler(WindowEvent.WINDOW_SHOWING, event -> {
+            if (inputData() instanceof Request request) {
+                setApplication(request);
+            }
+        });
     }
 
     //  ● Initialization
-    /** Omits the version suffix when the host has no release metadata. */
-    @Override
-    protected CompletionStage<Void> windowInitialize() {
-        var request = (Request) inputData();
+    /** Supply the text before JavaFX measures the window for the first time. */
+    private void setApplication(Request request) {
         setTitle(Texts.L("About") + " " + request.name());
         String version = request.version();
         lblApplication.setText(version == null || version.isEmpty() ? request.name() : request.name() + " v" + version);
         lblDescription.setText(request.description());
+    }
+    /** Account for the active theme before centering the dialog. */
+    @Override
+    protected CompletionStage<Void> windowInitialize() {
+        // Measure the wrapped text at the available width before resizing the window.
+        var root = getScene().getRoot();
+        root.applyCss();
+        root.layout();
         sizeToScene();
         Ui.center(this);
         btnClose.requestFocus();

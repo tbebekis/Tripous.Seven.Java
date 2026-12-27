@@ -58,6 +58,40 @@ public class BasicDialogsTest extends FxTest {
     }
 
     //  ● About
+    /** Measures the visible dialog and checks that wrapping leaves room for the link and button. */
+    private static double aboutHeight(String description) throws Exception {
+        var result = onFx(() -> TripousAboutDialog.showAsync(null, "Orders", description, BasicDialogsTest.class)
+                .toCompletableFuture());
+        double height = onFx(() -> {
+            var dialog = current(TripousAboutDialog.class);
+            try {
+                var scene = dialog.getScene();
+                var root = scene.getRoot();
+                root.applyCss();
+                root.layout();
+                var label = root.lookupAll(".label").stream().filter(Label.class::isInstance)
+                        .map(Label.class::cast).filter(item -> description.equals(item.getText())).findFirst().orElseThrow();
+                var link = root.lookup(".hyperlink");
+                var close = button(dialog, "Close");
+                assertEquals(480, scene.getWidth(), 1);
+                assertTrue(label.getHeight() >= label.prefHeight(label.getWidth()) - 1);
+                assertTrue(link.localToScene(link.getLayoutBounds()).getMaxY()
+                        <= close.localToScene(close.getLayoutBounds()).getMinY());
+                assertTrue(close.localToScene(close.getLayoutBounds()).getMaxY() <= scene.getHeight());
+                return scene.getHeight();
+            } finally {
+                dialog.close();
+            }
+        });
+        result.get(5, TimeUnit.SECONDS);
+        return height;
+    }
+    /** Longer descriptions increase only the height of the window. */
+    @Test
+    void aboutDescriptionHeight() throws Exception {
+        double shortHeight = aboutHeight("Sales");
+        assertTrue(aboutHeight("A description that wraps across multiple lines. ".repeat(8)) > shortHeight);
+    }
     /** Displays the host module version, packaged logo, description and Java repository. */
     @Test
     void aboutApplication() throws Exception {
