@@ -91,7 +91,7 @@ public class SysAppUsersForm extends DataForm {
         var row = currentRow();
         String id = (String) row.get("Id");
         String userName = (String) row.get("UserName");
-        var context = module().userContext();
+        var context = module() == null ? dataFormContext().userContext() : module().userContext();
         return ChangePasswordDialog.showModal(userName, this, false).thenCompose(dialog -> {
             if (!dialog.result() || !available(DataFormState.Edit) || currentRow() != row
                     || !Objects.equals(id, row.get("Id"))) {

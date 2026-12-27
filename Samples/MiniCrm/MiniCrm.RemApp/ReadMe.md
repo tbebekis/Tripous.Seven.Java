@@ -32,4 +32,10 @@ Administrators can view connection metadata and toggle SQL logging on the server
 
 The client loads the signed-in user’s theme before opening the workspace. The toolbar saves a theme selection to the API and restores the previous choice if the server rejects it. **Application Settings** edits the scopes supplied by the server, sends only changed values and reloads the effective settings after saving.
 
-**Web API Address** saves a local preference for the next sign-in. Editing the address leaves the current session connected to its original server. Account administration, password changes and translations are pending.
+**Web API Address** saves a local preference for the next sign-in. Editing the address leaves the current session connected to its original server.
+
+## Accounts
+
+Open the users form as an administrator. Choose **Home → Create User** on the list page to create a standard account. Edit a profile and use **Home → Change Password** to reset its password. The API revokes all sessions of the selected account on reset.
+
+For your own account, choose **Change Password** in the sidebar. Enter the current password and confirm the new one. The API keeps this session open and revokes your other sessions. Passwords preserve leading and trailing spaces.

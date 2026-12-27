@@ -41,6 +41,24 @@ public final class AppHost {
     private static WebApiClient api;
     private static boolean signingOut;
 
+    //  ● API transport
+    /** Builds a desktop request for the active session. */
+    private static CompletionStage<Map<String, Object>> send(String name, Map<String, Object> parameters) {
+        var request = new RemoteRequest();
+        request.setId(UUID.randomUUID().toString());
+        request.setClientType(RemoteClientType.Desktop);
+        request.setOperationName(name);
+        parameters.forEach(request::setParam);
+        return api.executeAsync(request);
+    }
+    /** Preserves the business error supplied by the API. */
+    private static Map<String, Object> checked(Map<String, Object> result, String fallback) {
+        if (!Boolean.TRUE.equals(result.get("IsSuccess")))
+            throw new IllegalStateException(result.get("ErrorText") instanceof String message
+                    && !message.isBlank() ? message : fallback);
+        return result;
+    }
+
     //  ● Construction
     /** Prevents instantiation. */
     private AppHost() {
@@ -83,19 +101,7 @@ public final class AppHost {
     }
     /** Attaches structured parameters before the client serializes the request. */
     static CompletionStage<Map<String, Object>> operation(String name, Map<String, Object> parameters) {
-        var request = new RemoteRequest();
-        request.setId(UUID.randomUUID().toString());
-        request.setClientType(RemoteClientType.Desktop);
-        request.setOperationName(name);
-        parameters.forEach(request::setParam);
-        return api.executeAsync(request).thenApply(result -> {
-            if (!Boolean.TRUE.equals(result.get("IsSuccess"))) {
-                String fallback = "Could not execute " + name + ".";
-                throw new IllegalStateException(result.get("ErrorText") instanceof String message
-                        && !message.isBlank() ? message : fallback);
-            }
-            return result;
-        });
+        return send(name, parameters).thenApply(result -> checked(result, "Could not execute " + name + "."));
     }
     /** Switches owners only after the new session has been accepted by the server. */
     static void signedIn(URI address, String user, String level, String culture,
@@ -116,6 +122,27 @@ public final class AppHost {
         startup.setOnHidden(null);
         startup.close();
         startup = null;
+    }
+
+    //  ● Accounts
+    /** Keeps transport and serialization details out of account dialogs and logs. */
+    static CompletionStage<Void> accountOperation(String name, Map<String, Object> parameters) {
+        return CompletableFuture.completedStage(name).thenCompose(operation -> send(operation, parameters))
+                .handle((result, failure) -> {
+                    if (failure != null)
+                        throw new IllegalStateException("The account operation could not reach the API.");
+                    checked(result, "The account operation failed.");
+                    return null;
+                });
+    }
+    /** Creates a standard user through the signed-in administrator's session. */
+    public static CompletionStage<Void> createUser(String userName, String fullName, String password) {
+        return accountOperation("AppUser.Create", Map.of(
+                "UserName", userName, "FullName", fullName, "Password", password));
+    }
+    /** Asks the API to reset the selected account and revoke its sessions. */
+    public static CompletionStage<Void> resetPassword(String userId, String password) {
+        return accountOperation("AppUser.ResetPassword", Map.of("UserId", userId, "NewPassword", password));
     }
 
     //  ● Shutdown

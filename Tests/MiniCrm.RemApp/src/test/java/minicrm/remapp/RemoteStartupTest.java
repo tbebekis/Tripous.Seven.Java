@@ -8,9 +8,12 @@
 
 package minicrm.remapp;
 
+import java.net.URI;
+import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
@@ -30,17 +33,17 @@ import javafx.stage.Window;
 import javafx.stage.WindowEvent;
 import minicrm.desktop.MainWindow;
 import minicrm.remapp.apphost.AppHost;
+import minicrm.remclient.WebApiClient;
 import minicrm.webapi.ApiTestHost;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import tripous.CommandDef;
+import tripous.StartupStep;
 import tripous.SysConfig;
 import tripous.data.DataRegistry;
 import tripous.data.Db;
 import tripous.data.SqlStore;
 import tripous.desktop.fx.*;
-import tripous.remoteops.RemoteClientType;
-import tripous.remoteops.RemoteRequest;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -278,18 +281,94 @@ class RemoteStartupTest extends ApiTestHost {
         }
     }
 
+    //  ● Account administration
+    /** Opens the real Home menu so the form rechecks the selected page and user. */
+    private static void home(RemoteAppUsersForm form, String caption) {
+        var button = form.lookupAll(".button").stream().filter(Button.class::isInstance).map(Button.class::cast)
+                .filter(item -> item.getContextMenu() != null && item.getContextMenu().getItems().stream()
+                        .anyMatch(command -> caption.equals(command.getText()))).findFirst().orElseThrow();
+        button.fire();
+        var menu = button.getContextMenu();
+        var item = menu.getItems().stream().filter(command -> caption.equals(command.getText()))
+                .findFirst().orElseThrow();
+        assertFalse(item.isDisable());
+        menu.hide();
+        item.fire();
+    }
+    /** Submits an administrative reset or a personal password change. */
+    private static void passwordDialog(String current, String replacement, boolean success) throws Exception {
+        var prompt = window(ChangePasswordDialog.class);
+        fx(() -> {
+            if (current != null)
+                editor(prompt, "Current Password").setText(current);
+            editor(prompt, "New Password").setText(replacement);
+            editor(prompt, "Confirm Password").setText(replacement);
+            press(prompt, "OK");
+            return null;
+        });
+        var result = window(MessageBox.class);
+        fx(() -> {
+            var text = ((TextArea) result.getScene().lookup(".text-area")).getText();
+            assertEquals(success, "Password changed.".equals(text));
+            assertFalse(text.contains(replacement));
+            press(result, "Close");
+            return null;
+        });
+        until(() -> result.isShowing() ? null : Boolean.TRUE);
+    }
+    /** Confirms server-side revocation while the other client still holds its access token. */
+    private static void assertRevoked(WebApiClient probe) {
+        var rejection = assertThrows(ExecutionException.class,
+                () -> probe.getStartupInfo(true).toCompletableFuture().get(10, TimeUnit.SECONDS));
+        assertTrue(rejection.getCause().getMessage().contains("HTTP 401"));
+    }
+    /** Creates and resets a profile through a remote form with no local DataModule. */
+    private static String createAndReset(WebApiClient probe) throws Exception {
+        var main = window(MainWindow.class);
+        var pager = fx(() -> {
+            select(main, "SysAppUsers");
+            return (TabPane) main.getScene().lookup("#pagerContent");
+        });
+        var users = until(() -> pager.getSelectionModel().getSelectedItem().getContent() instanceof RemoteAppUsersForm form
+                && form.isInListState() && form.canExecute(DataFormAction.Home) ? form : null);
+        fx(() -> {
+            assertNull(users.module());
+            assertFalse(users.canExecute(DataFormAction.Insert));
+            assertFalse(users.canExecute(DataFormAction.Delete));
+            home(users, "Create User");
+            return null;
+        });
+        String original = UUID.randomUUID().toString();
+        var create = window(FirstRunDialog.class);
+        fx(() -> {
+            editor(create, "Full Name").setText("Regular User");
+            editor(create, "User Name").setText("regular");
+            editor(create, "Password").setText(original);
+            editor(create, "Confirm Password").setText(original);
+            press(create, "OK");
+            return null;
+        });
+        var row = until(() -> users.canExecute(DataFormAction.Home)
+                ? users.dataFormContext().dataSource().listTable().findRow("UserName", "regular") : null);
+        assertTrue(probe.signInAsync("regular", original).toCompletableFuture().get(10, TimeUnit.SECONDS));
+        fx(() -> {
+            users.dataFormContext().dataSource().listTable().setCurrentRow(row);
+            return users.execute(DataFormAction.Edit);
+        }).toCompletableFuture().get(10, TimeUnit.SECONDS);
+        fx(() -> {
+            assertEquals("regular", users.currentRow().get("UserName"));
+            home(users, "Change Password");
+            return null;
+        });
+        String password = " " + UUID.randomUUID() + " ";
+        passwordDialog(null, password, true);
+        assertRevoked(probe);
+        assertFalse(probe.signInAsync("regular", original).toCompletableFuture().get(10, TimeUnit.SECONDS));
+        return password;
+    }
     /** Confirms that a new session cannot inherit administrative commands or forms. */
-    private static void regularWorkspace(App app) throws Exception {
-        String password = UUID.randomUUID().toString();
-        var request = new RemoteRequest();
-        request.setId(UUID.randomUUID().toString());
-        request.setClientType(RemoteClientType.Desktop);
-        request.setOperationName("AppUser.Create");
-        request.setParam("UserName", "regular");
-        request.setParam("FullName", "Regular User");
-        request.setParam("Password", password);
-        var result = fx(AppHost::api).executeAsync(request).toCompletableFuture().get(10, TimeUnit.SECONDS);
-        assertEquals(true, result.get("IsSuccess"));
+    private static void regularWorkspace(App app, WebApiClient probe) throws Exception {
+        String password = createAndReset(probe);
         close(app, "tester");
         start(app);
         var login = window(LoginDialog.class);
@@ -310,11 +389,29 @@ class RemoteStartupTest extends ApiTestHost {
             assertTrue(names.contains("Customer"));
             assertFalse(names.contains("ConnectionInfo"));
             assertFalse(names.contains("SysLog"));
+            assertFalse(names.contains("SysAppUsers"));
             assertTrue(main.getScene().lookup("#pnlToolBar").lookupAll(".toggle-button").stream()
                     .noneMatch(node -> node.getUserData() instanceof CommandDef command && "LogSql".equals(command.name())));
             return null;
         });
+        assertTrue(probe.signInAsync("regular", password).toCompletableFuture().get(10, TimeUnit.SECONDS));
+        String replacement = UUID.randomUUID().toString();
+        for (boolean valid : new boolean[] {false, true}) {
+            fx(() -> {
+                select(main, "ChangePassword");
+                return null;
+            });
+            passwordDialog(valid ? password : password.trim(), replacement, valid);
+            if (!valid)
+                assertEquals(StartupStep.Ready, probe.getStartupInfo(true).toCompletableFuture().get(10, TimeUnit.SECONDS).step());
+        }
+        assertRevoked(probe);
+        assertEquals(StartupStep.Ready,
+                fx(AppHost::api).getStartupInfo(true).toCompletableFuture().get(10, TimeUnit.SECONDS).step());
         close(app, "regular");
+        assertFalse(probe.signInAsync("regular", password).toCompletableFuture().get(10, TimeUnit.SECONDS));
+        assertTrue(probe.signInAsync("regular", replacement).toCompletableFuture().get(10, TimeUnit.SECONDS));
+        probe.signOutAsync().toCompletableFuture().get(10, TimeUnit.SECONDS);
     }
     /** Breaks only the test server registry and checks revocation after successful authentication. */
     private static void failedRegistry(App app, String password) throws Exception {
@@ -400,7 +497,9 @@ class RemoteStartupTest extends ApiTestHost {
             });
             settings(address);
             workspace();
-            regularWorkspace(app);
+            try (var http = HttpClient.newHttpClient()) {
+                regularWorkspace(app, new WebApiClient(http, URI.create(address)));
+            }
             assertTrue(Files.readString(folder.resolve("connection.json")).contains(address));
 
             start(app);

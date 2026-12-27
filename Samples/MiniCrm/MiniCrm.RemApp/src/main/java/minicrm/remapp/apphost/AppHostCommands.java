@@ -14,10 +14,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 
 import javafx.application.Platform;
 import minicrm.desktop.MainWindow;
+import minicrm.remapp.RemoteAppUsersForm;
 import tripous.*;
 import tripous.data.DbServerType;
 import tripous.desktop.fx.*;
@@ -31,6 +33,22 @@ final class AppHostCommands {
     private final RemAppCommandRegistry commands;
 
     //  ● Server actions
+    /** Changes the signed-in user's password while retaining the initiating session. */
+    private CompletionStage<Void> changePassword(MainWindow main) {
+        return ChangePasswordDialog.showModal(context.currentUser().userName(), main).thenCompose(dialog -> {
+            if (!dialog.result())
+                return CompletableFuture.completedStage(null);
+            return AppHost.accountOperation("AppUser.ChangePassword", Map.of(
+                    "CurrentPassword", dialog.currentPassword(), "NewPassword", dialog.newPassword()))
+                    .handle((ignored, failure) -> failure instanceof CompletionException ? failure.getCause() : failure)
+                    .thenComposeAsync(error -> {
+                        if (!main.isShowing() || main.getScene().getRoot().isDisabled())
+                            return CompletableFuture.completedStage(null);
+                        return error == null ? MessageBox.info(Texts.L("Password changed."), main)
+                                : MessageBox.error(error.getMessage(), main);
+                    }, Platform::runLater);
+        });
+    }
     /** Shows only the connection metadata returned by the API. */
     private CompletionStage<Void> connectionInfo(MainWindow main) {
         return AppHost.operation("App.ConnectionInfo").thenComposeAsync(result -> {
@@ -56,6 +74,7 @@ final class AppHostCommands {
     private void register(MainWindow main, AppHostForms forms) {
         commands.registerLocal(definitions.get("ShowAppFolder"), main::showAppFolder);
         commands.registerLocal(definitions.get("ApplicationSettings"), () -> ui.showApplicationSettings(main));
+        commands.registerLocal(definitions.get("ChangePassword"), () -> changePassword(main));
         commands.registerLocal(definitions.get("ToggleLog"), main::toggleLog);
         commands.registerLocal(definitions.get("ClearLog"), LogBox::clear);
         commands.registerLocal(definitions.get("ToggleCommands"), main::toggleLeftSidebar);
@@ -72,9 +91,7 @@ final class AppHostCommands {
                 "Manage customers, contacts and activities.", AppHost.class));
         definitions.insertBefore("Logout", about);
         for (var form : registry.forms()) {
-            // Account administration requires the specialized remote form.
-            if (!"SysAppUsers".equalsIgnoreCase(form.name()))
-                definitions.add(commands.registerForm(form, forms));
+            definitions.add(commands.registerForm(form, forms));
         }
     }
 
@@ -87,6 +104,11 @@ final class AppHostCommands {
         registry = DesktopSessionRegistry.loadJson(Json.serialize(packet.get("Registry")));
         for (var definition : Json.deserialize(Json.serialize(packet.get("Commands")), CommandDef[].class))
             definitions.add(definition);
+        var users = registry.findForm("SysAppUsers");
+        if (users != null) {
+            TypeStore.register(RemoteAppUsersForm.class);
+            users.setClassName(RemoteAppUsersForm.class.getName());
+        }
         var customer = registry.findModule("Customer");
         var structure = customer == null ? null : customer.factBoxes().find("Structure");
         if (structure != null)
