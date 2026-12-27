@@ -473,6 +473,7 @@ public class ReferenceDialogTest extends FxTest {
     /** A view-only locator list resolves its selected row through the remote provider. */
     @Test
     void resolvesLocator() throws Exception {
+        locator.addParameter("Order", DataFieldType.Integer, "Id");
         locator.setAllowedActions(EnumSet.of(LocatorActions.ShowList, LocatorActions.View));
         orders.table().findField("CountryId").setLookupSource(null).setLocator(locator.name());
         orders.table().addJoin("CountryId", "Country", "C").addString("Name");
@@ -485,6 +486,7 @@ public class ReferenceDialogTest extends FxTest {
         assertTrue(result.invalidActions().contains(DataFormAction.Delete));
         awaitFx(() -> request != null, "key search");
         assertEquals(2, ((Number) request.keyValue()).intValue());
+        assertEquals(10, request.context().parameters().get("Order"));
         var match = new LocatorResult();
         var tbl = new MemTable("Country");
         tbl.addColumn(new DataColumn<>("Id", Integer.class));

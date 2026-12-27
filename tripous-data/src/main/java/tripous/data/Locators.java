@@ -34,6 +34,10 @@ public final class Locators {
             return new LocatorResult(LocatorResultStatus.InvalidContext, "A registered locator name is required.");
         }
         definition.checkDescriptor();
-        return TypeStore.createInstance(definition.className(), Locator.class).execute(definition, request);
+        var bound = request.bind(definition);
+        if (bound == null) {
+            return new LocatorResult(LocatorResultStatus.NoResult, null);
+        }
+        return TypeStore.createInstance(definition.className(), Locator.class).execute(definition, bound);
     }
 }

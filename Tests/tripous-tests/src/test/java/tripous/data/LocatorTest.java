@@ -248,6 +248,17 @@ public class LocatorTest {
         String query = "select Id, Code, Caption from " + table + " where CompanyId = :Company";
         definition.setSource(query + "; -- trailing comment");
         checkRows(request, 1);
+        definition.addParameter("Company", DataFieldType.Integer, "CompanyId");
+        var unbound = new LocatorRequest();
+        try (var result = new Locator().execute(definition, unbound)) {
+            assertEquals(LocatorResultStatus.NoResult, result.status());
+        }
+        request.context().params().put("Company", "10");
+        definition.setSource("select Id, Code, Caption from " + table + " /* :Company */");
+        assertThrows(IllegalArgumentException.class, () -> Locators.execute(request));
+        definition.setSource(query);
+        checkRows(request, 1);
+        assertEquals("10", request.context().params().get("Company"));
         definition.setSource("WITH Candidates AS (" + query + ") select * from Candidates; -- end");
         checkRows(request, 1);
         request.context().params().put("company", 20);

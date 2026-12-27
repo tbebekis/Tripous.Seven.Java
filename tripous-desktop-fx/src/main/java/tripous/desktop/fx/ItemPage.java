@@ -282,20 +282,16 @@ public class ItemPage extends BorderPane implements IGridHandler, ReferenceConte
         var target = command.menu().target();
         var request = new LocatorRequest();
         request.setKeyValue(key);
-        if (provider == null) {
-            var parameters = new LocatorContext(target.locator().name());
-            parameters.params().put("Row", command.row());
-            parameters.params().put("DataRow", command.row());
-            request.setContext(parameters);
-        }
+        var context = LocatorContext.fromRow(target.locator(), command.row());
+        request.setContext(context);
         var search = provider == null ? CompletableFuture.completedStage(Locators.execute(target.locator(), request))
                 : provider.searchLocatorAsync(command.field(), request);
         return search.thenAcceptAsync(result -> {
             try (result) {
-                if (!acceptsReference(command, provider)) {
+                if (!acceptsReference(command, provider) || !context.matches(target.locator(), command.row())) {
                     return;
                 }
-                if (!result.hasSingleResult() && provider != null) {
+                if (!result.hasSingleResult() && (provider != null || !context.parameters().isEmpty())) {
                     throw new IllegalStateException(Objects.requireNonNullElse(result.message(), "The selected reference was not found."));
                 }
                 var row = result.hasSingleResult() ? result.table().rows().getFirst() : null;

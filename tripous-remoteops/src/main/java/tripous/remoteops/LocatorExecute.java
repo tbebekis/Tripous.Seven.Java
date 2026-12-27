@@ -15,6 +15,7 @@ import tripous.data.LocatorRequest;
 import tripous.data.Locators;
 
 import java.sql.SQLException;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /** Resolves a key or searches for candidates using the server's locator definition. */
@@ -53,6 +54,16 @@ public class LocatorExecute extends LocatorRemoteOperation {
     public LocatorExecute() {
     }
 
+    //  ● Client request
+    /** Copies only search inputs, leaving module and field selection to the caller. */
+    public static void setSearchParams(RemoteRequest request, LocatorRequest search) {
+        request.setParam("KeyValue", search.keyValue());
+        request.setParam("SearchTerm", search.searchTerm());
+        request.setParam("SearchField", search.searchField());
+        request.setParam("IsMultiRow", search.isMultiRow());
+        request.setParam("Parameters", search.context().parameters());
+    }
+
     //  ● Execution
     /** Builds a server-owned context and copies the result table before releasing it. */
     @Override
@@ -60,6 +71,19 @@ public class LocatorExecute extends LocatorRemoteOperation {
         var locator = getLocator(request);
         var definition = locator.definition();
         var context = new LocatorContext(definition.name());
+        Object inputs = request.findParam("Parameters");
+        if (inputs != null) {
+            if (!(inputs instanceof Map<?, ?> values)) {
+                throw new IllegalArgumentException("Locator Parameters must be an object.");
+            }
+            for (var entry : values.entrySet()) {
+                if (!(entry.getKey() instanceof String name) || !definition.parameters().containsName(name)
+                        || context.params().containsKey(name)) {
+                    throw new IllegalArgumentException("Unknown or duplicate locator parameter.");
+                }
+                context.params().put(name, entry.getValue());
+            }
+        }
         String connection = locator.module().connectionName();
         if (connection != null && !connection.isBlank()) {
             context.params().put("ConnectionName", connection);

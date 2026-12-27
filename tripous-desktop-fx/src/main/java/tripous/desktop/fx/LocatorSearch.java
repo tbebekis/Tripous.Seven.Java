@@ -43,7 +43,8 @@ import tripous.data.Locators;
 /** Shares locator requests and the result popup across editors owned by one JavaFX host. */
 final class LocatorSearch implements AutoCloseable {
     /** Each edit has its own identity, even when the same term is entered twice. */
-    private record Query(TextField editor, LocatorDef definition, DataRow row, String field, String term) {
+    private record Query(TextField editor, LocatorDef definition, DataRow row, String field, String term,
+                         LocatorContext context) {
     }
 
     private final Region owner;
@@ -79,14 +80,15 @@ final class LocatorSearch implements AutoCloseable {
         while (end > 0 && term.charAt(end - 1) == '?') {
             end--;
         }
-        DataRow row;
+        Query query;
         try {
-            row = currentRow.get();
-        } catch (IllegalStateException failure) {
+            var row = currentRow.get();
+            query = new Query(edt, definition, row, field, Strings.trim(term.substring(0, end)),
+                    LocatorContext.fromRow(definition, row));
+        } catch (RuntimeException failure) {
             report(failure);
             return;
         }
-        var query = new Query(edt, definition, row, field, Strings.trim(term.substring(0, end)));
         current = query;
         // Let JavaFX finish the edit before a single match replaces the text.
         Platform.runLater(() -> search(query));
@@ -107,7 +109,7 @@ final class LocatorSearch implements AutoCloseable {
             }
         }
         try {
-            return query.row() == currentRow.get();
+            return query.row() == currentRow.get() && query.context().matches(query.definition(), query.row());
         } catch (IllegalStateException closedView) {
             return false;
         }
@@ -115,15 +117,13 @@ final class LocatorSearch implements AutoCloseable {
     /** Executes a local request or delegates to the host's asynchronous provider. */
     private void search(Query query) {
         if (!isCurrent(query)) {
+            if (current == query) {
+                invalidate();
+            }
             return;
         }
-        var context = new LocatorContext(query.definition().name());
-        if (query.row() != null) {
-            context.params().put("Row", query.row());
-            context.params().put("DataRow", query.row());
-        }
         var request = new LocatorRequest();
-        request.setContext(context);
+        request.setContext(query.context());
         request.setSearchField(query.field());
         request.setSearchTerm(query.term());
         request.setMultiRow(true);

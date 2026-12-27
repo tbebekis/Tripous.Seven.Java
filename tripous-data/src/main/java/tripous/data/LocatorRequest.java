@@ -21,6 +21,25 @@ public class LocatorRequest {
     public LocatorRequest() {
     }
 
+    //  ● Parameter binding
+    /** Makes a typed request for the engine without changing caller-owned input. */
+    LocatorRequest bind(LocatorDef definition) {
+        if (definition.parameters().isEmpty()) {
+            return this;
+        }
+        var bound = context().bind(definition);
+        if (bound == null || bound == context) {
+            return bound == null ? null : this;
+        }
+        var copy = new LocatorRequest();
+        copy.setContext(bound);
+        copy.setKeyValue(keyValue());
+        copy.setSearchTerm(searchTerm());
+        copy.setSearchField(searchField());
+        copy.setMultiRow(isMultiRow());
+        return copy;
+    }
+
     //  ● Properties
     /** Returns the exact key, which takes precedence over text. */
     public Object keyValue() {

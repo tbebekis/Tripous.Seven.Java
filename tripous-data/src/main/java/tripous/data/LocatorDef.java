@@ -36,6 +36,7 @@ public class LocatorDef extends BaseDef {
     private int minimumSearchLength;
     private int maximumResultCount;
     private EnumSet<LocatorActions> allowedActions = LocatorActions.all();
+    private final DefList<LocatorParameterDef> parameters = new DefList<>(LocatorParameterDef.class);
     private final DefList<LocatorFieldDef> fields = new DefList<>(LocatorFieldDef.class);
     private final List<String> singleRowSearchFields = new ArrayList<>();
     private final List<String> multiRowSearchFields = new ArrayList<>();
@@ -76,6 +77,13 @@ public class LocatorDef extends BaseDef {
         if (fields.isEmpty() || resultFields.isEmpty()) {
             throw new IllegalStateException("Locator '" + name() + "' requires fields and result fields.");
         }
+        parameters.checkDescriptors();
+        var names = new java.util.TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+        for (var parameter : parameters) {
+            if (!names.add(parameter.name())) {
+                throw new IllegalStateException("Duplicate locator parameter: " + parameter.name());
+            }
+        }
         fields.checkDescriptors();
         checkFields(List.of(keyField()), "key");
         checkFields(getSearchFields(false), "single-row search");
@@ -106,6 +114,21 @@ public class LocatorDef extends BaseDef {
             setMinimumSearchLength(other.minimumSearchLength);
             setMaximumResultCount(other.maximumResultCount);
         }
+    }
+
+    //  ● Parameters
+    /** Adds or updates a named input supplied by the edited row. */
+    public LocatorParameterDef addParameter(String name, DataFieldType dataType, String sourceField) {
+        var parameter = parameters.findOrAdd(name);
+        if (parameter == null) {
+            throw new IllegalArgumentException("A locator parameter name is required.");
+        }
+        return parameter.setDataType(dataType).setSourceField(sourceField);
+    }
+    /** Returns the declared inputs in registration order. */
+    @JsonProperty
+    public DefList<LocatorParameterDef> parameters() {
+        return parameters;
     }
 
     //  ● Field declarations

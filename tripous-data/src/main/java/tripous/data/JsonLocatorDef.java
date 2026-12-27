@@ -25,6 +25,7 @@ public class JsonLocatorDef {
     private int minimumSearchLength;
     private int maximumResultCount;
     private JsonLocatorMapPlan mapPlan;
+    private List<LocatorParameterDef> parameters = new ArrayList<>();
     private List<JsonLocatorField> fields = new ArrayList<>();
     private List<String> singleRowSearchFields = new ArrayList<>();
     private List<String> multiRowSearchFields = new ArrayList<>();
@@ -52,6 +53,9 @@ public class JsonLocatorDef {
                 resultFields.addFirst(keyField);
             }
             listVisibleFields.addAll(source.getListVisibleFields());
+            for (var parameter : source.parameters()) {
+                parameters.add((LocatorParameterDef) parameter.clone());
+            }
             for (var field : source.fields()) {
                 fields.add(new JsonLocatorField(field));
             }
@@ -129,6 +133,14 @@ public class JsonLocatorDef {
     /** Sets the locator mapping plan. */
     public void setMapPlan(JsonLocatorMapPlan value) {
         mapPlan = value;
+    }
+    /** Returns the input declarations without current row values. */
+    public List<LocatorParameterDef> parameters() {
+        return parameters;
+    }
+    /** Restores the input declarations. */
+    public void setParameters(List<LocatorParameterDef> value) {
+        parameters = value;
     }
     /** Returns the fields. */
     public List<JsonLocatorField> fields() {

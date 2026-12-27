@@ -28,12 +28,14 @@ public class Locator {
         return "%" + text + "%";
     }
     /** Prevents a source parameter from silently receiving a search key or pattern. */
-    private static void checkBindings(String sql, DbServerType type) {
-        for (var ref : SqlParamScanner.scan(sql, SqlProvider.GlobalPrefix, type)) {
+    private static List<SqlParamRef> checkBindings(String sql, DbServerType type) {
+        var refs = SqlParamScanner.scan(sql, SqlProvider.GlobalPrefix, type);
+        for (var ref : refs) {
             if (filterName.equalsIgnoreCase(ref.name()) || connectionName.equalsIgnoreCase(ref.name())) {
                 throw new IllegalArgumentException("Reserved locator parameter: " + ref.name());
             }
         }
+        return refs;
     }
     /** Copies source bindings without modifying the caller's context. */
     private static SqlParams parameters(LocatorContext context) {
@@ -74,7 +76,12 @@ public class Locator {
                 ? "" : " ORDER BY " + definition.orderBy();
         String prefix = "";
         var type = store.serverType();
-        checkBindings(source, type);
+        var refs = checkBindings(source, type);
+        for (var parameter : definition.parameters()) {
+            if (refs.stream().noneMatch(ref -> ref.name().equalsIgnoreCase(parameter.name()))) {
+                throw new IllegalArgumentException("Unused locator source parameter: " + parameter.name());
+            }
+        }
         checkBindings(order, type);
         int start = SqlTextScanner.outerSelectStart(source, type);
         if (start >= 0) {
@@ -111,6 +118,10 @@ public class Locator {
     public LocatorResult execute(LocatorDef definition, LocatorRequest request) throws SQLException {
         Objects.requireNonNull(definition, "definition");
         Objects.requireNonNull(request, "request");
+        request = request.bind(definition);
+        if (request == null) {
+            return new LocatorResult(LocatorResultStatus.NoResult, null);
+        }
         boolean byKey = request.keyValue() != null;
         String term = request.searchTerm() == null ? "" : request.searchTerm().strip();
         List<String> fields = List.of();

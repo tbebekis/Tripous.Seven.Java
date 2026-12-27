@@ -1307,6 +1307,10 @@ For `Locator.Execute`, pass `KeyValue` to resolve a key or use `SearchTerm`,
 `SearchField` and `IsMultiRow` to search. The server builds the locator context
 using the module's connection. Clients that cannot represent a 64-bit integer
 exactly can send its decimal digits as a string.
+For row-bound searches, use `LocatorExecute.setSearchParams(request, search)`.
+It copies the search criteria and declared scalar values into the request.
+The server checks the `Parameters` object against its registered definition.
+Never send the local context or the work row.
 
 Check `IsSuccess` before reading the locator's `Status`. A successful call can
 return `TooManyResults` with a null `Table`. Ask the user to narrow the search.
@@ -2290,10 +2294,17 @@ to choose a registered connection. The default engine reserves
 `TripousLocatorValue` for the key or search pattern. Neither reserved name
 can be used as a parameter in the source SQL or sort expression.
 
+Declare `locator.addParameter("CompanyId", DataFieldType.Integer, "CompanyId")`
+to read the value from the edited row. JavaFX editors, grids and reference
+key resolution capture these inputs automatically. Other callers can use
+`request.setContext(LocatorContext.fromRow(locator, row))`. Every declared
+input must appear in the default engine's source SQL. Missing, null or blank
+inputs return `NoResult` without executing SQL or allocating a table.
+
 Use `setOrderBy("Name, Id")` for a stable order. The engine includes the key
 in the projection and reads at most one row beyond the configured maximum.
-An overflow returns `TooManyResults` without a partial table. `NoResult`
-includes an empty table. `SingleResult` and `MultipleResults` expose the
+An overflow returns `TooManyResults` without a partial table. A query that finds
+no matches returns `NoResult` with an empty table. `SingleResult` and `MultipleResults` expose the
 table and its work view. Closing the result releases the table, so apply
 any mapping while the result is open.
 

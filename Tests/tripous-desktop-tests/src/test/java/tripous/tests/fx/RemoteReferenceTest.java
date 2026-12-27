@@ -169,6 +169,7 @@ class RemoteReferenceTest extends FxTest {
             lookup.setName("RemoteCountries");
             locator.setName("RemoteCustomers");
             locator.add("Id", DataFieldType.Integer);
+            locator.addParameter("Country", DataFieldType.Integer, "CountryId");
             locator.addFields("Name");
             locator.addSearchFields("Name");
             locator.addResultFields("Id", "Name");
@@ -383,6 +384,8 @@ class RemoteReferenceTest extends FxTest {
             assertSame(table.findColumnField("CustomerId"), requested);
             assertEquals("Name", request.searchField());
             assertEquals("Sel", request.searchTerm());
+            assertEquals(Map.of("Country", 1), request.context().parameters());
+            assertEquals(1, request.context().params().get("country"));
             assertSame(source.getTable(table.name()).currentRow(), request.context().params().get("Row"));
             return null;
         });
@@ -465,6 +468,27 @@ class RemoteReferenceTest extends FxTest {
             return null;
         });
         completeSearch(lines);
+    }
+    /** Changing an input on the same row invalidates an outstanding selection. */
+    @Test
+    void discardsChangedParameter() throws Exception {
+        onFx(() -> {
+            editor(root).setText("Sel?");
+            return null;
+        });
+        var row = onFx(() -> {
+            var current = source.getTable(def.table().name()).currentRow();
+            current.set("CountryId", 2);
+            assertEquals(Map.of("Country", 1), request.context().parameters());
+            return current;
+        });
+        var result = match();
+        search.complete(result);
+        onFx(() -> {
+            assertNull(result.table());
+            assertEquals(10L, row.get("CustomerId"));
+            return null;
+        });
     }
     /** A late OneToOne match cannot update a hidden editor or its work row. */
     @Test

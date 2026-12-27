@@ -224,6 +224,56 @@ public class RemoteReferenceTest {
         var packet = send(request).toJsonObject();
         assertEquals(actions, Json.deserialize(Json.serialize(packet.get("Locator")), JsonLocatorDef.class).allowedActions());
     }
+    /** Uses only registered scalar inputs for browsing, text and exact keys across JSON. */
+    @Test
+    void restrictsLocatorResults() {
+        locator.setSource("select * from Contacts where Id = :Owner and Code = :Tag");
+        locator.addParameter("Owner", DataFieldType.Int64, "ContactId");
+        locator.addParameter("Tag", DataFieldType.String, "Code");
+        var metadata = send(request("Locator.GetInfo"));
+        var packet = (JsonLocatorDef) metadata.findResult("Locator");
+        assertEquals("ContactId", packet.parameters().getFirst().sourceField());
+        var request = request("Locator.Execute");
+        assertEquals("NoResult", send(request).findResult("Status"));
+        request.setParam("Parameters", Map.of("Owner", key));
+        assertEquals("NoResult", send(request).findResult("Status"));
+        request.setParam("Parameters", Map.of("owner", Long.toString(key), "Tag", "BB"));
+        assertEquals("SingleResult", send(request).findResult("Status"));
+        request.setParam("SearchTerm", "Al");
+        assertEquals(key, table(send(request)).rows().getFirst().data()[0]);
+        request.setParam("KeyValue", key - 1);
+        assertEquals("NoResult", send(request).findResult("Status"));
+        request.setParam("KeyValue", key);
+        assertEquals("SingleResult", send(request).findResult("Status"));
+        for (Object bad : List.of("bad", Map.of("Owner", 1.5), Map.of("Owner", Map.of()),
+                Map.of("Owner", true), Map.of("Owner", key, "owner", key),
+                Map.of("ConnectionName", "Other"), Map.of("Row", 1), Map.of("Unknown", "BB"))) {
+            request.setParam("Parameters", bad);
+            assertFalse(send(request).isSuccess(), bad.toString());
+        }
+    }
+    /** Carries an editor snapshot across JSON without exporting local context or live row changes. */
+    @Test
+    void transfersOnlyInputs() {
+        locator.setSource("select * from Contacts where Id = :Owner");
+        locator.addParameter("Owner", DataFieldType.Int64, "ContactId");
+        var tbl = new DataTable();
+        tbl.addColumn(new DataColumn<>("ContactId", Long.class));
+        var row = tbl.loadRow(key);
+        var search = new LocatorRequest();
+        search.setContext(LocatorContext.fromRow(locator, row));
+        search.context().params().put("ConnectionName", "PrivateStore");
+        row.set("ContactId", key - 1);
+        var request = request("Locator.Execute");
+        LocatorExecute.setSearchParams(request, search);
+        assertEquals(Map.of("Owner", key), request.findParam("Parameters"));
+        assertFalse(Json.serialize(request).contains("PrivateStore"));
+        assertEquals(key, table(send(request)).rows().getFirst().data()[0]);
+        row.set("ContactId", null);
+        search.setContext(LocatorContext.fromRow(locator, row));
+        LocatorExecute.setSearchParams(request, search);
+        assertEquals("NoResult", send(request).findResult("Status"));
+    }
     /** Keeps adjacent large keys distinct for numeric and string JSON input. */
     @Test
     void resolvesExactKey() {

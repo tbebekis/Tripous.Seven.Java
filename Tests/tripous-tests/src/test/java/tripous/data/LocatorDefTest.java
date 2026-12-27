@@ -174,6 +174,35 @@ class LocatorDefTest {
         assertEquals(List.of("dataType", "dataType", "dataType"), changes);
     }
 
+    //  ● Parameters
+    /** Preserves input metadata and keeps client copies independent. */
+    @Test
+    void declaresTypedInputs() {
+        var def = product();
+        var parameter = def.addParameter("Company", DataFieldType.String, "Id");
+        assertSame(parameter, def.addParameter("company", DataFieldType.Int64, "CompanyId"));
+        def.checkDescriptor();
+        var copy = Json.deserialize(Json.serialize(def), LocatorDef.class);
+        copy.checkDescriptor();
+        assertEquals("CompanyId", copy.parameters().get("COMPANY").sourceField());
+        var packet = new JsonLocatorDef(def);
+        parameter.setSourceField("Other");
+        var input = Json.deserialize(Json.serialize(packet), JsonLocatorDef.class).parameters().getFirst();
+        assertEquals("Company", input.name());
+        assertEquals(DataFieldType.Int64, input.dataType());
+        assertEquals("CompanyId", input.sourceField());
+        assertEquals(9007199254740993L, input.convert("9007199254740993"));
+        assertThrows(IllegalArgumentException.class, () -> input.convert("1.2"));
+        assertThrows(IllegalArgumentException.class, () -> input.convert(true));
+        assertEquals(1, input.setDataType(DataFieldType.Boolean).convert(true));
+        assertEquals(java.time.LocalDate.of(2026, 12, 27), input.setDataType(DataFieldType.Date).convert("2026-12-27"));
+        assertThrows(IllegalStateException.class, () -> parameter.setSourceField(" ").checkDescriptor());
+        for (String name : List.of("row", "DataRow", "connectionname", "TripousLocatorValue", "a.b")) {
+            assertThrows(IllegalArgumentException.class, () -> product()
+                    .addParameter(name, DataFieldType.Integer, "Id").checkDescriptor());
+        }
+    }
+
     //  ● Copying and JSON
     /** Restores owners and preserves getter-only collections when populating an existing instance. */
     @Test
