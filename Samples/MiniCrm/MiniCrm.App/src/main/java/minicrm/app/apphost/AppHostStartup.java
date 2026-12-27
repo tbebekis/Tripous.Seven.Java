@@ -13,10 +13,14 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.SQLException;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.regex.Pattern;
 
 import javafx.application.Platform;
 import javafx.stage.Modality;
@@ -48,6 +52,10 @@ import tripous.desktop.fx.Ui;
 
 /** Coordinates database preparation and authentication on the startup window. */
 final class AppHostStartup {
+    private static final Pattern sensitive = Pattern.compile(
+            "(?i)jdbc:|://[^/\\s]*@|\\b(?:password|passwd|pwd|token|secret|authorization|credentials?)\\b"
+            + "|(?:user(?:[ _-]?(?:name|id))?|uid|access[ _-]?token|api[ _-]?key|connection[ _-]?string"
+            + "|password|secret|token)[\"']?\\s*[:=]|\\b(?:for user|login failed for)\\s");
     private final StartupMainWindow owner;
     private final AppDb database = new AppDb();
 
@@ -217,6 +225,66 @@ final class AppHostStartup {
         return CompletableFuture.runAsync(owner::close, Platform::runLater);
     }
 
+    //  ● Startup diagnostics
+    /** Some drivers echo a connection value without its property name. */
+    private static boolean containsCredential(String text) {
+        var info = Db.connections().find(DbConfig.defaultConnectionName());
+        if (info == null || info.connectionString().isBlank()) {
+            return false;
+        }
+        try {
+            var properties = info.jdbcConnectionSettings().properties();
+            String password = properties.getProperty("password", "");
+            String user = properties.getProperty("user", "");
+            return (!password.isEmpty() && text.contains(password)) || (!user.isEmpty() && text.contains(user));
+        } catch (RuntimeException invalidSettings) {
+            // A malformed connection cannot be safely inspected.
+            return true;
+        }
+    }
+    /** Withholds the entire message when it could contain quoted or multiline credentials. */
+    private static String safeMessage(Throwable error) {
+        String text = error.getMessage();
+        if (text == null || text.isBlank()) {
+            return error.getClass().getSimpleName();
+        }
+        if (sensitive.matcher(text).find() || containsCredential(text)) {
+            return error.getClass().getSimpleName() + " (sensitive details omitted)";
+        }
+        return text;
+    }
+    /** Formats frames separately so nested exceptions cannot reintroduce raw messages. */
+    private static void appendTrace(StringBuilder result, Throwable error, Set<Throwable> visited) {
+        if (!visited.add(error)) {
+            result.append("[circular or repeated exception]\n");
+            return;
+        }
+        result.append(error.getClass().getName()).append(": ").append(safeMessage(error)).append('\n');
+        for (var frame : error.getStackTrace()) {
+            result.append("\tat ").append(frame).append('\n');
+        }
+        for (var suppressed : error.getSuppressed()) {
+            result.append("Suppressed: ");
+            appendTrace(result, suppressed, visited);
+        }
+        if (error.getCause() != null) {
+            result.append("Caused by: ");
+            appendTrace(result, error.getCause(), visited);
+        }
+    }
+    /** Unwraps background failures and includes the complete trace only in development. */
+    static String startupMessage(Throwable error) {
+        while (error instanceof CompletionException && error.getCause() != null) {
+            error = error.getCause();
+        }
+        if (!Sys.debugMode()) {
+            return safeMessage(error);
+        }
+        var result = new StringBuilder();
+        appendTrace(result, error, Collections.newSetFromMap(new IdentityHashMap<>()));
+        return result.toString().stripTrailing();
+    }
+
     //  ● Construction
     /** Uses one owner for every startup dialog. */
     AppHostStartup(StartupMainWindow owner) {
@@ -228,12 +296,7 @@ final class AppHostStartup {
     CompletionStage<Void> start() {
         return run("Loading database connections.", this::loadConnections)
                 .thenCompose(this::configure)
-                .exceptionallyCompose(error -> {
-                    var cause = error instanceof CompletionException ? error.getCause() : error;
-                    String message = cause instanceof SQLException ? "Database initialization or sign-in failed."
-                            : cause instanceof IOException ? "Could not read or write the application settings."
-                            : "Could not start Mini CRM (" + cause.getClass().getSimpleName() + ").";
-                    return MessageBox.error(message, owner).thenCompose(ignored -> cancel());
-                });
+                .exceptionallyCompose(error -> MessageBox.error(startupMessage(error), owner)
+                        .thenCompose(ignored -> cancel()));
     }
 }

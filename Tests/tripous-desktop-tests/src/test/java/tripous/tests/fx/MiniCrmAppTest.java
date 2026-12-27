@@ -33,6 +33,8 @@ import tripous.data.ConfigScope;
 import tripous.data.DataRegistry;
 import tripous.data.Db;
 import tripous.data.DbConfig;
+import tripous.data.DbConnectionInfo;
+import tripous.data.DbConnections;
 import tripous.data.SqlParams;
 import tripous.data.SystemSchema;
 import tripous.desktop.fx.ChangePasswordDialog;
@@ -216,6 +218,21 @@ class MiniCrmAppTest {
     }
     /** Checks the actual session after the account dialogs complete. */
     private static void exercise(String scenario, boolean development) throws Exception {
+        if (scenario.equals("duplicate") || scenario.equals("sensitive")) {
+            awaitFx(() -> action(find(MessageBox.class)) != null, "Startup error");
+            onFx(() -> {
+                var dialog = find(MessageBox.class);
+                String message = ((TextArea) dialog.getScene().lookup(".text-area")).getText();
+                assertFalse(message.contains("synthetic-value"));
+                assertTrue(message.contains(scenario.equals("duplicate")
+                        ? "Duplicate database connection name: Demo" : "sensitive details omitted"));
+                assertEquals(development, message.contains("DbConnections.checkNames("));
+                action(dialog).fire();
+                return null;
+            });
+            awaitFx(() -> !Ui.mainWindow().isShowing(), "Failed startup still open");
+            return;
+        }
         if (scenario.equals("cancel")) {
             awaitFx(() -> action(find(DbConnectionEditDialog.class)) != null, "Connection dialog");
             onFx(() -> {
@@ -271,6 +288,20 @@ class MiniCrmAppTest {
     }
 
     //  ● Tests
+    /** Exercises both ordinary and sensitive failure messages through the actual startup dialog. */
+    @Test
+    void startupDiagnostics() throws Exception {
+        var connections = new DbConnections();
+        var info = new DbConnectionInfo();
+        info.setName("Demo");
+        connections.list().add(info);
+        connections.list().add(info);
+        connections.save(folder.resolve(DbConfig.connectionsFileName()));
+        launch("duplicate", "");
+        info.setName("User ID=test;Pwd=synthetic-value");
+        connections.save(folder.resolve(DbConfig.connectionsFileName()));
+        launch("sensitive", "");
+    }
     /** Checks first run, subsequent authentication, retry and exhaustion. */
     @Test
     void startup() throws Exception {
