@@ -11,4 +11,4 @@ Start with the [Desktop Demos](../Desktop%20Demos/ReadMe.md) for individual Trip
 
 ## Data protection
 
-`DataProtectionProvider.createEphemeral("MiniCrm.WebApi")` creates a fresh in-memory key for isolated use. Create separate protectors with `MiniCrm.Access.v1` and `MiniCrm.Refresh.v1`. Google Tink authenticates the application name and purpose with each AES-256-GCM ciphertext. Tokens use unpadded Base64 URL encoding. An ephemeral provider cannot recover tokens from a previous instance. The Web API does not yet issue tokens.
+`DataProtectionProvider.createEphemeral("MiniCrm.WebApi")` creates a fresh in-memory key for isolated use. Create separate protectors with `MiniCrm.Access.v1` and `MiniCrm.Refresh.v1`. Google Tink authenticates the application name and purpose with each AES-256-GCM ciphertext. Tokens use unpadded Base64 URL encoding. An ephemeral provider cannot recover tokens from a previous instance. Web hosts use a shared [database key repository](MiniCrm/MiniCrm.WebApi/ReadMe.md#data-protection) instead. The Web API does not yet issue tokens.

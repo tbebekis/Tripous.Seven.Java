@@ -74,6 +74,14 @@ java --enable-native-access=ALL-UNNAMED -jar Samples/MiniCrm/MiniCrm.WebApi/targ
 
 Use a single profile. The host requires HTTPS at Tomcat and rejects forwarded requests for interactive setup. Both profiles use the same artifact.
 
+## Data protection
+
+The host registers a persistent provider for `MiniCrm.WebApi`. It resolves the ready database on first use, so installation can run before a connection exists. The first protection operation creates a Tink key if needed. The first operation after 90 days adds a new primary key. Earlier keys remain available to read existing tokens. All hosts using the same database must use the same key protection settings.
+
+Before first use, set `MINICRM_KEY_CERTIFICATE_PATH` to an absolute filesystem path to a dedicated PKCS12 file containing one RSA private key (at least 2048 bits) and its certificate. Supply `MINICRM_KEY_CERTIFICATE_PASSWORD` through secret configuration. Use a separate certificate for HTTPS. Back up the key file and its credentials separately from the database.
+
+Without a key certificate, the sample stores **unencrypted keys** in the database. Use certificate protection in production. Changing storage mode or replacing the key pair requires a separate migration. A missing or mismatched certificate cannot unlock existing encrypted keys. Renew the certificate before expiry with the same key pair. The Java XML entries in `DataProtectionKey` are specific to Tink.
+
 ## Logging
 
 Spring and Tomcat report to the console. Tripous writes application events to timestamped files ending in `MiniCrm.WebApi.log` in the application's Logs directory. On Linux this defaults to `~/.config/Tripous.MiniCrm.Java.WebApi.Development/Logs` for development and `~/.config/Tripous.MiniCrm.Java.WebApi/Logs` for production, subject to XDG_CONFIG_HOME. No database log listener is registered.

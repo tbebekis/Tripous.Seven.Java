@@ -130,6 +130,8 @@ class AppDbTest {
         var setup = new WebApiSetup(db::getAccounts);
         var local = request("127.0.0.1", true);
         db.initialize();
+        var protector = AppHost.dataProtection(db, env).createProtector("MiniCrm.Access.v1");
+        assertThrows(IllegalStateException.class, () -> protector.protect("before setup"));
         assertTrue(setup.isBlocked("/api/operations"));
         assertTrue(setup.isBlocked("/api/startupExtra"));
         assertFalse(setup.isBlocked("/api/startup"));
@@ -143,6 +145,9 @@ class AppDbTest {
         Path chosen = folder.resolve("chosen.db3");
         db.createDatabase(DbServerType.Sqlite, "Data Source=" + chosen);
         assertTrue(Files.exists(chosen));
+        String token = protector.protect("after setup");
+        var restarted = AppHost.dataProtection(db, env).createProtector("MiniCrm.Access.v1");
+        assertEquals("after setup", restarted.unprotect(token));
         assertTrue(Files.exists(folder.resolve("mini-crm.db3.connections.json")));
         assertTrue(DataRegistry.modules().containsName("Customer"));
         state = db.getSetupInfo(AppHost.getStartupInfo(db.getAccounts(), null), local);

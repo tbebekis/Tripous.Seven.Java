@@ -34,6 +34,10 @@ public final class DataProtectionProvider {
     }
 
     //  ● Construction
+    /** Uses a persistent key ring shared by the hosts of one application. */
+    public DataProtectionProvider(String applicationName, DatabaseKeyRepository repository) {
+        this(applicationName, repository::activeRing);
+    }
     /** Defers access to the current key ring until a protection operation. */
     DataProtectionProvider(String applicationName, Supplier<Aead> keySource) {
         application = encodeName(applicationName);

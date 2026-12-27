@@ -9,7 +9,10 @@
 package minicrm.webapi;
 
 import java.io.IOException;
+import java.nio.file.Path;
+import java.security.GeneralSecurityException;
 import java.sql.SQLException;
+import java.util.Arrays;
 
 import jakarta.servlet.Filter;
 import jakarta.servlet.ServletException;
@@ -30,6 +33,8 @@ import tripous.data.AppUserAccounts;
 import tripous.logging.FileLogListener;
 import tripous.logging.Logger;
 import tripous.remoteops.RemOp;
+import tripous.samples.web.DatabaseKeyRepository;
+import tripous.samples.web.DataProtectionProvider;
 import tripous.samples.web.WebApiSetup;
 
 /** Configures the Mini CRM HTTPS host and owns its Tripous log listener. */
@@ -63,6 +68,26 @@ public final class AppHost implements AutoCloseable {
         var database = new AppDb(environment);
         database.initialize();
         return database;
+    }
+    /** Loads the optional certificate at startup and defers database access until first use. */
+    @Bean
+    static DataProtectionProvider dataProtection(AppDb database, Environment environment)
+            throws IOException, GeneralSecurityException {
+        String path = environment.getProperty("minicrm.key-certificate-path");
+        char[] password = environment.getProperty("minicrm.key-certificate-password", "").toCharArray();
+        try {
+            DatabaseKeyRepository repository;
+            if (path == null || path.isBlank()) {
+                if (password.length != 0)
+                    throw new IllegalStateException("Missing data protection certificate path.");
+                repository = new DatabaseKeyRepository(database::getReadyConnection);
+            } else {
+                repository = new DatabaseKeyRepository(database::getReadyConnection, Path.of(path), password);
+            }
+            return new DataProtectionProvider(NAME, repository);
+        } finally {
+            Arrays.fill(password, (char) 0);
+        }
     }
     /** Resolves the next step and only queries login cultures when sign-in is required. */
     static StartupInfo getStartupInfo(AppUserAccounts accounts, UserContext context) throws SQLException {
