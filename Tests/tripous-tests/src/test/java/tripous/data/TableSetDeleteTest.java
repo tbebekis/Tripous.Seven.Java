@@ -27,6 +27,7 @@ class TableSetDeleteTest {
     private final MemTable tblList = new MemTable("List");
     private final MemTable tblItem = new MemTable("Item");
     private final MemTable tblLine = new MemTable("Line");
+    private final MemTable tblNote = new MemTable("Note");
     private final MemTable tblPart = new MemTable("Part");
     private final List<String> stages = new ArrayList<>();
     private SqlStore store;
@@ -42,11 +43,12 @@ class TableSetDeleteTest {
         store.execSql("create table Audit(Message text)");
         store.execSql("create table Item(Id integer primary key)");
         store.execSql("create table Line(Id integer primary key, ParentId integer)");
+        store.execSql("create table Note(Id integer primary key, ParentId integer)");
         store.execSql("create table Part(Id integer primary key, ParentId integer)");
         store.execSql("insert into Item values(1),(2)");
         store.execSql("insert into Line values(11,1),(22,2)");
         store.execSql("insert into Part values(111,11),(222,22)");
-        for (var tbl : List.of(tblItem, tblLine, tblPart)) {
+        for (var tbl : List.of(tblItem, tblLine, tblPart, tblNote)) {
             String name = tbl.name();
             store.execSql("create trigger Audit" + name + " after delete on " + name
                     + " begin insert into Audit values ('" + name + "'); end");
@@ -68,6 +70,7 @@ class TableSetDeleteTest {
     /** Releases views and their subscriptions. */
     @AfterEach
     void close() {
+        tblNote.close();
         tblPart.close();
         tblLine.close();
         tblItem.close();
@@ -153,12 +156,22 @@ class TableSetDeleteTest {
         assertEquals(TableSetResultStatus.InvalidId, set.delete(null).status());
         assertTrue(stages.isEmpty());
     }
+    /** The deepest table precedes both siblings even when their branches have different depths. */
+    @Test
+    void reversesDeclarationOrderWithinEachLevel() throws SQLException {
+        tblItem.details().add(tblNote);
+        store.execSql("insert into Note values(101,1)");
+        assertEquals(TableSetResultStatus.Success, set.delete(1).status());
+        assertEquals(List.of("Part", "Note", "Line", "Item"), audit());
+    }
     /** The flag reverses the order of levels while retaining explicit detail deletes. */
     @Test
     void deletesParentsFirstWhenRequested() throws SQLException {
+        tblItem.details().add(tblNote);
+        store.execSql("insert into Note values(101,1)");
         var flagged = new TableSet(store, tblList, tblItem, EnumSet.of(TableSetFlags.NoCascadeDeletes));
         assertEquals(TableSetResultStatus.Success, flagged.delete(1).status());
-        assertEquals(List.of("Item", "Line", "Part"), audit());
+        assertEquals(List.of("Item", "Line", "Note", "Part"), audit());
     }
     /** Foreign key enforcement may veto a parent-first deletion. */
     @Test

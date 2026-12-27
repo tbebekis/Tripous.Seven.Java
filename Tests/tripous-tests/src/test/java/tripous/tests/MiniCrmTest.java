@@ -78,7 +78,7 @@ class MiniCrmTest {
         file = directory.resolve("connections.json");
         host.open(file);
         assertNull(host.getReadyConnection());
-        host.createDatabase(DbServerType.Sqlite, "Database=" + directory.resolve("crm.db"));
+        host.createDatabase(DbServerType.Sqlite, "Database=" + directory.resolve("crm.db") + ";foreign_keys=true");
         store = SqlStores.createDefaultSqlStore();
         Registry.registerDescriptors();
         AppSettings.registerDesktopPreferences();
@@ -262,6 +262,48 @@ class MiniCrmTest {
             data.commit(false);
             assertEquals("CUST-002", store.stringResult("select CustomerId from Contact where Id='CONT-001'"));
         }
+    }
+    /** Confirms the linked pair was removed while the second customer tree remains intact. */
+    private void checkRemovedDetails(int customers) throws SQLException {
+        assertEquals(customers, store.integerResult("select count(*) from Customer", -1));
+        assertEquals(0, store.integerResult("select count(*) from Contact where CustomerId='CUST-001'", -1));
+        assertEquals(0, store.integerResult("select count(*) from Activity where CustomerId='CUST-001'", -1));
+        assertEquals(1, store.integerResult("select count(*) from Activity a join Contact c on a.ContactId=c.Id"
+                + " where a.CustomerId='CUST-002' and c.CustomerId='CUST-002'", -1));
+    }
+    /** Marks both sibling details for removal in the same post. */
+    private void removeLinkedDetails(DataModule data) throws SQLException {
+        assertTrue(data.edit("CUST-001"));
+        data.getTable("Activity").deleteAll(false);
+        data.getTable("Contact").deleteAll(false);
+    }
+    /** A customer delete must remove activities before their contacts. */
+    @Test
+    void deletesCustomerWithLinkedDetails() throws SQLException {
+        assertEquals(1, store.integerResult("pragma foreign_keys", -1));
+        try (var data = open("Customer")) {
+            data.delete("CUST-001");
+        }
+        checkRemovedDetails(1);
+    }
+    /** An item commit may remove both linked details and retain the master. */
+    @Test
+    void commitsLinkedDetailDeletes() throws SQLException {
+        try (var data = open("Customer")) {
+            removeLinkedDetails(data);
+            data.commit(false);
+        }
+        checkRemovedDetails(2);
+    }
+    /** Batch posting follows the same dependency order as a single commit. */
+    @Test
+    void batchCommitsLinkedDetailDeletes() throws SQLException {
+        try (var data = open("Customer")) {
+            removeLinkedDetails(data);
+            var result = data.commitBatch(new BatchCommitArgs(args -> true, (args, id) -> false));
+            assertEquals(new BatchCommitResult(BatchCommitStatus.Success, 1, 0, null), result);
+        }
+        checkRemovedDetails(2);
     }
     /** A customer and both newly linked details can be posted together. */
     @Test

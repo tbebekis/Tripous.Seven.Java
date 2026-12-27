@@ -147,10 +147,9 @@ public class TableSet {
             }
         }
     }
-    /** Orders levels without changing the order of tables within a level. */
-    private List<MemTable> getDeleteOrder(List<MemTable> tables) {
-        var order = Comparator.comparingInt(MemTable::level);
-        return tables.stream().sorted(flags.contains(TableSetFlags.NoCascadeDeletes) ? order : order.reversed()).toList();
+    /** Orders masters before details, retaining declaration order within each level. */
+    private static List<MemTable> getPostingOrder(List<MemTable> tables) {
+        return tables.stream().sorted(Comparator.comparingInt(MemTable::level)).toList();
     }
 
     //  ● Posting
@@ -171,6 +170,13 @@ public class TableSet {
                          String operation) throws SQLException {
         if (store.execSql(context, sql, params) == 0) {
             throw new IllegalStateException(operation + " did not affect a row in table '" + tbl.name() + "'.");
+        }
+    }
+    /** Reverses the entire insert order so dependent siblings are deleted before the tables they reference. */
+    private void postItemDeletes(SqlTransactionContext context, List<MemTable> postingOrder) throws SQLException {
+        var order = flags.contains(TableSetFlags.NoCascadeDeletes) ? postingOrder : postingOrder.reversed();
+        for (var tbl : order) {
+            postDeletes(context, tbl, tbl.deletedRows());
         }
     }
     /** Posts the original values of deleted rows in the caller's transaction. */
@@ -470,16 +476,14 @@ public class TableSet {
         var item = tblItem.rows().getFirst();
         boolean versionOnly = prepareRowVersion(context, item, changes);
         checkStoredOwnership(context, tables, required);
-        for (var tbl : getDeleteOrder(tables)) {
-            postDeletes(context, tbl, tbl.deletedRows());
-        }
-        tables.sort(Comparator.comparingInt(MemTable::level));
-        for (var tbl : tables) {
+        var postingOrder = getPostingOrder(tables);
+        postItemDeletes(context, postingOrder);
+        for (var tbl : postingOrder) {
             var modified = tbl.rows().stream().filter(row -> row.state() == DataRowState.Modified
                     && !(versionOnly && row == item)).toList();
             postUpdates(context, tbl, modified);
         }
-        for (var tbl : tables) {
+        for (var tbl : postingOrder) {
             var added = tbl.rows().stream().filter(row -> row.state() == DataRowState.Added).toList();
             postInserts(context, tbl, added, changes.previousValues, true);
         }
@@ -680,9 +684,7 @@ public class TableSet {
                         notifyStage(deleteListeners, context, TransactionStage.Post, ExecTime.Before, rowId);
                         var tables = tblItem.getTreeAsFlatList();
                         checkItemSaveTables(tables);
-                        for (var tbl : getDeleteOrder(tables)) {
-                            postDeletes(context, tbl, tbl.deletedRows());
-                        }
+                        postItemDeletes(context, getPostingOrder(tables));
                         notifyStage(deleteListeners, context, TransactionStage.Post, ExecTime.After, rowId);
                         notifyStage(deleteListeners, context, TransactionStage.Commit, ExecTime.Before, rowId);
                         context.commit();

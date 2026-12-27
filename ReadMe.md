@@ -1540,8 +1540,15 @@ Both paths roll back without Post or Commit notifications.
 
 At Post/Before the loaded rows are already marked for deletion. Each
 affected table needs a `deleteRowSql()` statement. Deletes use original
-values and start at the deepest level. `TableSetFlags.NoCascadeDeletes`
-starts with the master so foreign key constraints can reject the deletion.
+values. Updates and inserts proceed from masters to details in declaration
+order within each level. Declare referenced tables before dependent tables
+at the same level. For example, Mini CRM declares Contact before Activity
+because Activity can reference Contact.
+
+By default, `delete()`, `commit()` and `commitBatch()` post deletes in the
+reverse of the insert order, deepest level first and Activity before Contact
+in this example. `TableSetFlags.NoCascadeDeletes` preserves the forward order,
+starting with the master so foreign key constraints can reject the deletion.
 
 A locking or load failure returns `LoadFailed` and clears partial data.
 On a posting failure the method attempts to roll back and restore the
