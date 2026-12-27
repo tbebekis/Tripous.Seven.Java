@@ -15,6 +15,12 @@
     <dependencies>
         <dependency>
             <groupId>tripous</groupId>
+            <artifactId>minicrm-remclient</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>tripous</groupId>
             <artifactId>samples-shared-web</artifactId>
             <version>${project.version}</version>
         </dependency>

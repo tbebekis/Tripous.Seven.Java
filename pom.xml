@@ -23,6 +23,7 @@
         <module>Samples/MiniCrm/MiniCrm.Lib</module>
         <module>Samples/MiniCrm/MiniCrm.Desktop</module>
         <module>Samples/MiniCrm/MiniCrm.App</module>
+        <module>Samples/MiniCrm/MiniCrm.RemClient</module>
         <module>Samples/MiniCrm/MiniCrm.WebApi</module>
         <module>Demos/tripous-desktop-demo</module>
         <module>Tests/tripous-tests</module>
