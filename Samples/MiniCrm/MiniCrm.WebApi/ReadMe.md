@@ -70,6 +70,26 @@ Both setup POST routes return 403 for ineligible clients. A token response conta
 
 The operations route uses the authenticated account from the database. When SQL logging is enabled, Admin and God can request statement text by setting `IncludeSqlLog` to the JSON boolean `true` in `Params`. The response can include up to 64,000 characters in `SqlStatements` for that operation.
 
+## Mini CRM operations
+
+Use these names in the `OperationName` property of requests to `POST /api/operations`. The host supplies the authenticated user and session.
+
+| Operation | Parameters and behavior |
+|---|---|
+| `App.ConnectionInfo` | Returns only `Name`, `Provider` and `CommandTimeout` for Admin and God. |
+| `App.ToggleLogSql` | Admin or God toggles server-wide SQL logging and receives `Enabled`. |
+| `AppUser.Create` | Admin or God supplies `UserName`, `FullName` and `Password`. |
+| `AppUser.ChangePassword` | Supply `CurrentPassword` and `NewPassword`. Only the initiating session remains active for the account. |
+| `AppUser.ResetPassword` | Admin or God supplies `UserId` and `NewPassword`. Only God can reset a God account. All sessions of the target account are revoked. |
+| `Settings.Load` | Returns the editable settings packet under `Settings`. |
+| `Settings.Save` | Supply a `Changes` object containing `Scope` and `Values`. |
+| `App.GetStringResources` | Returns `StringResources`, `CultureCode`, `UserLevel` and `CanEditTranslations`. |
+| `App.ResourceTranslations.Load` | Returns `Table` and `Languages` with column names, language IDs and read-only flags. |
+| `App.ResourceTranslations.Save` | Supply `LanguageId`, `ResKey` and `ResValue`. Only active non-English languages are editable. A blank value clears that translation. |
+| `App.ResourceTranslations.Delete` | Supply `ResKey` to remove that key across all languages. |
+
+The three translation editor operations require Admin or God. Password writes and session revocations share a transaction.
+
 ## Session cleanup
 
 The first cleanup runs one hour after scheduling and repeats hourly. If the database is not ready, the worker skips that run. It removes expired or revoked sessions in batches of up to 100 using one UTC cutoff per run. A failed batch leaves earlier commits intact. The worker logs the failure under `SessionCleanup` and retries at the next interval. Shutdown stops the loop between batches.

@@ -30,7 +30,6 @@ import org.springframework.scheduling.config.FixedRateTask;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
 import tripous.Json;
 import tripous.SysConfig;
-import tripous.data.Db;
 import tripous.data.DbConfig;
 import tripous.data.SqlStore;
 import tripous.samples.web.TokenResponse;
@@ -70,7 +69,7 @@ class ApiEndpointsTest {
         sources.remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
         sources.remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
         sources.addFirst(new MapPropertySource("test", Map.of(
-                "spring.config.location", folder.toUri().toString(),
+                "spring.config.location", folder.toUri().toString(), "minicrm.load-sample-data", "true",
                 "server.address", "127.0.0.1", "server.port", "0", "server.ssl.enabled", "true",
                 "server.ssl.key-store", path.toUri().toString(), "server.ssl.key-store-type", "PKCS12",
                 "server.ssl.key-store-password", storePassword, "server.forward-headers-strategy", "none")));
@@ -148,23 +147,141 @@ class ApiEndpointsTest {
         authorized("startup", null, 401, tokens.accessToken());
         send("refresh", Json.serialize(Map.of("RefreshToken", next.refreshToken())), 401);
     }
+    /** Sends one operation without printing sensitive arguments or the response on failure. */
+    private Map<?, ?> operation(String access, String name, Map<String, ?> params, boolean success) throws Exception {
+        String body = Json.serialize(Map.of("Id", UUID.randomUUID().toString(), "OperationName", name,
+                "ClientType", "Desktop", "Params", params));
+        var result = Json.deserialize(authorized("operations", body, 200, access), Map.class);
+        assertEquals(success, result.get("IsSuccess"), name);
+        if (!success)
+            assertTrue(result.get("ErrorText") instanceof String error && !error.isBlank(), name);
+        return result;
+    }
+    /** Opens an independent session for the selected test account. */
+    private String signIn(String user, String password) throws Exception {
+        String input = Json.serialize(Map.of("UserName", user, "Password", password, "CultureCode", "el-GR"));
+        return Json.deserialize(send("login", input, 200), TokenResponse.class).accessToken();
+    }
     /** Only explicit boolean opt-in by an administrator can enable SQL in a response. */
-    private void operations(String access, AppDb database) throws Exception {
+    private void diagnostics(String god, String regular) throws Exception {
         send("operations", "{}", 401);
-        authorized("operations", "{", 400, access);
-        assertTrue(authorized("operations", "{}", 200, access).contains("\"IsSuccess\":false"));
-        assertFalse(select(access, true).containsKey("SqlStatements"));
-        Db.settings().setLogSqlStatements(true);
+        authorized("operations", "{", 400, god);
+        assertTrue(authorized("operations", "{}", 200, god).contains("\"IsSuccess\":false"));
+        var info = operation(god, "App.ConnectionInfo", Map.of(), true);
+        assertEquals("Sqlite", info.get("Provider"));
+        assertTrue(info.containsKey("Name") && info.containsKey("CommandTimeout"));
+        assertFalse(info.containsKey("ConnectionString"));
+        operation(regular, "App.ConnectionInfo", Map.of(), false);
+        operation(regular, "App.ToggleLogSql", Map.of(), false);
+        assertFalse(select(god, true).containsKey("SqlStatements"));
+        assertEquals(true, operation(god, "App.ToggleLogSql", Map.of(), true).get("Enabled"));
         try {
-            var result = select(access, true);
+            var result = select(god, true);
             assertTrue(result.get("SqlStatements") instanceof List<?> statements && !statements.isEmpty());
-            assertFalse(select(access, "true").containsKey("SqlStatements"));
-            var store = new SqlStore(database.getReadyConnection());
-            store.execSql("update " + DbConfig.sysAppUserTableName() + " set UserLevelId = 2");
-            assertFalse(select(access, true).containsKey("SqlStatements"));
+            assertFalse(select(god, "true").containsKey("SqlStatements"));
+            assertFalse(select(regular, true).containsKey("SqlStatements"));
         } finally {
-            Db.settings().setLogSqlStatements(false);
+            assertEquals(false, operation(god, "App.ToggleLogSql", Map.of(), true).get("Enabled"));
         }
+    }
+    /** Confirms object-shaped packets and scope checks using independent users. */
+    private void settings(String god, String regular) throws Exception {
+        var changes = Map.of("Scope", "User", "Values", Map.of("Ui.Theme", "Forest"));
+        operation(regular, "Settings.Save", Map.of("Changes", Json.serialize(changes)), false);
+        operation(regular, "Settings.Save", Map.of("Changes", changes), true);
+        var packet = (Map<?, ?>) operation(regular, "Settings.Load", Map.of(), true).get("Settings");
+        var scopes = (Map<?, ?>) packet.get("Scopes");
+        assertFalse(scopes.containsKey("System"));
+        assertTrue(((List<?>) scopes.get("User")).stream().anyMatch(item ->
+                "Forest".equals(((Map<?, ?>) item).get("Value"))));
+        var shared = Map.of("Changes", Map.of("Scope", "System", "Values", Map.of("MiniCrm.DefaultActivityTypeId", "2")));
+        operation(regular, "Settings.Save", shared, false);
+        operation(god, "Settings.Save", shared, true);
+    }
+    /** Tests the session language, source protection and resource editing permissions. */
+    private void translations(String god, String regular) throws Exception {
+        var resources = operation(regular, "App.GetStringResources", Map.of(), true);
+        assertEquals("el-GR", resources.get("CultureCode"));
+        assertEquals("User", resources.get("UserLevel"));
+        assertEquals(false, resources.get("CanEditTranslations"));
+        assertEquals("Πελάτες", ((Map<?, ?>) resources.get("StringResources")).get("Customers"));
+        assertEquals(true, operation(god, "App.GetStringResources", Map.of(), true).get("CanEditTranslations"));
+        String prefix = "App.ResourceTranslations.";
+        var edit = Map.of("LanguageId", "CRM-EL", "ResKey", "TestKey", "ResValue", "Κείμενο");
+        for (String action : List.of("Load", "Save", "Delete"))
+            operation(regular, prefix + action, edit, false);
+        var data = operation(god, prefix + "Load", Map.of(), true);
+        assertTrue(data.get("Table") instanceof Map);
+        var languages = (List<?>) data.get("Languages");
+        assertEquals(2, languages.size());
+        for (var item : languages) {
+            var language = (Map<?, ?>) item;
+            assertTrue(language.containsKey("ColumnName"));
+            assertEquals("CRM-EN".equals(language.get("LanguageId")), language.get("ReadOnly"));
+        }
+        for (String id : List.of("CRM-EN", "missing"))
+            operation(god, prefix + "Save", Map.of("LanguageId", id, "ResKey", "TestKey", "ResValue", "x"), false);
+        operation(god, prefix + "Save", edit, true);
+        var saved = operation(regular, "App.GetStringResources", Map.of(), true);
+        assertEquals("Κείμενο", ((Map<?, ?>) saved.get("StringResources")).get("TestKey"));
+        operation(god, prefix + "Delete", Map.of("ResKey", "TestKey"), true);
+        var deleted = operation(regular, "App.GetStringResources", Map.of(), true);
+        assertFalse(((Map<?, ?>) deleted.get("StringResources")).containsKey("TestKey"));
+    }
+    /** The next call sees an updated role, including the restriction on resetting God. */
+    private void administrator(String access, SqlStore store) throws Exception {
+        String table = DbConfig.sysAppUserTableName();
+        String godId = store.stringResult("select Id from " + table + " where UserName = 'tester'", null);
+        store.execSql("update " + table + " set UserLevelId = 4 where UserName = 'regular'");
+        try {
+            operation(access, "App.ConnectionInfo", Map.of(), true);
+            operation(access, "App.ResourceTranslations.Load", Map.of(), true);
+            var profile = operation(access, "App.GetStringResources", Map.of(), true);
+            assertEquals("Admin", profile.get("UserLevel"));
+            assertEquals(true, profile.get("CanEditTranslations"));
+            var denied = operation(access, "AppUser.ResetPassword",
+                    Map.of("UserId", godId, "NewPassword", UUID.randomUUID().toString()), false);
+            assertEquals("Only a God user can reset a God account's password.", denied.get("ErrorText"));
+        } finally {
+            store.execSql("update " + table + " set UserLevelId = 2 where UserName = 'regular'");
+        }
+    }
+    /** Exercises password whitespace, transaction rollback and session revocation over HTTPS. */
+    private void operations(String god, SqlStore store) throws Exception {
+        String password = " " + UUID.randomUUID() + " ";
+        var create = Map.of("UserName", "regular", "FullName", "Regular User", "Password", password);
+        operation(god, "AppUser.Create", create, true);
+        var duplicate = operation(god, "AppUser.Create", create, false);
+        assertEquals("The password operation failed.", duplicate.get("ErrorText"));
+        String regular = signIn("regular", password);
+        String other = signIn("regular", password);
+        operation(regular, "AppUser.Create", create, false);
+        diagnostics(god, regular);
+        settings(god, regular);
+        translations(god, regular);
+        administrator(regular, store);
+
+        String id = store.stringResult("select Id from " + DbConfig.sysAppUserTableName() + " where UserName = 'regular'", null);
+        String replacement = " " + UUID.randomUUID() + " ";
+        var change = Map.of("CurrentPassword", password, "NewPassword", replacement);
+        var reset = Map.of("UserId", id, "NewPassword", UUID.randomUUID().toString());
+        operation(regular, "AppUser.ResetPassword", reset, false);
+        operation(regular, "AppUser.ChangePassword", Map.of("CurrentPassword", password.strip(), "NewPassword", replacement), false);
+        store.execSql("create trigger failRevoke before update of RevokedAt on AppUserSession begin select raise(abort,'failed'); end");
+        operation(god, "AppUser.ResetPassword", reset, false);
+        var failure = operation(regular, "AppUser.ChangePassword", change, false);
+        assertEquals("The password operation failed.", failure.get("ErrorText"));
+        store.execSql("drop trigger failRevoke");
+        authorized("startup", null, 200, other);
+        operation(regular, "AppUser.ChangePassword", change, true);
+        authorized("startup", null, 200, regular);
+        authorized("startup", null, 401, other);
+        String next = signIn("regular", replacement);
+        operation(god, "AppUser.ResetPassword", reset, true);
+        authorized("startup", null, 401, regular);
+        authorized("startup", null, 401, next);
+        signIn("regular", reset.get("NewPassword"));
+        authorized("startup", null, 200, god);
     }
     /** Runs all eight API routes on a real TLS socket with hostname verification enabled. */
     @Test
@@ -193,7 +310,7 @@ class ApiEndpointsTest {
             assertEquals(2, store.integerResult(count, -1));
             task.getRunnable().run();
             assertEquals(1, store.integerResult(count, -1));
-            operations(tokens.accessToken(), database);
+            operations(tokens.accessToken(), store);
         } finally {
             SysConfig.setAppFolderPath(null);
         }
