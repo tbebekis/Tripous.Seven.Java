@@ -11,7 +11,10 @@ package minicrm.remapp.apphost;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
 
 import javafx.application.Platform;
@@ -25,6 +28,8 @@ import tripous.desktop.fx.RemoteConnectionSettings;
 import tripous.desktop.fx.Ui;
 import tripous.logging.FileLogListener;
 import tripous.logging.Logger;
+import tripous.remoteops.RemoteClientType;
+import tripous.remoteops.RemoteRequest;
 
 /** Owns the remote Mini CRM windows, transport and signed-in session. */
 public final class AppHost {
@@ -72,12 +77,27 @@ public final class AppHost {
         http = null;
         api = null;
     }
+    /** Sends a desktop operation and rejects business failures before consuming its result. */
+    static CompletionStage<Map<String, Object>> operation(String name) {
+        var request = new RemoteRequest();
+        request.setId(UUID.randomUUID().toString());
+        request.setClientType(RemoteClientType.Desktop);
+        request.setOperationName(name);
+        return api.executeAsync(request).thenApply(result -> {
+            if (!Boolean.TRUE.equals(result.get("IsSuccess")))
+                throw new IllegalStateException("Could not execute " + name + ".");
+            return result;
+        });
+    }
     /** Switches owners only after the new session has been accepted by the server. */
-    static void signedIn(URI address, String user, String level, String culture) throws IOException {
+    static void signedIn(URI address, String user, String level, String culture,
+                         AppHostCommands commands) throws IOException {
         var main = new MainWindow();
         main.setTitle("Mini CRM — " + user);
         main.updateSessionStatus(Sys.getReleaseVersion(AppHost.class), "https://" + address.getAuthority(),
                 user, level, culture);
+        commands.configure(main);
+        connectionSettings.remember(address);
         main.setOnCloseRequest(event -> {
             event.consume();
             close();

@@ -1,6 +1,6 @@
 # MiniCrm.RemApp
 
-The JavaFX client connects to [MiniCrm.WebApi](../MiniCrm.WebApi/ReadMe.md) over HTTPS. This step opens the signed-in workspace and displays the account, role, language and server. Command registration and navigation follow in the next step.
+The JavaFX client connects to [MiniCrm.WebApi](../MiniCrm.WebApi/ReadMe.md) over HTTPS. After authentication, the client loads the desktop registry and commands for the current account. A failed registry load triggers logout before the startup window closes.
 
 ## IntelliJ
 
@@ -21,3 +21,9 @@ The client remembers the confirmed server in `connection.json` and the selected 
 ## Terminal
 
 Build from the repository root with `mvn -pl :minicrm-remapp -am install`. With the API running, launch the development client with `mvn -Pdevelopment -pl :minicrm-remapp compile javafx:run`. Omit `-Pdevelopment` for the release client.
+
+## Workspace
+
+The toolbar and sidebar use the commands available to the signed-in user. Opening an existing form selects its tab. New forms load their lookups asynchronously and use the same session definitions for reference dialogs. The API handles reads, edits and FactBox requests.
+
+Administrators can view connection metadata and toggle SQL logging on the server. The client requests SQL statements after the server confirms the change. The theme selector applies to the current session. Persistent settings, account administration, password changes and translations are pending.

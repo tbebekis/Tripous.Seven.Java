@@ -20,7 +20,11 @@ import javafx.application.Platform;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.TabPane;
+import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.control.TreeView;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 import javafx.stage.WindowEvent;
@@ -29,10 +33,14 @@ import minicrm.remapp.apphost.AppHost;
 import minicrm.webapi.ApiTestHost;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import tripous.CommandDef;
 import tripous.SysConfig;
+import tripous.data.DataRegistry;
 import tripous.data.Db;
 import tripous.data.SqlStore;
 import tripous.desktop.fx.*;
+import tripous.remoteops.RemoteClientType;
+import tripous.remoteops.RemoteRequest;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -86,11 +94,11 @@ class RemoteStartupTest extends ApiTestHost {
         });
     }
     /** Requests normal close and checks that logout reached the server first. */
-    private static void close(App app) throws Exception {
+    private static void close(App app, String user) throws Exception {
         var main = window(MainWindow.class);
         fx(() -> {
             assertSame(main, Ui.mainWindow());
-            assertTrue(main.getTitle().contains("tester"));
+            assertTrue(main.getTitle().contains(user));
             main.fireEvent(new WindowEvent(main, WindowEvent.WINDOW_CLOSE_REQUEST));
             return null;
         });
@@ -101,6 +109,153 @@ class RemoteStartupTest extends ApiTestHost {
             app.stop();
             return null;
         });
+    }
+
+    //  ● Workspace
+    /** Executes a leaf using the real sidebar toolbar. */
+    @SuppressWarnings("unchecked")
+    private static void select(MainWindow main, String name) {
+        var tree = (TreeView<CommandDef>) main.getScene().lookup(".tree-view");
+        var groups = tree.getRoot().getChildren();
+        assertEquals("CRM", groups.getLast().getValue().name());
+        var item = groups.stream().flatMap(group -> group.getChildren().stream())
+                .filter(row -> name.equals(row.getValue().name())).findFirst().orElseThrow();
+        item.getParent().setExpanded(true);
+        tree.getSelectionModel().select(item);
+        main.getScene().lookup("#pagerSideBar").lookupAll(".button").stream()
+                .filter(node -> node instanceof Button button && button.getTooltip() != null
+                        && "Execute".equals(button.getTooltip().getText()))
+                .map(Button.class::cast).findFirst().orElseThrow().fire();
+    }
+    /** Checks duplicate suppression, session bindings, references and server diagnostics. */
+    private static void workspace() throws Exception {
+        var main = window(MainWindow.class);
+        until(() -> main.getScene().lookup(".tree-view") instanceof TreeView<?> tree
+                && !tree.getRoot().getChildren().isEmpty() ? tree : null);
+        var pager = fx(() -> {
+            select(main, "Customer");
+            select(main, "Customer");
+            return (TabPane) main.getScene().lookup("#pagerContent");
+        });
+        var form = until(() -> !pager.getTabs().isEmpty() && pager.getTabs().getFirst().getContent()
+                instanceof DataForm data && data.isInListState() ? data : null);
+        var reference = fx(() -> {
+            assertEquals(1, pager.getTabs().size());
+            var context = form.dataFormContext();
+            assertInstanceOf(RemoteFormDataModule.class, context.dataSource());
+            var registry = assertInstanceOf(DesktopSessionRegistry.class, context.registryFinder());
+            assertSame(registry.findModule("Customer"), form.moduleDef());
+            assertEquals(ItemStructureFactBoxControl.class.getName(),
+                    form.moduleDef().factBoxes().get("Structure").desktopControlClassName());
+            return context.referenceDataSourceFactory().apply("Contact");
+        });
+        assertInstanceOf(RemoteFormDataModule.class, reference.toCompletableFuture().get(10, TimeUnit.SECONDS));
+        for (String name : new String[] {"Activity", "Contact", "ActivityType", "SysNumberSeries", "SysLang", "SysLog"}) {
+            fx(() -> {
+                select(main, name);
+                return null;
+            });
+            until(() -> pager.getSelectionModel().getSelectedItem().getContent() instanceof DataForm selected
+                    && selected.formDef().name().equals(name) && selected.isInListState() ? selected : null);
+        }
+        fx(() -> {
+            assertEquals(7, pager.getTabs().size());
+            select(main, "Customer");
+            assertSame(form, pager.getSelectionModel().getSelectedItem().getContent());
+            return null;
+        });
+        fx(() -> form.execute(DataFormAction.Insert)).toCompletableFuture().get(10, TimeUnit.SECONDS);
+        fx(() -> {
+            assertEquals(DataFormState.Insert, form.formState());
+            assertTrue(form.itemPage().hasFactBoxPane());
+            select(main, "ConnectionInfo");
+            return null;
+        });
+        var info = until(() -> Window.getWindows().stream().filter(DbConnectionEditDialog.class::isInstance)
+                .map(DbConnectionEditDialog.class::cast).findFirst().orElse(null));
+        fx(() -> {
+            press(info, "Close");
+            return null;
+        });
+        for (boolean enabled : new boolean[] {true, false}) {
+            fx(() -> {
+                main.getScene().lookup("#pnlToolBar").lookupAll(".toggle-button").stream()
+                        .filter(node -> node.getUserData() instanceof CommandDef command && "LogSql".equals(command.name()))
+                        .map(ToggleButton.class::cast).findFirst().orElseThrow().fire();
+                return null;
+            });
+            until(() -> AppHost.api().includeSqlLog() == enabled ? Boolean.TRUE : null);
+        }
+    }
+
+    /** Confirms that a new session cannot inherit administrative commands or forms. */
+    private static void regularWorkspace(App app) throws Exception {
+        String password = UUID.randomUUID().toString();
+        var request = new RemoteRequest();
+        request.setId(UUID.randomUUID().toString());
+        request.setClientType(RemoteClientType.Desktop);
+        request.setOperationName("AppUser.Create");
+        request.setParam("UserName", "regular");
+        request.setParam("FullName", "Regular User");
+        request.setParam("Password", password);
+        var result = fx(AppHost::api).executeAsync(request).toCompletableFuture().get(10, TimeUnit.SECONDS);
+        assertEquals(true, result.get("IsSuccess"));
+        close(app, "tester");
+        start(app);
+        var login = window(LoginDialog.class);
+        fx(() -> {
+            editor(login, "User Name").setText("regular");
+            editor(login, "Password").setText(password);
+            press(login, "OK");
+            return null;
+        });
+        var main = window(MainWindow.class);
+        until(() -> main.getScene().lookup(".tree-view") instanceof TreeView<?> tree
+                && !tree.getRoot().getChildren().isEmpty() ? tree : null);
+        fx(() -> {
+            var tree = (TreeView<?>) main.getScene().lookup(".tree-view");
+            var names = tree.getRoot().getChildren().stream().flatMap(group -> group.getChildren().stream())
+                    .map(item -> ((CommandDef) item.getValue()).name()).toList();
+            assertTrue(names.contains("Customer"));
+            assertFalse(names.contains("ConnectionInfo"));
+            assertFalse(names.contains("SysLog"));
+            assertTrue(main.getScene().lookup("#pnlToolBar").lookupAll(".toggle-button").stream()
+                    .noneMatch(node -> node.getUserData() instanceof CommandDef command && "LogSql".equals(command.name())));
+            return null;
+        });
+        close(app, "regular");
+    }
+    /** Breaks only the test server registry and checks revocation after successful authentication. */
+    private static void failedRegistry(App app, String password) throws Exception {
+        var modules = DataRegistry.modules();
+        int index = modules.indexOfName("Activity");
+        var activity = modules.remove(index);
+        try {
+            start(app);
+            var login = window(LoginDialog.class);
+            fx(() -> {
+                editor(login, "User Name").setText("tester");
+                editor(login, "Password").setText(password);
+                press(login, "OK");
+                return null;
+            });
+            var error = window(MessageBox.class);
+            fx(() -> {
+                assertInstanceOf(StartupMainWindow.class, Ui.mainWindow());
+                assertTrue(((TextArea) error.getScene().lookup(".text-area")).getText().contains("desktop registry"));
+                press(error, "Close");
+                return null;
+            });
+            until(() -> Window.getWindows().isEmpty() ? Boolean.TRUE : null);
+            var store = new SqlStore(Db.getDefaultConnectionInfo());
+            assertEquals(0, store.integerResult("select count(*) from AppUserSession where RevokedAt is null", -1));
+            fx(() -> {
+                app.stop();
+                return null;
+            });
+        } finally {
+            modules.add(index, activity);
+        }
     }
 
     //  ● Startup
@@ -152,7 +307,8 @@ class RemoteStartupTest extends ApiTestHost {
                 press(first, "OK");
                 return null;
             });
-            close(app);
+            workspace();
+            regularWorkspace(app);
             assertTrue(Files.readString(folder.resolve("connection.json")).contains(address));
 
             start(app);
@@ -186,9 +342,10 @@ class RemoteStartupTest extends ApiTestHost {
                 press(retry, "OK");
                 return null;
             });
-            close(app);
+            close(app, "tester");
             assertEquals("el-GR", Files.readString(folder.resolve("LoginCulture.txt")));
 
+            failedRegistry(app, password);
             start(app);
             var restored = window(LoginDialog.class);
             fx(() -> {

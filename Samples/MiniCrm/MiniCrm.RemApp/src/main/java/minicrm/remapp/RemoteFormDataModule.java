@@ -24,7 +24,7 @@ import tripous.desktop.fx.IDetailReferenceSource;
 import tripous.desktop.fx.IFactBoxDataSource;
 
 /** Maintains the stable JavaFX working tables for a single remote form. */
-final class RemoteFormDataModule implements IDataModule, IDetailReferenceSource, IFactBoxDataSource {
+public final class RemoteFormDataModule implements IDataModule, IDetailReferenceSource, IFactBoxDataSource {
     private final DataModuleRemClient client;
     private final String moduleName;
     private final MemTable listTable;
@@ -131,6 +131,13 @@ final class RemoteFormDataModule implements IDataModule, IDetailReferenceSource,
         validateColumns(table, packet);
         if (packet.rows().size() != 1 || packet.deleted() != null && !packet.deleted().isEmpty())
             throw new IllegalStateException("Expected one new row for " + table.name() + ".");
+    }
+
+    //  ● Form creation
+    /** Makes the source available to the host only after its lookup choices are ready. */
+    public static CompletionStage<IDataModule> createAsync(DataModuleRemClient client, ModuleDef definition) {
+        var source = new RemoteFormDataModule(client, definition);
+        return source.loadLookupsAsync(definition).thenApply(ignored -> source);
     }
 
     //  ● References

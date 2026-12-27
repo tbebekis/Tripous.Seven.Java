@@ -36,7 +36,7 @@ For a disposable development database, run `mvn -Pdevelopment -pl :minicrm-app c
 
 ## MiniCrm.RemApp
 
-[MiniCrm.RemApp](MiniCrm.RemApp/ReadMe.md) signs in to the HTTPS API and opens the shared JavaFX window. Select **Mini CRM Remote** in IntelliJ to launch both development processes. Command registration and form navigation are pending.
+[MiniCrm.RemApp](MiniCrm.RemApp/ReadMe.md) signs in to the HTTPS API and opens the shared JavaFX window. Select **Mini CRM Remote** in IntelliJ to launch both development processes. The session registry supplies the command tree, toolbar, forms and references.
 
 `DataModuleRemClient` exchanges module packets through a signed-in WebApiClient. `RemoteFormDataModule` supplies stable list and item tables to a form. It validates the complete item tree before replacing rows, keeps edits on failed commits and checks the selected parent again when detail defaults arrive.
 

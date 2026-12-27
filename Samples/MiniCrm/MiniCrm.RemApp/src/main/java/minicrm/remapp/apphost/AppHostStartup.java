@@ -15,7 +15,6 @@ import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
-import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -24,16 +23,17 @@ import java.util.concurrent.TimeUnit;
 
 import javafx.application.Platform;
 import minicrm.remapp.StartupMainWindow;
+import tripous.AppUser;
 import tripous.StartupInfo;
 import tripous.StartupStep;
 import tripous.Strings;
 import tripous.Sys;
+import tripous.UserContext;
+import tripous.UserLevel;
 import tripous.data.DbConfig;
 import tripous.data.DbConnectionInfo;
 import tripous.data.DbServerType;
 import tripous.desktop.fx.*;
-import tripous.remoteops.RemoteClientType;
-import tripous.remoteops.RemoteRequest;
 
 /** Coordinates startup dialogs on JavaFX and delegates every database operation to the API. */
 final class AppHostStartup {
@@ -232,25 +232,32 @@ final class AppHostStartup {
         failureMessage = "Could not initialize the signed-in Mini CRM session.";
         owner.setStatus("Loading the Mini CRM session…");
         var api = AppHost.api();
-        return api.getStartupInfo(true).thenCompose(info -> {
+        return api.getStartupInfo(true).thenComposeAsync(info -> {
+            if (cancelled)
+                throw new CancellationException();
             if (info.step() != StartupStep.Ready)
                 throw new IllegalStateException("The API did not accept the signed-in session.");
-            var request = new RemoteRequest();
-            request.setId(UUID.randomUUID().toString());
-            request.setClientType(RemoteClientType.Desktop);
-            request.setOperationName("App.GetStringResources");
-            return api.executeAsync(request);
-        }).thenAcceptAsync(result -> {
+            return AppHost.operation("App.GetStringResources");
+        }, Platform::runLater).thenComposeAsync(result -> {
             if (cancelled)
-                return;
-            if (!Boolean.TRUE.equals(result.get("IsSuccess")))
-                throw new IllegalStateException("Could not load the session profile.");
-            try {
-                AppHost.connectionSettings.remember(address);
-                AppHost.signedIn(address, login.userName(), (String) result.get("UserLevel"), (String) result.get("CultureCode"));
-            } catch (IOException failure) {
-                throw new CompletionException(failure);
-            }
+                return CompletableFuture.completedStage(null);
+            var level = (String) result.get("UserLevel");
+            var culture = (String) result.get("CultureCode");
+            var user = AppUser.builder().userName(login.userName()).userLevel(UserLevel.valueOf(level))
+                    .cultureCode(culture).isActive(true).build();
+            owner.setStatus("Loading the desktop registry…");
+            failureMessage = "Could not load the Mini CRM desktop registry.";
+            return AppHost.operation("App.GetDesktopRegistry")
+                    .thenApplyAsync(packet -> new AppHostCommands(new UserContext(user), packet))
+                    .thenAcceptAsync(commands -> {
+                        if (cancelled)
+                            return;
+                        try {
+                            AppHost.signedIn(address, login.userName(), level, culture, commands);
+                        } catch (IOException failure) {
+                            throw new CompletionException(failure);
+                        }
+                    }, Platform::runLater);
         }, Platform::runLater);
     }
 
