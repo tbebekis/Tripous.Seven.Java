@@ -33,3 +33,11 @@ For a disposable development database, run `mvn -Pdevelopment -pl :minicrm-app c
 ## MiniCrm.RemClient
 
 [MiniCrm.RemClient](MiniCrm.RemClient/ReadMe.md) provides the asynchronous HTTPS client shared by remote hosts. It depends on Tripous.RemoteOps and runs without JavaFX or Spring.
+
+## MiniCrm.RemApp
+
+The remote desktop data sources live in [MiniCrm.RemApp](MiniCrm.RemApp/src/main/java/minicrm/remapp). Build them with `mvn -pl :minicrm-remapp -am install`. The desktop entry point is pending.
+
+`DataModuleRemClient` exchanges module packets through a signed-in WebApiClient. `RemoteFormDataModule` supplies stable list and item tables to a form. It validates the complete item tree before replacing rows, keeps edits on failed commits and checks the selected parent again when detail defaults arrive.
+
+Run `mvn -Pjavafx-integration -pl :minicrm-webapi -am test` with a graphical session to exercise these classes against a temporary HTTPS server and SQLite database. The test adds a version column only to the disposable customer table to simulate two competing edits.
