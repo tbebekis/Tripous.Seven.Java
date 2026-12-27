@@ -77,7 +77,7 @@ public final class DataModuleRemClient {
         throw new IllegalStateException("Unsupported column: " + column.name() + ".");
     }
     /** Builds a list or reference schema in the server's column order. */
-    static void buildPacketColumns(DataTable target, JsonDataTable packet) {
+    public static void buildPacketColumns(DataTable target, JsonDataTable packet) {
         if (packet.columns() == null || packet.columns().isEmpty() || packet.rows() == null)
             throw new IllegalStateException("The API returned an incomplete table.");
         for (var column : packet.columns())

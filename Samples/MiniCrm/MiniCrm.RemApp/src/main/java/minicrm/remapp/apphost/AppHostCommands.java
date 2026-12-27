@@ -79,6 +79,8 @@ final class AppHostCommands {
         commands.registerLocal(definitions.get("ClearLog"), LogBox::clear);
         commands.registerLocal(definitions.get("ToggleCommands"), main::toggleLeftSidebar);
         commands.registerLocal(definitions.get("Logout"), AppHost::close);
+        if (definitions.find("StringResources") != null)
+            commands.registerLocal(definitions.get("StringResources"), forms::openTranslations);
         if (definitions.find("ConnectionInfo") != null)
             commands.registerLocal(definitions.get("ConnectionInfo"), () -> connectionInfo(main));
         if (definitions.find("LogSql") != null)

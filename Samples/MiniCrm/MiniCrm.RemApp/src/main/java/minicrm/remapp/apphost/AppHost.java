@@ -23,6 +23,7 @@ import minicrm.remapp.StartupMainWindow;
 import minicrm.remclient.WebApiClient;
 import tripous.Sys;
 import tripous.SysConfig;
+import tripous.Texts;
 import tripous.desktop.fx.LogBox;
 import tripous.desktop.fx.RemoteConnectionSettings;
 import tripous.desktop.fx.Ui;
@@ -94,6 +95,8 @@ public final class AppHost {
             http.shutdownNow();
         http = null;
         api = null;
+        if (Texts.current() instanceof SessionLocalizer)
+            Texts.setCurrent(null);
     }
     /** Sends a desktop operation and rejects business failures before consuming its result. */
     static CompletionStage<Map<String, Object>> operation(String name) {

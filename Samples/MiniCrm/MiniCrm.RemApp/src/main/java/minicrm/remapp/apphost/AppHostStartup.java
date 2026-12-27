@@ -28,6 +28,7 @@ import tripous.StartupInfo;
 import tripous.StartupStep;
 import tripous.Strings;
 import tripous.Sys;
+import tripous.Texts;
 import tripous.UserContext;
 import tripous.UserLevel;
 import tripous.data.DbConfig;
@@ -248,6 +249,7 @@ final class AppHostStartup {
         }, Platform::runLater).thenComposeAsync(result -> {
             if (cancelled)
                 return CompletableFuture.completedStage(null);
+            Texts.setCurrent(new SessionLocalizer(result));
             var level = (String) result.get("UserLevel");
             var culture = (String) result.get("CultureCode");
             var user = AppUser.builder().userName(login.userName()).userLevel(UserLevel.valueOf(level))

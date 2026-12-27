@@ -8,9 +8,11 @@
 
 package minicrm.remapp;
 
+import java.lang.reflect.Type;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.file.Files;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
@@ -24,10 +26,14 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.TabPane;
+import javafx.scene.control.TableCell;
+import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.TreeView;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 import javafx.stage.WindowEvent;
@@ -37,11 +43,22 @@ import minicrm.remclient.WebApiClient;
 import minicrm.webapi.ApiTestHost;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.springframework.core.MethodParameter;
+import org.springframework.http.HttpInputMessage;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.converter.HttpMessageConverter;
+import org.springframework.web.bind.annotation.ControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.mvc.method.annotation.RequestBodyAdviceAdapter;
 import tripous.CommandDef;
+import tripous.Json;
+import tripous.Texts;
 import tripous.StartupStep;
 import tripous.SysConfig;
 import tripous.data.DataRegistry;
+import tripous.data.DataRow;
 import tripous.data.Db;
+import tripous.data.DbConfig;
 import tripous.data.SqlStore;
 import tripous.desktop.fx.*;
 
@@ -49,6 +66,29 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Exercises the remote startup dialogs on a private HTTPS host with disposable settings. */
 class RemoteStartupTest extends ApiTestHost {
+    /** Rejects only the requested dictionary read on the isolated test server. */
+    @ControllerAdvice
+    static class ResourceReadFailure extends RequestBodyAdviceAdapter {
+        volatile boolean reject;
+
+        //  ● Request interception
+        /** Limits inspection to the operations endpoint. */
+        @Override
+        public boolean supports(MethodParameter parameter, Type type, Class<? extends HttpMessageConverter<?>> converter) {
+            return parameter.getMethod() != null && "operations".equals(parameter.getMethod().getName());
+        }
+        /** Leaves all write requests and their responses untouched. */
+        @Override
+        public Object afterBodyRead(Object body, HttpInputMessage input, MethodParameter parameter, Type type,
+                                    Class<? extends HttpMessageConverter<?>> converter) {
+            if (reject && body instanceof byte[] bytes && Json.deserialize(
+                    new String(bytes, java.nio.charset.StandardCharsets.UTF_8), Object.class) instanceof java.util.Map<?, ?> map
+                    && "App.GetStringResources".equals(map.get("OperationName")))
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+            return body;
+        }
+    }
+
     //  ● JavaFX fixture
     /** Makes assertions and control changes on the JavaFX thread. */
     private static <T> T fx(Callable<T> action) throws Exception {
@@ -281,6 +321,162 @@ class RemoteStartupTest extends ApiTestHost {
         }
     }
 
+    //  ● Translations
+    /** Invokes a visible translation toolbar action. */
+    private static void translationAction(ResourceTranslationsForm form, String name) {
+        form.lookupAll(".button").stream().filter(Button.class::isInstance).map(Button.class::cast)
+                .filter(button -> button.getTooltip() != null && name.equals(button.getTooltip().getText()))
+                .findFirst().orElseThrow().fire();
+    }
+    /** Commits through the inline editor rather than mutating the bound row. */
+    private static void editCell(TableView<DataRow> grid, String text) {
+        grid.applyCss();
+        grid.layout();
+        var column = grid.getVisibleLeafColumn(2);
+        int index = grid.getSelectionModel().getSelectedIndex();
+        grid.getSelectionModel().clearAndSelect(index, column);
+        grid.edit(index, column);
+        var cell = grid.lookupAll(".table-cell").stream().filter(node -> node instanceof TableCell<?, ?> item
+                && item.isEditing() && item.getTableColumn() == column).findFirst().orElseThrow();
+        var editor = (TextField) cell.lookup(".text-field");
+        editor.setText(text);
+        editor.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER, false, false, false, false));
+    }
+    /** Checks the separate reload notice after the form accepted the write. */
+    private static void notice(Runnable check) throws Exception {
+        var message = window(MessageBox.class);
+        fx(() -> {
+            assertTrue(((TextArea) message.getScene().lookup(".text-area")).getText().contains("change was saved"));
+            check.run();
+            press(message, "Close");
+            return null;
+        });
+        until(() -> message.isShowing() ? null : Boolean.TRUE);
+    }
+    /** Confirms the toolbar command to delete a resource in every language. */
+    private static void deleteTranslation(ResourceTranslationsForm form) throws Exception {
+        fx(() -> {
+            translationAction(form, "Delete Resource");
+            return null;
+        });
+        var confirm = window(MessageBox.class);
+        fx(() -> {
+            press(confirm, "Yes");
+            return null;
+        });
+        until(() -> confirm.isShowing() ? null : Boolean.TRUE);
+    }
+    /** Verifies genuine rejected writes keep both the stored and displayed translation. */
+    private static void rejectedWrites(ResourceTranslationsForm form, TableView<DataRow> grid, DataRow row,
+                                       String column, SqlStore store, String table, String query) throws Exception {
+        var localizer = Texts.current();
+        for (String action : new String[] {"UPDATE", "DELETE"}) {
+            store.execSql("create trigger RejectTranslation before " + action + " on " + table
+                    + " begin select raise(abort, 'Rejected test write'); end");
+            try {
+                if (action.equals("UPDATE")) {
+                    fx(() -> {
+                        editCell(grid, "Draft");
+                        return null;
+                    });
+                } else {
+                    deleteTranslation(form);
+                }
+                var message = window(MessageBox.class);
+                fx(() -> {
+                    assertEquals("Error", message.getTitle());
+                    assertTrue(grid.getItems().contains(row));
+                    assertEquals("Κατάλογος", row.get(column));
+                    press(message, "Close");
+                    return null;
+                });
+                if (action.equals("UPDATE")) {
+                    var editor = until(() -> Window.getWindows().stream().filter(Stage.class::isInstance)
+                            .map(Stage.class::cast).filter(stage -> "Edit Translation".equals(stage.getTitle()))
+                            .findFirst().orElse(null));
+                    fx(() -> {
+                        assertTrue(editor.getScene().getRoot().lookupAll(".text-area").stream()
+                                .anyMatch(node -> node instanceof TextArea area && "Draft".equals(area.getText())));
+                        press(editor, "Cancel");
+                        return null;
+                    });
+                }
+                until(() -> grid.isDisabled() ? null : Boolean.TRUE);
+                assertEquals("Κατάλογος", store.stringResult(query));
+                assertSame(localizer, Texts.current());
+            } finally {
+                store.execSql("drop trigger RejectTranslation");
+            }
+        }
+    }
+    /** Exercises the Greek dictionary, a normal refresh and isolated HTTP failures after committed changes. */
+    @SuppressWarnings("unchecked")
+    private static void translations(ResourceReadFailure failure) throws Exception {
+        var main = window(MainWindow.class);
+        assertEquals("Πελάτες", Texts.L("CUSTOMERS"));
+        assertEquals("Fallback", Texts.L("CRM-EN", "Customers", "Fallback"));
+        var form = fx(() -> {
+            select(main, "StringResources");
+            var pager = (TabPane) main.getScene().lookup("#pagerContent");
+            return assertInstanceOf(ResourceTranslationsForm.class, pager.getSelectionModel().getSelectedItem().getContent());
+        });
+        var grid = fx(() -> (TableView<DataRow>) form.getCenter());
+        var row = until(() -> grid.isDisabled() || grid.getItems() == null ? null : grid.getItems().stream()
+                .filter(item -> "Customers".equals(item.get("ResKey"))).findFirst().orElse(null));
+        String column = fx(() -> {
+            grid.getSelectionModel().select(row);
+            assertFalse(grid.getVisibleLeafColumn(0).isEditable());
+            assertFalse(grid.getVisibleLeafColumn(1).isEditable());
+            assertTrue(grid.getVisibleLeafColumn(2).isEditable());
+            String name = grid.getVisibleLeafColumn(2).getId();
+            assertEquals("CRM-EL", row.table().findColumn(name).extendedProperties().get("LanguageId"));
+            assertEquals("Greek", row.table().findColumn(name).caption());
+            editCell(grid, "Κατάλογος");
+            return name;
+        });
+        until(() -> !grid.isDisabled() && "Κατάλογος".equals(row.get(column)) ? Boolean.TRUE : null);
+        assertEquals("Κατάλογος", Texts.L("Customers"));
+        var previous = Texts.current();
+        var store = new SqlStore(Db.getDefaultConnectionInfo());
+        String table = DbConfig.sysStrResTableName();
+        String query = "select ResValue from " + table + " where LanguageId = 'CRM-EL' and ResKey = 'Customers'";
+        rejectedWrites(form, grid, row, column, store, table, query);
+        failure.reject = true;
+        try {
+            fx(() -> {
+                editCell(grid, "Αλλαγή");
+                return null;
+            });
+            notice(() -> assertEquals("Αλλαγή", row.get(column)));
+            assertEquals("Αλλαγή", store.stringResult(query));
+            assertSame(previous, Texts.current());
+            fx(() -> {
+                translationAction(form, "Edit Translation");
+                return null;
+            });
+            var editor = until(() -> Window.getWindows().stream().filter(Stage.class::isInstance).map(Stage.class::cast)
+                    .filter(stage -> "Edit Translation".equals(stage.getTitle())).findFirst().orElse(null));
+            fx(() -> {
+                editor.getScene().getRoot().lookupAll(".text-area").stream().map(TextArea.class::cast)
+                        .filter(TextArea::isEditable).findFirst().orElseThrow().setText("Νέα\nτιμή");
+                press(editor, "Save");
+                return null;
+            });
+            notice(() -> {
+                assertFalse(editor.isShowing());
+                assertEquals("Νέα\nτιμή", row.get(column));
+            });
+            assertEquals("Νέα\nτιμή", store.stringResult(query));
+            assertSame(previous, Texts.current());
+            deleteTranslation(form);
+            notice(() -> assertFalse(grid.getItems().contains(row)));
+            assertEquals(0, store.integerResult("select count(*) from " + table + " where ResKey = 'Customers'", -1));
+            assertSame(previous, Texts.current());
+        } finally {
+            failure.reject = false;
+        }
+    }
+
     //  ● Account administration
     /** Opens the real Home menu so the form rechecks the selected page and user. */
     private static void home(RemoteAppUsersForm form, String caption) {
@@ -390,6 +586,7 @@ class RemoteStartupTest extends ApiTestHost {
             assertFalse(names.contains("ConnectionInfo"));
             assertFalse(names.contains("SysLog"));
             assertFalse(names.contains("SysAppUsers"));
+            assertFalse(names.contains("StringResources"));
             assertTrue(main.getScene().lookup("#pnlToolBar").lookupAll(".toggle-button").stream()
                     .noneMatch(node -> node.getUserData() instanceof CommandDef command && "LogSql".equals(command.name())));
             return null;
@@ -413,34 +610,39 @@ class RemoteStartupTest extends ApiTestHost {
         assertTrue(probe.signInAsync("regular", replacement).toCompletableFuture().get(10, TimeUnit.SECONDS));
         probe.signOutAsync().toCompletableFuture().get(10, TimeUnit.SECONDS);
     }
-    /** Breaks only the test server registry and checks revocation after successful authentication. */
+    /** Requires a complete signed-in session and checks revocation on initialization failure. */
+    private static void failedStartup(App app, String password, String expected) throws Exception {
+        start(app);
+        var login = window(LoginDialog.class);
+        fx(() -> {
+            editor(login, "User Name").setText("tester");
+            editor(login, "Password").setText(password);
+            press(login, "OK");
+            return null;
+        });
+        var error = window(MessageBox.class);
+        fx(() -> {
+            assertInstanceOf(StartupMainWindow.class, Ui.mainWindow());
+            assertTrue(((TextArea) error.getScene().lookup(".text-area")).getText().contains(expected));
+            press(error, "Close");
+            return null;
+        });
+        until(() -> Window.getWindows().isEmpty() ? Boolean.TRUE : null);
+        var store = new SqlStore(Db.getDefaultConnectionInfo());
+        assertEquals(0, store.integerResult("select count(*) from AppUserSession where RevokedAt is null", -1));
+        fx(() -> {
+            app.stop();
+            return null;
+        });
+        assertNull(Texts.current());
+    }
+    /** Breaks only the test server registry after its profile request succeeds. */
     private static void failedRegistry(App app, String password) throws Exception {
         var modules = DataRegistry.modules();
         int index = modules.indexOfName("Activity");
         var activity = modules.remove(index);
         try {
-            start(app);
-            var login = window(LoginDialog.class);
-            fx(() -> {
-                editor(login, "User Name").setText("tester");
-                editor(login, "Password").setText(password);
-                press(login, "OK");
-                return null;
-            });
-            var error = window(MessageBox.class);
-            fx(() -> {
-                assertInstanceOf(StartupMainWindow.class, Ui.mainWindow());
-                assertTrue(((TextArea) error.getScene().lookup(".text-area")).getText().contains("desktop registry"));
-                press(error, "Close");
-                return null;
-            });
-            until(() -> Window.getWindows().isEmpty() ? Boolean.TRUE : null);
-            var store = new SqlStore(Db.getDefaultConnectionInfo());
-            assertEquals(0, store.integerResult("select count(*) from AppUserSession where RevokedAt is null", -1));
-            fx(() -> {
-                app.stop();
-                return null;
-            });
+            failedStartup(app, password, "desktop registry");
         } finally {
             modules.add(index, activity);
         }
@@ -456,7 +658,9 @@ class RemoteStartupTest extends ApiTestHost {
         SSLContext.setDefault(tls(path));
         SysConfig.setAppFolderPath(folder);
         Platform.startup(() -> Platform.setImplicitExit(false));
-        try (var server = host(path).run()) {
+        var application = host(path);
+        application.addPrimarySources(Set.of(ResourceReadFailure.class));
+        try (var server = application.run()) {
             var address = "https://127.0.0.1:" + server.getEnvironment().getRequiredProperty("local.server.port") + "/";
             var app = new App();
             start(app);
@@ -534,10 +738,19 @@ class RemoteStartupTest extends ApiTestHost {
                 return null;
             });
             theme(window(MainWindow.class), "Coffee");
+            translations(server.getBean(ResourceReadFailure.class));
             close(app, "tester");
+            assertNull(Texts.current());
             assertEquals("el-GR", Files.readString(folder.resolve("LoginCulture.txt")));
 
             failedRegistry(app, password);
+            var failure = server.getBean(ResourceReadFailure.class);
+            failure.reject = true;
+            try {
+                failedStartup(app, password, "session profile");
+            } finally {
+                failure.reject = false;
+            }
             start(app);
             var restored = window(LoginDialog.class);
             fx(() -> {
