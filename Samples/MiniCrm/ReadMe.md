@@ -23,3 +23,7 @@ Build the local JavaFX host from the repository root with `mvn -pl :minicrm-app 
 The default build uses the `Tripous.MiniCrm.Java` application folder. Confirm the suggested SQLite database or configure another provider. Startup saves the connection after schema preparation succeeds. To select an existing SQLite file for one process, set `TRIPOUS_MINI_CRM_JAVA_CONNECTION` to its path. An empty account table requires creation of the first administrator. Subsequent launches require credentials and allow three attempts.
 
 For a disposable development database, run `mvn -Pdevelopment -pl :minicrm-app compile javafx:run` after installing the dependencies. This profile enables `Sys.debugMode()` for detailed error reports. The regular build disables it. The development profile uses `Tripous.MiniCrm.Java.Development` and writes its JAR under `target/development`. Do not point it at a production database. With the system setting `UseUsers` left at its development default of `false`, the sample signs in the only active user or the active account named by `TRIPOUS_MINI_CRM_DEBUG_USER`. Otherwise it prompts for credentials. The development JAR is excluded from installation and deployment.
+
+## MiniCrm.WebApi
+
+[MiniCrm.WebApi](MiniCrm.WebApi/ReadMe.md) is the Spring Boot HTTPS host for the remote clients. The initial host exposes the service page and readiness probe. Database setup, sessions and remote routes follow separately.
