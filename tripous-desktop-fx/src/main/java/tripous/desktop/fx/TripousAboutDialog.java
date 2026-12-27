@@ -14,6 +14,7 @@ import java.net.URI;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeUnit;
 
 import javafx.application.Platform;
 import javafx.geometry.Insets;
@@ -45,10 +46,29 @@ public class TripousAboutDialog extends DialogWindow {
     private final Button btnClose = new Button(Texts.L("Close"));
 
     //  ● Project link
+    /** Keeps AWT's GTK initialization and browser diagnostics out of the JavaFX process. */
+    private static boolean openProjectOnLinux() throws IOException {
+        var opener = new ProcessBuilder("xdg-open", PROJECT.toString())
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        try {
+            return opener.waitFor(15, TimeUnit.SECONDS) && opener.exitValue() == 0;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        } finally {
+            if (opener.isAlive()) {
+                opener.destroy();
+            }
+        }
+    }
     /** Shows a selectable address if the desktop cannot launch a browser. */
     private void openProject() {
         CompletableFuture.supplyAsync(() -> {
             try {
+                if ("Linux".equalsIgnoreCase(System.getProperty("os.name"))) {
+                    return openProjectOnLinux();
+                }
                 if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
                     Desktop.getDesktop().browse(PROJECT);
                     return true;
