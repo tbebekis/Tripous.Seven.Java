@@ -145,8 +145,18 @@ final class AppHostStartup {
                 return CompletableFuture.completedStage(null);
             owner.setStatus("Preparing the demo database and schemas.");
             var api = AppHost.api();
-            return api.setUpDatabase(connection).thenCompose(ignored -> api.getStartupInfo(false))
-                    .thenComposeAsync(next -> prepare(next, login), Platform::runLater);
+            return api.setUpDatabase(connection).exceptionallyComposeAsync(error -> {
+                var cause = error instanceof CompletionException ? error.getCause() : error;
+                if (cancelled || !(cause instanceof IOException))
+                    return CompletableFuture.failedStage(error);
+                return MessageBox.error(failureMessage, owner);
+            }, Platform::runLater).thenComposeAsync(ignored -> {
+                if (cancelled)
+                    return CompletableFuture.completedStage(null);
+                // The server may have completed setup even if its response was lost.
+                failureMessage = "Could not load startup information from the Mini CRM API.";
+                return api.getStartupInfo(false).thenComposeAsync(next -> prepare(next, login), Platform::runLater);
+            }, Platform::runLater);
         }, Platform::runLater);
     }
     /** A competing first account sends this client back through startup discovery. */

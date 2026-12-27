@@ -8,7 +8,7 @@ Follow the Web API instructions to create the development certificate, then relo
 
 Accept the initial address `https://localhost:8443/` or enter the HTTPS root of another server. Each attempt waits up to ten seconds for readiness and startup information. The address dialog allows a retry. The login dialog offers **Change Server**.
 
-On the API host, confirm the database settings or choose a database when prompted. The server creates the schema. The SQLite path belongs to the API host. The first administrator signs in immediately after account creation. Later runs use the normal login dialog.
+On the API host, confirm the database settings or choose a database when prompted. The server creates the schema. If setup fails, dismiss the error to check the server status again. If setup is still required, you can retry or cancel without restarting the client. The SQLite path belongs to the API host. The first administrator signs in immediately after account creation. Later runs use the normal login dialog.
 
 ## Profiles
 

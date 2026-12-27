@@ -648,6 +648,31 @@ class RemoteStartupTest extends ApiTestHost {
         }
     }
 
+    /** Blocks the suggested SQLite file once and retries with the same startup owner. */
+    private void retryDatabaseSetup() throws Exception {
+        var owner = window(StartupMainWindow.class);
+        var database = window(DbConnectionEditDialog.class);
+        var blocked = Files.createDirectory(folder.resolve("mini-crm.db3"));
+        fx(() -> {
+            press(database, "OK");
+            return null;
+        });
+        var error = window(MessageBox.class);
+        assertFalse(Files.exists(folder.resolve("mini-crm.db3.connections.json")));
+        Files.delete(blocked);
+        fx(() -> {
+            assertEquals("Could not prepare the Mini CRM database on the API host.",
+                    ((TextArea) error.getScene().lookup(".text-area")).getText());
+            press(error, "Close");
+            return null;
+        });
+        until(() -> !owner.isShowing() || Window.getWindows().stream().anyMatch(DbConnectionEditDialog.class::isInstance)
+                ? Boolean.TRUE : null);
+        assertTrue(fx(owner::isShowing), "Failed database setup closed the startup window");
+        assertSame(owner, fx(Ui::mainWindow));
+        assertNotSame(database, window(DbConnectionEditDialog.class));
+    }
+
     //  ● Startup
     /** Drives installation, first sign-in, server selection, rejection, retry and normal logout. */
     @Test
@@ -681,6 +706,7 @@ class RemoteStartupTest extends ApiTestHost {
                 press(corrected, "OK");
                 return null;
             });
+            retryDatabaseSetup();
             var database = window(DbConnectionEditDialog.class);
             fx(() -> {
                 assertTrue(database.getScene().getRoot().lookupAll(".button").stream()
