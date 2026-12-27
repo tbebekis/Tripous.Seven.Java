@@ -17,6 +17,7 @@ import java.security.KeyStore;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
@@ -28,8 +29,10 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.scheduling.config.FixedRateTask;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
+import tripous.CommandDef;
 import tripous.Json;
 import tripous.SysConfig;
+import tripous.data.DataRegistry;
 import tripous.data.DbConfig;
 import tripous.data.SqlStore;
 import tripous.samples.web.TokenResponse;
@@ -228,12 +231,66 @@ class ApiEndpointsTest {
         var deleted = operation(regular, "App.GetStringResources", Map.of(), true);
         assertFalse(((Map<?, ?>) deleted.get("StringResources")).containsKey("TestKey"));
     }
+    /** Returns descriptor names in wire order, including any duplicates. */
+    private static List<String> names(Object collection) {
+        return ((List<?>) collection).stream().map(item -> (String) ((Map<?, ?>) item).get("Name")).toList();
+    }
+    /** Checks every nested descriptor, including fields, filter values and detail tables. */
+    private static void checkExcluded(Object item, Set<String> excluded) {
+        if (item instanceof Map<?, ?> object) {
+            object.forEach((key, value) -> {
+                assertFalse(excluded.contains(key), "Excluded registry property " + key);
+                checkExcluded(value, excluded);
+            });
+        } else if (item instanceof List<?> list) {
+            list.forEach(value -> checkExcluded(value, excluded));
+        }
+    }
+    /** Checks role filtering and the shape consumed by a remote desktop session. */
+    private void desktopRegistry(String access, boolean administrative) throws Exception {
+        var response = operation(access, "App.GetDesktopRegistry", Map.of(), true);
+        var registry = (Map<?, ?>) response.get("Registry");
+        assertEquals(Set.of("Forms", "Modules", "Lookups", "Locators"), registry.keySet());
+        var expected = administrative
+                ? List.of("SysLog", "SysAppUsers", "SysLang", "SysNumberSeries", "ActivityType", "Customer", "Contact", "Activity")
+                : List.of("ActivityType", "Customer", "Contact", "Activity");
+        assertEquals(expected, names(registry.get("Forms")));
+        assertEquals(expected, names(registry.get("Modules")));
+        for (var item : (List<?>) registry.get("Forms")) {
+            var form = (Map<?, ?>) item;
+            String name = (String) form.get("Name");
+            assertEquals(name, form.get("Module"));
+            assertEquals(DataRegistry.modules().get(name).titleKey(), form.get("TitleKey"));
+            assertEquals("SysLog".equals(name), form.get("IsReadOnly"));
+            assertEquals(switch (name) {
+                case "SysLog", "SysAppUsers", "SysLang" -> "System";
+                case "SysNumberSeries", "ActivityType" -> "Setup";
+                default -> "CRM";
+            }, form.get("Group"));
+        }
+        assertEquals(administrative ? List.of("UserLevel", "AppUserCulture", "ResetPeriod", "ActivityType")
+                : List.of("ActivityType"), names(registry.get("Lookups")));
+        // The Contact locator first occurs in the Activity detail of Customer.
+        assertEquals(List.of("Contact", "Customer"), names(registry.get("Locators")));
+        checkExcluded(registry, Set.of("SqlText", "ConnectionName", "ClassName", "ProviderClassName",
+                "DesktopControlClassName", "WebViewName", "WebForm", "Source", "OrderBy", "EnumTypeName",
+                "Tag", "Expression", "DefaultValue", "Value", "Value2"));
+        assertTrue(DataRegistry.locators().get("Contact").source().contains(":CustomerId"));
+        var commands = names(response.get("Commands"));
+        assertEquals(administrative ? 10 : 7, commands.size());
+        assertTrue(commands.contains("ShowAppFolder"));
+        for (String name : List.of("LogSql", "ConnectionInfo", "StringResources"))
+            assertEquals(administrative, commands.contains(name));
+        var definitions = Json.deserialize(Json.serialize(response.get("Commands")), CommandDef[].class);
+        assertEquals(commands.size(), definitions.length);
+    }
     /** The next call sees an updated role, including the restriction on resetting God. */
     private void administrator(String access, SqlStore store) throws Exception {
         String table = DbConfig.sysAppUserTableName();
         String godId = store.stringResult("select Id from " + table + " where UserName = 'tester'", null);
         store.execSql("update " + table + " set UserLevelId = 4 where UserName = 'regular'");
         try {
+            desktopRegistry(access, true);
             operation(access, "App.ConnectionInfo", Map.of(), true);
             operation(access, "App.ResourceTranslations.Load", Map.of(), true);
             var profile = operation(access, "App.GetStringResources", Map.of(), true);
@@ -256,10 +313,13 @@ class ApiEndpointsTest {
         String regular = signIn("regular", password);
         String other = signIn("regular", password);
         operation(regular, "AppUser.Create", create, false);
+        desktopRegistry(god, true);
+        desktopRegistry(regular, false);
         diagnostics(god, regular);
         settings(god, regular);
         translations(god, regular);
         administrator(regular, store);
+        desktopRegistry(regular, false);
 
         String id = store.stringResult("select Id from " + DbConfig.sysAppUserTableName() + " where UserName = 'regular'", null);
         String replacement = " " + UUID.randomUUID() + " ";

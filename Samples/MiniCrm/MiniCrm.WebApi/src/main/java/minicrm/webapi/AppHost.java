@@ -62,6 +62,7 @@ public final class AppHost implements AutoCloseable {
         RemoteOperations.register(CreateUserOperation.class);
         RemoteOperations.register(LoadSettingsOperation.class);
         RemoteOperations.register(SaveSettingsOperation.class);
+        RemoteOperations.register(GetDesktopRegistryOperation.class);
         RemoteOperations.register(GetStringResourcesOperation.class);
         RemoteOperations.register(LoadResourceTranslationsOperation.class);
         RemoteOperations.register(SaveResourceTranslationOperation.class);

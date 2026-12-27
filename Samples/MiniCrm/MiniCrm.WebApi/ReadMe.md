@@ -76,6 +76,7 @@ Use these names in the `OperationName` property of requests to `POST /api/operat
 
 | Operation | Parameters and behavior |
 |---|---|
+| `App.GetDesktopRegistry` | Returns the desktop definitions and commands permitted for the current account. |
 | `App.ConnectionInfo` | Returns only `Name`, `Provider` and `CommandTimeout` for Admin and God. |
 | `App.ToggleLogSql` | Admin or God toggles server-wide SQL logging and receives `Enabled`. |
 | `AppUser.Create` | Admin or God supplies `UserName`, `FullName` and `Password`. |
@@ -89,6 +90,10 @@ Use these names in the `OperationName` property of requests to `POST /api/operat
 | `App.ResourceTranslations.Delete` | Supply `ResKey` to remove that key across all languages. |
 
 The three translation editor operations require Admin or God. Password writes and session revocations share a transaction.
+
+### Remote desktop registry
+
+Call `App.GetDesktopRegistry` with an empty `Params` object. The response has two separate properties. `Registry` contains `Forms`, `Modules`, `Lookups` and `Locators` for `DesktopSessionRegistry.loadJson()`. `Commands` contains desktop command definitions. The host checks access on every request and includes references from all levels of detail tables. The packet omits SQL, server class names and initial filter values. The Web API has no JavaFX dependency.
 
 ## Session cleanup
 
