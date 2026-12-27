@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeUnit;
 
 import javafx.application.Platform;
 import javafx.scene.input.Clipboard;
@@ -54,7 +55,24 @@ final class AppHostCommands {
     private static void showAppFolder() {
         try {
             var folder = Files.createDirectories(SysConfig.appFolderPath());
-            Desktop.getDesktop().open(folder.toFile());
+            if (System.getProperty("os.name").equalsIgnoreCase("Linux")) {
+                // AWT's native GTK launcher can block indefinitely inside a JavaFX application.
+                var opener = new ProcessBuilder("xdg-open", folder.toAbsolutePath().toString())
+                        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                        .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+                if (!opener.waitFor(15, TimeUnit.SECONDS)) {
+                    opener.destroy();
+                    throw new IOException("Folder opener timed out.");
+                }
+                if (opener.exitValue() != 0) {
+                    throw new IOException("xdg-open failed with exit code " + opener.exitValue());
+                }
+            } else {
+                Desktop.getDesktop().open(folder.toFile());
+            }
+        } catch (InterruptedException failure) {
+            Thread.currentThread().interrupt();
+            throw new TripousDesktopException(failure);
         } catch (IOException | UnsupportedOperationException failure) {
             throw new TripousDesktopException("Could not open " + SysConfig.appFolderPath(), failure);
         }
@@ -123,7 +141,7 @@ final class AppHostCommands {
         var export = commands.register("Export", "Export", "table_export.png", places, context -> transfer(false));
         var importCommand = commands.register("Import", "Import", "table_import.png", places, context -> importCredentials());
         var folder = commands.register("ShowAppFolder", "ShowAppFolder", "folder.png", places,
-                AppHostCommands::showAppFolder);
+                context -> CompletableFuture.runAsync(AppHostCommands::showAppFolder));
         var settings = commands.register("Application Settings", "Application Settings", "setting_tools.png", places,
                 context -> ConfigDialog.showApplicationSettings(AppHost.mainWindow()));
         var connection = commands.register("ConnectionInfo", "ConnectionInfo", "database_edit.png", places,

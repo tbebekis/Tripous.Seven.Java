@@ -236,6 +236,8 @@ public class DbConnectionEditDialogTest extends FxTest {
         var result = onFx(() -> DbConnectionEditDialog.showInfo("Sample", DbServerType.Oracle, 42, null).toCompletableFuture());
         ready();
         onFx(() -> {
+            assertTrue(dialog.getScene().getWidth() >= 560);
+            assertTrue(dialog.getScene().getHeight() >= 280);
             assertEquals("Sample", field("Name").getText());
             assertFalse(field("Name").isEditable());
             assertEquals("42", field("Cmd Timeout (secs)").getText());

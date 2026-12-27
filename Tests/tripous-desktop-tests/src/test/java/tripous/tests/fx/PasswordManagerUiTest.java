@@ -148,6 +148,10 @@ class PasswordManagerUiTest {
             var dialog = window(type);
             FxTest.onFx(() -> {
                 assertSame(AppHost.mainWindow(), dialog.getOwner());
+                if (type == DbConnectionEditDialog.class) {
+                    assertTrue(dialog.getScene().getWidth() >= 560, "Connection editor width");
+                    assertTrue(dialog.getScene().getHeight() >= 540, "Connection editor height");
+                }
                 dialog.close();
                 return null;
             });

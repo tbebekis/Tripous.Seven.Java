@@ -291,6 +291,11 @@ public class DbConnectionEditDialog extends DialogWindow {
         });
         content.setPadding(new Insets(16));
         setScene(new Scene(content));
+        // GTK fixes the initial size of a non-resizable window before windowInitialize runs.
+        addEventHandler(WindowEvent.WINDOW_SHOWING, event -> {
+            request = (Request) inputData();
+            content.setPrefSize(560, request.target() == null ? 280 : 540);
+        });
         addEventFilter(WindowEvent.WINDOW_CLOSE_REQUEST, event -> {
             if (busy) {
                 event.consume();
@@ -302,7 +307,6 @@ public class DbConnectionEditDialog extends DialogWindow {
     /** Limits an information request to the three public fields. */
     @Override
     protected CompletionStage<Void> windowInitialize() {
-        request = (Request) inputData();
         boolean info = request.target() == null;
         setTitle(Texts.L(info ? "Connection Info" : "Database Connection"));
         edtName.setText(request.name());
@@ -334,11 +338,6 @@ public class DbConnectionEditDialog extends DialogWindow {
             }
         }
         content.getChildren().setAll(tabs, lblMessage, buttons);
-        content.setPrefWidth(560);
-        if (!info) {
-            content.setPrefHeight(540);
-        }
-        sizeToScene();
         Ui.center(this);
         btnCancel.requestFocus();
         return CompletableFuture.completedStage(null);

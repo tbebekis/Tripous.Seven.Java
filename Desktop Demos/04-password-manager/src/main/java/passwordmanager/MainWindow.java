@@ -11,6 +11,7 @@ package passwordmanager;
 import java.io.IOException;
 import java.sql.SQLException;
 
+import javafx.application.Platform;
 import javafx.fxml.FXML;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Scene;
@@ -48,7 +49,8 @@ public class MainWindow extends Stage {
     //  ● Commands
     /** Displays the menu status only after successful command completion. */
     private void execute(String command, String status) {
-        DesktopExceptionHandler.observe(AppHost.executeAsync(command).thenRun(() -> lblStatus.setText(status)));
+        DesktopExceptionHandler.observe(AppHost.executeAsync(command)
+                .thenRunAsync(() -> lblStatus.setText(status), Platform::runLater));
     }
     /** Shares command implementations with the toolbar and sidebar. */
     private void initializeMenu() {

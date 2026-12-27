@@ -15,6 +15,8 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import tripous.CommandDef;
 import tripous.CommandPlace;
@@ -42,7 +44,24 @@ final class AppHostCommands {
     private static void showAppFolder() {
         try {
             var folder = Files.createDirectories(SysConfig.appFolderPath());
-            Desktop.getDesktop().open(folder.toFile());
+            if (System.getProperty("os.name").equalsIgnoreCase("Linux")) {
+                // AWT's native GTK launcher can block indefinitely inside a JavaFX application.
+                var opener = new ProcessBuilder("xdg-open", folder.toAbsolutePath().toString())
+                        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                        .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+                if (!opener.waitFor(15, TimeUnit.SECONDS)) {
+                    opener.destroy();
+                    throw new IOException("Folder opener timed out.");
+                }
+                if (opener.exitValue() != 0) {
+                    throw new IOException("xdg-open failed with exit code " + opener.exitValue());
+                }
+            } else {
+                Desktop.getDesktop().open(folder.toFile());
+            }
+        } catch (InterruptedException failure) {
+            Thread.currentThread().interrupt();
+            throw new TripousDesktopException(failure);
         } catch (IOException | UnsupportedOperationException failure) {
             throw new TripousDesktopException("Could not open " + SysConfig.appFolderPath(), failure);
         }
@@ -63,7 +82,7 @@ final class AppHostCommands {
                 context -> DataFormContext.showFormModal("Note", DataFormAction.List, null, AppHost.mainWindow())
                         .thenAccept(result -> {}));
         var folder = commands.register("ShowAppFolder", "ShowAppFolder", "folder.png", places,
-                AppHostCommands::showAppFolder);
+                context -> CompletableFuture.runAsync(AppHostCommands::showAppFolder));
         var toggle = commands.register("ToggleLog", "ToggleLog", "file_extension_log.png", places,
                 () -> AppHost.mainWindow().toggleLog());
         var clear = commands.register("ClearLog", "ClearLog", "draw_eraser.png", places, LogBox::clear);
