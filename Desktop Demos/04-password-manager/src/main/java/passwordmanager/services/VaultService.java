@@ -18,7 +18,6 @@ import java.util.Base64;
 import java.util.HashMap;
 
 import javax.crypto.Cipher;
-import javax.crypto.Mac;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -39,6 +38,7 @@ public final class VaultService {
     private static final String salt = "PasswordManager.MasterSalt";
     private static final String hash = "PasswordManager.MasterHash";
     private static final String rounds = "PasswordManager.KdfIterations";
+    private static final byte[] exportPurpose = "PasswordManager.Export.v1".getBytes(UTF_8);
     private static final String prefix = "v1:";
     private static final SecureRandom random = new SecureRandom();
     private static byte[] key;
@@ -202,7 +202,15 @@ public final class VaultService {
 
     //  ● Credential fields
     /** Treats every nonempty input as plaintext, including literal v1: prefixes. */
-    public static synchronized String encrypt(String text) {
+    public static String encrypt(String text) {
+        return encrypt(text, null);
+    }
+    /** Binds a complete snapshot to its intended use. */
+    static String encryptExport(String text) {
+        return encrypt(text, exportPurpose);
+    }
+    /** Writes nonce, tag and ciphertext in the demo format. */
+    private static synchronized String encrypt(String text, byte[] purpose) {
         requireKey();
         if (text == null || text.isEmpty()) {
             return "";
@@ -213,6 +221,9 @@ public final class VaultService {
         try {
             var cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
+            if (purpose != null) {
+                cipher.updateAAD(purpose);
+            }
             byte[] encrypted = cipher.doFinal(input);
             int length = encrypted.length - 16;
             byte[] payload = ByteBuffer.allocate(12 + encrypted.length).put(nonce)
@@ -225,13 +236,21 @@ public final class VaultService {
         }
     }
     /** Authenticates the nonce, tag and ciphertext layout used by the demo. */
-    public static synchronized String decrypt(String text) {
+    public static String decrypt(String text) {
+        return decrypt(text, null);
+    }
+    /** Rejects field ciphertext presented as a complete vault export. */
+    static String decryptExport(String text) {
+        return decrypt(text, exportPurpose);
+    }
+    /** Verifies the purpose and tag before exposing any plaintext. */
+    private static synchronized String decrypt(String text, byte[] purpose) {
         requireKey();
-        if (text == null || text.isEmpty()) {
+        if (purpose == null && (text == null || text.isEmpty())) {
             return "";
         }
         try {
-            if (!text.startsWith(prefix)) {
+            if (text == null || !text.startsWith(prefix)) {
                 throw new IllegalArgumentException();
             }
             byte[] payload = Base64.getDecoder().decode(text.substring(prefix.length()));
@@ -242,6 +261,9 @@ public final class VaultService {
             cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, payload, 0, 12));
             byte[] input = ByteBuffer.allocate(payload.length - 12).put(payload, 28, payload.length - 28)
                     .put(payload, 12, 16).array();
+            if (purpose != null) {
+                cipher.updateAAD(purpose);
+            }
             byte[] plain = cipher.doFinal(input);
             try {
                 return new String(plain, UTF_8);
@@ -249,24 +271,7 @@ public final class VaultService {
                 Arrays.fill(plain, (byte) 0);
             }
         } catch (GeneralSecurityException | IllegalArgumentException ex) {
-            throw new TripousBusinessException("The credential could not be authenticated.");
-        }
-    }
-    /** Authenticates the complete transfer, including categories and empty exports. */
-    static synchronized byte[] authenticate(String data) {
-        requireKey();
-        try {
-            var mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(key, "HmacSHA256"));
-            byte[] exportKey = mac.doFinal("PasswordManager.Export.v1".getBytes(UTF_8));
-            try {
-                mac.init(new SecretKeySpec(exportKey, "HmacSHA256"));
-                return mac.doFinal(data.getBytes(UTF_8));
-            } finally {
-                Arrays.fill(exportKey, (byte) 0);
-            }
-        } catch (GeneralSecurityException ex) {
-            throw new IllegalStateException(ex);
+            throw new TripousBusinessException("The vault data could not be authenticated.");
         }
     }
     /** Generates a twenty-character password. */

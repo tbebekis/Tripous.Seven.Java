@@ -17,6 +17,7 @@ import org.junit.jupiter.api.io.TempDir;
 import passwordmanager.data.Registry;
 import passwordmanager.services.CredentialTransferService;
 import passwordmanager.services.VaultService;
+import tripous.Json;
 import tripous.SysConfig;
 import tripous.data.Config;
 import tripous.data.DataColumn;
@@ -137,9 +138,14 @@ class PasswordManagerDemoTest {
             String original = Files.readString(path);
             assertFalse(original.contains(password));
             assertFalse(original.contains(notes));
+            assertFalse(original.contains("Example"));
+            assertFalse(original.contains("Personal"));
+            String payload = Json.deserialize(original, String.class);
+            assertThrows(TripousBusinessException.class, () -> VaultService.decrypt(payload));
+            String modified = original.substring(0, 30) + (original.charAt(30) == 'A' ? 'B' : 'A') + original.substring(31);
             store.execSql("update Credential set Title='Keep'");
-            for (String invalid : new String[]{"null", "{}", original.replace("Example", "Changed"),
-                    original.replace("Personal", "Altered")}) {
+            for (String invalid : new String[]{"null", "{}", modified,
+                    Json.serialize(VaultService.encrypt("{\"Categories\":[],\"Credentials\":[]}"))}) {
                 Files.writeString(path, invalid);
                 assertThrows(RuntimeException.class, () -> CredentialTransferService.importCredentials(store));
                 assertEquals("Keep", store.selectResult("select Title from Credential"));

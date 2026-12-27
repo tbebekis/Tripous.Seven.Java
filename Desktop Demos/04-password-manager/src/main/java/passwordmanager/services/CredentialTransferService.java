@@ -12,12 +12,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.HashSet;
+import java.util.Objects;
 
 import tripous.Json;
 import tripous.JsonOptions;
@@ -47,10 +46,10 @@ public final class CredentialTransferService {
         item.setId((String) row.get("Id"));
         item.setCategoryId(((Number) row.get("CategoryId")).intValue());
         item.setTitle((String) row.get("Title"));
-        item.setUserName((String) row.get("UserName"));
-        item.setUrl((String) row.get("Url"));
-        item.setPassword((String) row.get("Password"));
-        item.setNotes((String) row.get("Notes"));
+        item.setUserName(Objects.toString(row.get("UserName"), ""));
+        item.setUrl(Objects.toString(row.get("Url"), ""));
+        item.setPassword(Objects.toString(row.get("Password"), ""));
+        item.setNotes(Objects.toString(row.get("Notes"), ""));
         item.setCreatedAt((LocalDateTime) row.get("CreatedAt"));
         item.setUpdatedAt((LocalDateTime) row.get("UpdatedAt"));
         return item;
@@ -77,16 +76,22 @@ public final class CredentialTransferService {
     //  ● Validation
     /** Prevents a damaged stored field from being included in an authenticated export. */
     private static void validate(CredentialTransferFile file) {
+        if (file == null || file.categories() == null || file.credentials() == null) {
+            throw new TripousBusinessException("Incomplete vault export.");
+        }
         var categories = new HashSet<Integer>();
+        var names = new HashSet<String>();
         for (var category : file.categories()) {
-            if (category == null || category.name() == null || !categories.add(category.id())) {
+            if (category == null || category.name() == null || category.name().isBlank()
+                    || !categories.add(category.id()) || !names.add(category.name())) {
                 throw new TripousBusinessException("Invalid category in the vault export.");
             }
         }
         var ids = new HashSet<String>();
         for (var item : file.credentials()) {
-            if (item == null || item.id() == null || !ids.add(item.id()) || !categories.contains(item.categoryId())
-                    || item.title() == null || item.createdAt() == null || item.updatedAt() == null) {
+            if (item == null || item.id() == null || item.id().isBlank() || !ids.add(item.id())
+                    || !categories.contains(item.categoryId()) || item.password() == null || item.notes() == null
+                    || item.title() == null || item.title().isBlank() || item.createdAt() == null || item.updatedAt() == null) {
                 throw new TripousBusinessException("Invalid credential in the vault export.");
             }
             VaultService.decrypt(item.password());
@@ -95,15 +100,8 @@ public final class CredentialTransferService {
     }
     /** Checks the full authenticated snapshot before issuing any DELETE statement. */
     private static CredentialTransferFile verifiedFile(String text) {
-        var file = Json.deserialize(text, CredentialTransferFile.class, options);
-        if (file == null || file.categories() == null || file.credentials() == null || file.authentication() == null) {
-            throw new TripousBusinessException("Incomplete vault export.");
-        }
-        String tag = file.authentication();
-        file.setAuthentication(null);
-        if (!MessageDigest.isEqual(Base64.getDecoder().decode(tag), VaultService.authenticate(Json.serialize(file, options)))) {
-            throw new TripousBusinessException("The export was changed or belongs to a different vault.");
-        }
+        String payload = Json.deserialize(text, String.class, options);
+        var file = Json.deserialize(VaultService.decryptExport(payload), CredentialTransferFile.class, options);
         validate(file);
         return file;
     }
@@ -120,6 +118,7 @@ public final class CredentialTransferService {
     }
     /** Reads both tables in one snapshot and publishes only the completed file. */
     public static Path export(SqlStore store) throws SQLException, IOException {
+        String payload;
         var file = new CredentialTransferFile();
         file.setCategories(new ArrayList<>());
         file.setCredentials(new ArrayList<>());
@@ -132,14 +131,14 @@ public final class CredentialTransferService {
                 file.credentials().add(createCredentialRow(row));
             }
             validate(file);
-            file.setAuthentication(Base64.getEncoder().encodeToString(VaultService.authenticate(Json.serialize(file, options))));
+            payload = VaultService.encryptExport(Json.serialize(file, options));
             tx.commit();
         }
         Path path = getExportFilePath();
         Files.createDirectories(path.getParent());
         Path temporary = Files.createTempFile(path.getParent(), "vault-", ".tmp");
         try {
-            Files.writeString(temporary, Json.serialize(file, options));
+            Files.writeString(temporary, Json.serialize(payload, options));
             return Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally {
             Files.deleteIfExists(temporary);

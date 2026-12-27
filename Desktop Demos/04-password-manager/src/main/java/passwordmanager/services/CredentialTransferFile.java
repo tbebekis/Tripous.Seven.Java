@@ -14,7 +14,6 @@ import java.util.List;
 public class CredentialTransferFile {
     private List<CredentialTransferCategoryRow> categories;
     private List<CredentialTransferRow> credentials;
-    private String authentication;
 
     //  ● Properties
     /** Returns the categories value. */
@@ -32,13 +31,5 @@ public class CredentialTransferFile {
     /** Sets the credentials value. */
     public void setCredentials(List<CredentialTransferRow> value) {
         credentials = value;
-    }
-    /** Returns the authentication value. */
-    public String authentication() {
-        return authentication;
-    }
-    /** Sets the authentication value. */
-    public void setAuthentication(String value) {
-        authentication = value;
     }
 }
