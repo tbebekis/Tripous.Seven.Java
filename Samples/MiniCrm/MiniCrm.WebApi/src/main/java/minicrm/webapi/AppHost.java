@@ -26,6 +26,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.env.Environment;
+import org.springframework.scheduling.annotation.EnableScheduling;
 import tripous.StartupInfo;
 import tripous.StartupStep;
 import tripous.SysConfig;
@@ -40,9 +41,10 @@ import tripous.samples.web.DataProtectionProvider;
 import tripous.samples.web.WebApiSetup;
 
 /** Configures the Mini CRM HTTPS host and owns its Tripous log listener. */
+@EnableScheduling
 @SpringBootApplication(proxyBeanMethods = false)
 public final class AppHost implements AutoCloseable {
-    private static final String NAME = "MiniCrm.WebApi";
+    static final String NAME = "MiniCrm.WebApi";
     private final FileLogListener listener;
 
     //  ● Construction

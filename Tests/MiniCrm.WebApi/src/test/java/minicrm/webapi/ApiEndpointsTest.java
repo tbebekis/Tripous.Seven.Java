@@ -26,6 +26,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.SpringApplication;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
+import org.springframework.scheduling.config.FixedRateTask;
+import org.springframework.scheduling.config.ScheduledTaskHolder;
 import tripous.Json;
 import tripous.SysConfig;
 import tripous.data.Db;
@@ -178,7 +180,20 @@ class ApiEndpointsTest {
             String password = UUID.randomUUID().toString();
             var tokens = install(password);
             login(password);
-            operations(tokens.accessToken(), server.getBean(AppDb.class));
+            var database = server.getBean(AppDb.class);
+            var tasks = server.getBean(ScheduledTaskHolder.class).getScheduledTasks();
+            assertEquals(1, tasks.size());
+            var scheduled = tasks.iterator().next();
+            var task = assertInstanceOf(FixedRateTask.class, scheduled.getTask());
+            assertEquals(Duration.ofHours(1), task.getInitialDelayDuration());
+            assertEquals(Duration.ofHours(1), task.getIntervalDuration());
+            assertNotNull(scheduled.nextExecution());
+            var store = new SqlStore(database.getReadyConnection());
+            String count = "select count(*) from AppUserSession";
+            assertEquals(2, store.integerResult(count, -1));
+            task.getRunnable().run();
+            assertEquals(1, store.integerResult(count, -1));
+            operations(tokens.accessToken(), database);
         } finally {
             SysConfig.setAppFolderPath(null);
         }

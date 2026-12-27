@@ -32,6 +32,7 @@ import tripous.data.DbConfig;
 import tripous.data.DbSchemas;
 import tripous.data.DbServerType;
 import tripous.data.Schemas;
+import tripous.data.SqlStore;
 import tripous.samples.web.WebApiSetup;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -165,6 +166,41 @@ class AppDbTest {
         assertEquals(StartupStep.RequiresLogin, state.step());
         assertTrue(state.supportedCultures().length > 0);
         assertEquals(StartupStep.Ready, AppHost.getStartupInfo(db.getAccounts(), new UserContext(user)).step());
+    }
+    /** A failed second batch preserves the first commit and leaves active sessions untouched. */
+    @Test
+    void sessionCleanup() throws Exception {
+        var db = new AppDb(new MockEnvironment());
+        db.initialize();
+        var worker = new SessionCleanupWorker(db);
+        worker.cleanUp();
+        assertNull(db.getReadyConnection());
+        db.createDatabase(DbServerType.Sqlite, "Data Source=" + folder.resolve("cleanup.db3"));
+        db.createFirstAccount("tester", "Test Account", UUID.randomUUID().toString());
+        var store = new SqlStore(db.getReadyConnection());
+        store.execSql("""
+                with recursive sequence(n) as (select 1 union all select n + 1 from sequence where n < 206)
+                insert into AppUserSession (Id, AppUserId, CreatedAt, ExpiresAt, RevokedAt, RefreshTokenVersion)
+                select printf('session-%%03d', n), U.Id, '2020-01-01 00:00:00',
+                       case when n <= 120 then '2021-01-01 00:00:00' else '2099-01-01 00:00:00' end,
+                       case when n between 121 and 205 then '2022-01-01 00:00:00' end, 1
+                from sequence cross join %s U
+                """.formatted(DbConfig.sysAppUserTableName()));
+        store.execSql("""
+                create trigger failSecondBatch before delete on AppUserSession
+                when old.Id = 'session-101' begin select raise(abort, 'stop cleanup'); end
+                """);
+        worker.cleanUp();
+        String count = "select count(*) from AppUserSession";
+        assertEquals(106, store.integerResult(count, -1));
+        store.execSql("drop trigger failSecondBatch");
+        worker.cleanUp();
+        assertEquals(1, store.integerResult(count, -1));
+        assertEquals("session-206", store.stringResult("select Id from AppUserSession", null));
+        store.execSql("update AppUserSession set RevokedAt = CreatedAt");
+        worker.stop();
+        worker.cleanUp();
+        assertEquals(1, store.integerResult(count, -1));
     }
     /** Valid unattended credentials allow automatic database creation in either profile. */
     @ParameterizedTest

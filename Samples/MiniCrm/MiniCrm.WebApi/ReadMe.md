@@ -70,6 +70,10 @@ Both setup POST routes return 403 for ineligible clients. A token response conta
 
 The operations route uses the authenticated account from the database. When SQL logging is enabled, Admin and God can request statement text by setting `IncludeSqlLog` to the JSON boolean `true` in `Params`. The response can include up to 64,000 characters in `SqlStatements` for that operation.
 
+## Session cleanup
+
+The first cleanup runs one hour after scheduling and repeats hourly. If the database is not ready, the worker skips that run. It removes expired or revoked sessions in batches of up to 100 using one UTC cutoff per run. A failed batch leaves earlier commits intact. The worker logs the failure under `SessionCleanup` and retries at the next interval. Shutdown stops the loop between batches.
+
 ## Verification
 
 With the development server running, use either check from the repository root.
