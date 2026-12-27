@@ -54,6 +54,8 @@
                 <version>3.5.4</version>
                 <configuration>
                     <argLine>--enable-native-access=ALL-UNNAMED</argLine>
+                    <!-- The embedded HTTPS host owns process-wide registries and logging. -->
+                    <reuseForks>false</reuseForks>
                 </configuration>
             </plugin>
             <plugin>

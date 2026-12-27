@@ -51,7 +51,24 @@ Open the HTTPS root to check the current step.
 
 For unattended setup, supply the connection and all three bootstrap settings through a secret store. The trimmed user name and full name must be nonempty and at most 64 and 96 characters respectively. The password must contain a non-whitespace character. Remove the bootstrap values after installation. Missing or partial settings leave the host running. Database preparation errors still stop startup.
 
-The Java host currently exposes the status page and GET /api/startup. Interactive client screens, setup POST routes and authentication are later steps. Until those are implemented, use unattended provisioning or an already prepared database to reach Ready.
+## API routes
+
+Send JSON bodies as UTF-8 with `Content-Type: application/json`. Supply access credentials in the `Authorization: Bearer <access-token>` header.
+
+| Method | Path | Request and result |
+|---|---|---|
+| GET | `/api/startup` | Returns the next startup step. Anonymous requests are allowed. An invalid authorization header returns 401. |
+| POST | `/api/startup/database` | Send `ServerType` and `ConnectionString`, or an empty object to confirm a configured connection. Returns 204. |
+| POST | `/api/startup/first-account` | Send `UserName`, `FullName` and `Password`. Returns the initial tokens or 409 if the first account cannot be created. |
+| GET | `/api/login/cultures` | Returns the enabled culture codes in login order. |
+| POST | `/api/login` | Send `UserName`, `Password` and optional `CultureCode`. Returns tokens, 400 for an unsupported culture or 401 for rejected credentials. |
+| POST | `/api/refresh` | Send `RefreshToken` once and replace both tokens. Replay revokes the session. |
+| POST | `/api/logout` | Supply the access token to revoke the session. Returns 204. |
+| POST | `/api/operations` | Supply the access token and a remote request with a GUID `Id`, `OperationName`, `ClientType` and `Params`. Check `IsSuccess` even on HTTP 200. |
+
+Both setup POST routes return 403 for ineligible clients. A token response contains `AccessToken`, `RefreshToken` and `ExpiresIn` in seconds. See [API sessions](../../ReadMe.md#api-sessions).
+
+The operations route uses the authenticated account from the database. When SQL logging is enabled, Admin and God can request statement text by setting `IncludeSqlLog` to the JSON boolean `true` in `Params`. The response can include up to 64,000 characters in `SqlStatements` for that operation.
 
 ## Verification
 
@@ -62,7 +79,7 @@ java Tests/MiniCrm.WebApi/HttpsTest.java
 curl --cacert "$HOME/.config/tripous/minicrm-java-tls/localhost.pem" -i https://localhost:8443/health/ready
 ```
 
-The Java check opens the home page and verifies the readiness response with the client truststore. GET /health/ready returns 204 when the HTTPS host is up. It does not check database readiness. The home page reports Ready once the database has accounts. Until the database and first account are prepared, requests under /api outside the /api/startup subtree receive HTTP 503. Responses use Cache-Control no-store. Authentication and operation endpoints are outside this initial host.
+The Java check opens the home page and verifies the readiness response with the client truststore. GET /health/ready returns 204 when the HTTPS host is up. It does not check database readiness. The home page reports Ready once the database has accounts. Until the database and first account are prepared, requests under /api outside the /api/startup subtree receive HTTP 503. Responses use Cache-Control no-store. The Maven test `ApiEndpointsTest` exercises all eight routes over loopback HTTPS using a temporary certificate and SQLite database.
 
 ## Production
 
