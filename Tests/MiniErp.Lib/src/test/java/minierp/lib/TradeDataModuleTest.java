@@ -1286,4 +1286,108 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
             amount(order.getTable("TradeLine").rows().getFirst(), "ExecutedQuantity", "5");
         }
     }
+
+    //  ● Invoice settlements
+    /** Verifies the payment header and its single allocation before saving. */
+    private void checkSettlementDraft(TradeDataModule invoice, PaymentDataModule payment, String expected) throws SQLException {
+        assertEquals(DataMode.Insert, payment.state());
+        var source = invoice.currentRow();
+        var row = payment.currentRow();
+        String partner = invoice.tradeType() == TradeType.Sales.value() ? "Customer" : "Supplier";
+        assertEquals(source.get("PersonId"), row.get("PersonId"));
+        assertEquals(source.get(partner + "__Code"), row.get("Person__Code"));
+        assertEquals(source.get(partner + "__Name"), row.get("Person__Name"));
+        assertEquals(source.get("Code"), row.get("ExternalRef"));
+        assertEquals(source.get("CurrencyId"), row.get("CurrencyId"));
+        assertEquals(source.get("ExchangeRate"), row.get("ExchangeRate"));
+        assertEquals(store().stringResult("select Id from CompanyBankAccount where Code='MAIN-EUR'"),
+                row.get("CompanyBankAccountId"));
+        amount(row, "Amount", expected);
+        amount(row, "SettledAmount", expected);
+        amount(row, "UnappliedAmount", "0");
+        var tblSettlements = payment.getTable("PaymentSettlement");
+        assertEquals(1, tblSettlements.rowCount());
+        var line = tblSettlements.rows().getFirst();
+        assertEquals(source.get("Code"), line.get("FinanceMovement__DocumentCode"));
+        assertEquals(store().selectResult("select Id from FinanceMovement where SourceTable='Trade' and SourceId=:Id",
+                null, new SqlParams().add("Id", invoice.id())), line.get("FinanceMovementId"));
+        amount(line, "Amount", expected);
+    }
+    /** Only posted payments consume the balance and reversing a payment makes its allocation available again. */
+    @Test
+    void invoiceSettlements() throws SQLException {
+        for (String family : List.of("Sales", "Purchase")) {
+            String name = family.equals("Sales") ? "CustomerReceipt" : "SupplierPayment";
+            try (var invoice = open(family + "Invoice")) {
+                var id = savedLine(invoice);
+                assertFalse(invoice.hasOpenInvoiceAmount());
+                assertThrows(IllegalStateException.class, () -> invoice.createInvoicePayment(name));
+                invoice.post();
+                assertTrue(invoice.edit(id));
+                assertTrue(invoice.hasOpenInvoiceAmount());
+                try (var first = invoice.createInvoicePayment(name); var stale = invoice.createInvoicePayment(name)) {
+                    checkSettlementDraft(invoice, first, "1926.96");
+                    first.getTable("PaymentSettlement").rows().getFirst().set("Amount", new BigDecimal("1000"));
+                    first.commit(true);
+                    stale.commit(true);
+                    first.post();
+                    assertTrue(assertThrows(IllegalStateException.class, stale::post).getMessage().contains("open amount"));
+                }
+                assertTrue(invoice.hasOpenInvoiceAmount());
+                try (var last = invoice.createInvoicePayment(name)) {
+                    checkSettlementDraft(invoice, last, "926.96");
+                    var paymentId = last.commit(true);
+                    last.post();
+                    assertFalse(invoice.hasOpenInvoiceAmount());
+                    assertThrows(IllegalStateException.class, () -> invoice.createInvoicePayment(name));
+                    assertTrue(last.edit(paymentId));
+                    try (var reversal = last.createCancellation()) {
+                        reversal.commit(true);
+                        reversal.post();
+                    }
+                }
+                assertTrue(invoice.hasOpenInvoiceAmount());
+                try (var reopened = invoice.createInvoicePayment(name)) {
+                    checkSettlementDraft(invoice, reopened, "926.96");
+                }
+            }
+        }
+    }
+    /** A locally unchanged invoice may have been cancelled since it was opened. */
+    @Test
+    void staleInvoiceSettlement() throws SQLException {
+        try (var invoice = open("SalesInvoice")) {
+            var id = savedLine(invoice);
+            invoice.post();
+            assertTrue(invoice.edit(id));
+            invoice.currentRow().set("ExternalRef", "Unsaved change");
+            assertFalse(invoice.hasOpenInvoiceAmount());
+            assertThrows(IllegalStateException.class, () -> invoice.createInvoicePayment("CustomerReceipt"));
+            invoice.cancel();
+            assertTrue(invoice.edit(id));
+            assertTrue(invoice.hasOpenInvoiceAmount());
+            store().execSql("update Trade set IsCancelled=1 where Id=:Id", new SqlParams().add("Id", id));
+            assertFalse(invoice.hasOpenInvoiceAmount());
+            assertThrows(IllegalStateException.class, () -> invoice.createInvoicePayment("CustomerReceipt"));
+        }
+    }
+    /** A default euro bank account cannot be used for a dollar invoice. */
+    @Test
+    void invoiceCurrencyWithoutBank() throws SQLException {
+        try (var invoice = open("PurchaseInvoice")) {
+            var id = savedLine(invoice);
+            var usd = store().stringResult("select Id from Currency where Code='USD'");
+            invoice.currentRow().set("CurrencyId", usd);
+            invoice.currentRow().set("ExchangeRate", new BigDecimal("1.25"));
+            invoice.commit(true);
+            invoice.post();
+            assertTrue(invoice.edit(id));
+            try (var payment = invoice.createInvoicePayment("SupplierPayment")) {
+                assertTrue(payment.currentRow().isNull("CompanyBankAccountId"));
+                assertEquals(usd, payment.currentRow().get("CurrencyId"));
+                amount(payment.currentRow(), "ExchangeRate", "1.25");
+                assertEquals(0, store().integerResult("select count(*) from Payment", -1));
+            }
+        }
+    }
 }

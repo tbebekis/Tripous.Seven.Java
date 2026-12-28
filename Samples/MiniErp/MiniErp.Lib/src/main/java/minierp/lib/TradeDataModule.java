@@ -853,6 +853,22 @@ public abstract class TradeDataModule extends DocumentDataModule {
         }
     }
 
+    //  ● Invoice movements
+    /** Requires a clean, posted invoice before querying the stored movement. */
+    private boolean canSettleInvoice() {
+        return status() == TradeStatus.Posted && !hasChanges() && !Sys.toBoolean(currentRow().get("IsCancelled"));
+    }
+    /** Rechecks the invoice and its partner movement against the current database state. */
+    private DataRow getFinanceMovement() throws SQLException {
+        return store().selectResults("""
+                select M.* from FinanceMovement M join Trade T on T.Id=M.SourceId
+                where M.SourceTable='Trade' and T.Id=:Id and T.TradeStatusId=:Status
+                  and (T.IsCancelled is null or T.IsCancelled=0)
+                  and M.PersonId=:PersonId and M.TradeTypeId=:TradeType and M.CancellationMovementId is null
+                """, new SqlParams().add("Id", id()).add("Status", TradeStatus.Posted.value())
+                .add("PersonId", currentRow().get("PersonId")).add("TradeType", tradeType()));
+    }
+
     //  ● Construction
     /** Creates the base of a commercial document module. */
     protected TradeDataModule() {
@@ -969,6 +985,52 @@ public abstract class TradeDataModule extends DocumentDataModule {
                     update Trade set TradeStatusId=:Status, ModifiedAt=:Now, ModifiedBy=:User where Id=:Id
                     """, params.add("Status", TradeStatus.Completed.value()).add("Now", LocalDateTime.now(ZoneOffset.UTC))
                     .add("User", currentUserId()));
+        }
+    }
+
+    //  ● Invoice settlements
+    /** Reports whether a posted invoice still has an amount available for settlement. */
+    protected final boolean hasOpenInvoiceAmount() throws SQLException {
+        var movement = canSettleInvoice() ? getFinanceMovement() : null;
+        return movement != null && PaymentDataModule.getOpenAmount(store(), movement).signum() > 0;
+    }
+    /** Creates an unsaved receipt or supplier payment for the outstanding amount, owned by the caller. */
+    protected final PaymentDataModule createInvoicePayment(String moduleName) throws SQLException {
+        var movement = canSettleInvoice() ? getFinanceMovement() : null;
+        var openAmount = movement == null ? BigDecimal.ZERO : PaymentDataModule.getOpenAmount(store(), movement);
+        if (openAmount.signum() <= 0) {
+            throw new IllegalStateException("The posted invoice has no open amount to settle.");
+        }
+        var payment = (PaymentDataModule) DataRegistry.modules().get(moduleName).create(userContext());
+        try {
+            payment.insert();
+            var invoice = currentRow();
+            var row = payment.currentRow();
+            String partner = tradeType() == TradeType.Purchases.value() ? "Supplier" : "Customer";
+            row.set("PersonId", invoice.get("PersonId"));
+            row.set("Person__Code", invoice.get(partner + "__Code"));
+            row.set("Person__Name", invoice.get(partner + "__Name"));
+            String currency = (String) invoice.get("CurrencyId");
+            row.set("CurrencyId", currency);
+            var bank = payment.findDefaultBankAccount(currency);
+            row.set("CompanyBankAccountId", bank == null ? null : bank.get("Id"));
+            row.set("ExchangeRate", invoice.get("ExchangeRate"));
+            row.set("ExternalRef", invoice.get("Code"));
+            row.set("Amount", openAmount);
+            var tblSettlements = payment.getTable("PaymentSettlement");
+            var settlement = tblSettlements.newRow();
+            settlement.set("FinanceMovementId", movement.get("Id"));
+            settlement.set("FinanceMovement__DocumentCode", movement.get("DocumentCode"));
+            settlement.set("Amount", openAmount);
+            tblSettlements.addRow(settlement);
+            return payment;
+        } catch (SQLException | RuntimeException | Error error) {
+            try {
+                payment.close();
+            } catch (RuntimeException cleanup) {
+                error.addSuppressed(cleanup);
+            }
+            throw error;
         }
     }
 
