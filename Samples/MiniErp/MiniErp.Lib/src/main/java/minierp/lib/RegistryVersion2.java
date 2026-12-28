@@ -35,6 +35,7 @@ public class RegistryVersion2 extends RegistryVersion {
     @Override
     public void registerModules() {
         RegistryAccount.registerAccount();
+        RegistryAsset.registerAsset();
         RegistryFinanceInquiries.registerFinanceBalance();
         RegistryFinanceInquiries.registerFinanceMovement();
         RegistryStockInquiries.registerStockBalance();
