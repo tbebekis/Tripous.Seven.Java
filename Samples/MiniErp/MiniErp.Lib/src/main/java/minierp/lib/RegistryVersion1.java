@@ -15,6 +15,18 @@ public class RegistryVersion1 extends RegistryVersion {
     public RegistryVersion1() {
     }
 
+    //  ● Registration
+    /** Registers the number series providers for version 1. */
+    @Override
+    public void registerCodeProviders() {
+        RegistryCodeProviders.registerVersion1();
+    }
+    /** Registers the lookup definitions for version 1. */
+    @Override
+    public void registerLookups() {
+        RegistryLookups.registerVersion1();
+    }
+
     //  ● Version
     /** Returns the descriptor version number. */
     @Override
