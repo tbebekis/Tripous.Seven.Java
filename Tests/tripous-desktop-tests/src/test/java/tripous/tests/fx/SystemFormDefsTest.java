@@ -65,8 +65,7 @@ class SystemFormDefsTest extends FxTest {
         assertEquals(group, form.group());
         assertEquals(readOnly, form.isReadOnly());
         assertEquals("CustomModule", form.module());
-        // FormDef pluralizes the supplied title key in both desktop implementations.
-        assertEquals("Custom titles", form.titleKey());
+        assertEquals("Custom title", form.titleKey());
         assertEquals(UserLevel.Service, form.securityLevel());
         assertEquals(type.getName(), form.className());
         assertEquals(type, onFx(() -> DesktopRegistry.createDataForm(name).getClass()));

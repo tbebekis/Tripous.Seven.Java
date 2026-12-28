@@ -11,7 +11,9 @@ package tripous.tests.fx;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import tripous.AppUser;
+import tripous.ILocalizer;
 import tripous.Json;
+import tripous.Texts;
 import tripous.UserLevel;
 import tripous.desktop.fx.DesktopRegistry;
 import tripous.desktop.fx.FormDef;
@@ -74,6 +76,57 @@ class DesktopRegistryTest {
         assertFalse(copy.isReadOnly());
         assertEquals(UserLevel.None, copy.securityLevel());
     }
+    /** Preserves explicit keys and restores name-based generation when the key is cleared. */
+    @Test
+    void explicitTitles() {
+        var form = new FormDef();
+        form.setName("SalesOrder");
+        for (String key : List.of("People", "Salespeople", "Units of Measure", "ToDo", "  SalesOrder  ")) {
+            form.setTitleKey(key);
+            assertEquals(key, form.titleKey());
+            assertEquals(key, form.clone().titleKey());
+            assertEquals(key, form.createShowCommand().titleKey());
+            form = Json.deserialize(Json.serialize(form), FormDef.class);
+            assertEquals(key, form.titleKey());
+        }
+        for (String key : new String[] {null, "", "  ", "\t\u00A0"}) {
+            form.setTitleKey(key);
+            assertTrue(form.isTitleKeyEmpty());
+            assertEquals("Sales Orders", form.titleKey());
+            assertEquals("Sales Orders", Json.deserialize(Json.serialize(form), FormDef.class).titleKey());
+        }
+    }
+    /** Looks up the original key on both the form and its show command after a JSON transfer. */
+    @Test
+    void localizedTitle() {
+        var previous = Texts.current();
+        try {
+            Texts.setCurrent(new ILocalizer() {
+                /** Looks up an untranslated key. */
+                @Override
+                public String getText(String key) {
+                    return getText(key, key);
+                }
+                /** Translates only the exact application key. */
+                @Override
+                public String getText(String key, String fallback) {
+                    return "ToDo".equals(key) ? "Tasks" : fallback;
+                }
+                /** Uses the same test dictionary for all languages. */
+                @Override
+                public String getText(String languageId, String key, String fallback) {
+                    return getText(key, fallback);
+                }
+            });
+            var form = DesktopRegistry.addForm("Orders", "ToDo");
+            var copy = Json.deserialize(Json.serialize(form), FormDef.class);
+            assertEquals("ToDo", copy.titleKey());
+            assertEquals("Tasks", copy.title());
+            assertEquals("Tasks", copy.createShowCommand().title());
+        } finally {
+            Texts.setCurrent(previous);
+        }
+    }
     /** Group changes must never be reported as module changes. */
     @Test
     void notifications() {
@@ -108,7 +161,7 @@ class DesktopRegistryTest {
     @Test
     void matchesCSharp() throws IOException {
         String text = fixture("form-def");
-        var form = DesktopRegistry.addForm("OrderCategory", "SalesOrder", "Sales", "example.Sales",
+        var form = DesktopRegistry.addForm("OrderCategory", "Sales Orders", "Sales", "example.Sales",
                 "Orders", "example.Page", true, UserLevel.Admin);
         form.setReferenceMenuClassName("example.Menu");
         form.factBoxes().findOrAdd("Summary").setProviderClassName("example.Provider");
@@ -144,7 +197,7 @@ class DesktopRegistryTest {
         assertThrows(IllegalArgumentException.class, () -> DesktopRegistry.addForm("  "));
         assertThrows(IllegalArgumentException.class, () -> DesktopRegistry.addOrUpdateForm(null));
         var orders = DesktopRegistry.addForm("Orders", "PurchaseOrder");
-        assertEquals("Purchase Orders", orders.titleKey());
+        assertEquals("PurchaseOrder", orders.titleKey());
         assertEquals("Orders", orders.module());
         assertSame(orders, DesktopRegistry.forms().get("orders"));
         assertThrows(IllegalStateException.class, () -> DesktopRegistry.addForm("ORDERS"));
@@ -155,7 +208,7 @@ class DesktopRegistryTest {
         var invoices = DesktopRegistry.addForm("Invoices", "Invoice", "Custom", "TaxInvoice", "Billing");
         assertEquals("Invoice", invoices.module());
         assertEquals("Custom", invoices.className());
-        assertEquals("Tax Invoices", invoices.titleKey());
+        assertEquals("TaxInvoice", invoices.titleKey());
         assertEquals("Billing", invoices.group());
     }
     /** Preserves existing data for omitted arguments and accepts explicit false and None. */
@@ -167,7 +220,7 @@ class DesktopRegistryTest {
         assertSame(form, DesktopRegistry.addOrUpdateForm("payments"));
         assertSame(form, DesktopRegistry.addOrUpdateForm("PAYMENTS", "Transfer"));
         assertEquals("Payments", form.name());
-        assertEquals("Transfers", form.titleKey());
+        assertEquals("Transfer", form.titleKey());
         assertEquals("Payment", form.module());
         assertEquals("Example", form.className());
         assertEquals("Billing", form.group());

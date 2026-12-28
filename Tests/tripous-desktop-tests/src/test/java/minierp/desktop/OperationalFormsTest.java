@@ -175,6 +175,10 @@ class OperationalFormsTest extends FxTest {
             }
             return null;
         });
+        assertEquals("People", forms.get("Person").titleKey());
+        assertEquals("Salespeople", forms.get("SalesPerson").titleKey());
+        assertEquals("Units of Measure", forms.get("UnitOfMeasure").titleKey());
+        assertEquals("System log", forms.get("SysLog").titleKey());
         assertEquals("Product Categories", forms.get("Category").titleKey());
         assertEquals("Product Tax Groups", forms.get("TaxProductGroup").titleKey());
         assertEquals("Sales Orders", forms.get("SalesOrder").titleKey());

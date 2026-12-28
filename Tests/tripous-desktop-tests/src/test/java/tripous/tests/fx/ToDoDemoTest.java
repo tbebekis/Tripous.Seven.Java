@@ -236,6 +236,7 @@ class ToDoDemoTest {
                 assertEquals(1, AppHost.sideBarHandler().pager().getTabs().size());
                 var form = (DataForm) AppHost.contentHandler().findAppForm("TodoTask");
                 assertInstanceOf(ToDoDataModule.class, form.module());
+                assertEquals("ToDo", form.formDef().titleKey());
                 AppHost.executeAsync("ToDo").toCompletableFuture().join();
                 assertSame(form, AppHost.contentHandler().findAppForm("TodoTask"));
                 var right = (SplitPane) main.getScene().lookup("#pnlRight");

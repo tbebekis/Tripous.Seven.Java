@@ -13,6 +13,7 @@ import tripous.BaseDef;
 import tripous.CommandDef;
 import tripous.DefList;
 import tripous.IDef;
+import tripous.JsonIgnore;
 import tripous.JsonProperty;
 import tripous.Strings;
 import tripous.TypeStore;
@@ -63,12 +64,21 @@ public class FormDef extends BaseDef {
     public ReferenceContextMenu createReferenceContextMenu() {
         return TypeStore.createInstance(referenceMenuClassName(), ReferenceContextMenu.class);
     }
-    /** Pluralizes the title key and separates its words using the desktop naming convention. */
+    /** Uses the desktop whitespace rules to distinguish a missing key from an explicit one. */
+    @Override
+    @JsonIgnore
+    public boolean isTitleKeyEmpty() {
+        return Strings.isBlank(assignedTitleKey);
+    }
+    /** Preserves explicit localization keys and generates a plural caption only from the form name. */
     @Override
     protected String getTitleKey() {
+        if (!isTitleKeyEmpty()) {
+            return assignedTitleKey;
+        }
         var title = new StringBuilder();
-        for (String word : Strings.splitToWordList(Strings.toPlural(super.getTitleKey()))) {
-            // A serialized title can already contain the separator before this word.
+        for (String word : Strings.splitToWordList(Strings.toPlural(name()))) {
+            // A form name may already contain word separators.
             if (!title.isEmpty()) {
                 char previous = title.charAt(title.length() - 1);
                 if (!Character.isWhitespace(previous) && !Character.isSpaceChar(previous)) {
