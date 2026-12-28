@@ -3,6 +3,7 @@
 Start with the [Desktop Demos](../Desktop%20Demos/ReadMe.md) for individual Tripous features. The samples combine those features in business applications.
 
 1. [Mini CRM](MiniCrm/ReadMe.md) covers customers, contacts and activities.
+2. [Mini ERP](MiniErp/MiniErp.Common/ReadMe.md) starts with shared pricing, tax and product unit contracts.
 
 ## Shared libraries
 
