@@ -42,6 +42,13 @@ public class RegistryVersion1 extends RegistryVersion {
         RegistryFinanceSetup.registerFiscalYear();
         RegistryPriceList.registerPriceList();
         RegistryReferences.registerProductDimension();
+        RegistryTaxSetup.registerTaxClause();
+        RegistryTaxSetup.registerTaxRate();
+        RegistryTaxSetup.registerTaxRule();
+        RegistryTaxSetup.registerTaxProductGroup();
+        RegistryTaxSetup.registerTaxOffice();
+        RegistryTaxSetup.registerTaxBusinessGroup();
+        RegistryTaxSetup.registerTaxJurisdiction();
     }
 
     //  ● Version
