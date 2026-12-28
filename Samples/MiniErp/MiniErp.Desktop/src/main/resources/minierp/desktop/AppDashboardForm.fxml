@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Tripous.Seven
+     Copyright (c) 2026 Theodoros Bebekis
+     SPDX-License-Identifier: MIT
+     See LICENSE for details. -->
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+
+<fx:root type="BorderPane" xmlns:fx="http://javafx.com/fxml/1">
+    <top>
+        <ToolBar fx:id="pnlToolBar" minHeight="32"/>
+    </top>
+    <center>
+        <VBox>
+            <GridPane fx:id="pnlMetrics" hgap="8" vgap="8">
+                <padding><Insets top="8" right="8" bottom="8" left="8"/></padding>
+                <columnConstraints>
+                    <ColumnConstraints percentWidth="33.333"/>
+                    <ColumnConstraints percentWidth="33.333"/>
+                    <ColumnConstraints percentWidth="33.334"/>
+                </columnConstraints>
+            </GridPane>
+            <TabPane fx:id="tabDashboard" tabClosingPolicy="UNAVAILABLE" VBox.vgrow="ALWAYS"/>
+        </VBox>
+    </center>
+</fx:root>

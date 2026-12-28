@@ -11,6 +11,8 @@ package minierp.desktop;
 import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.text.NumberFormat;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -19,11 +21,17 @@ import java.util.concurrent.TimeUnit;
 
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.Label;
+import javafx.scene.control.Tab;
+import javafx.scene.control.TabPane;
 import javafx.scene.control.TableView;
 import javafx.scene.control.ToolBar;
+import javafx.scene.layout.GridPane;
+import javafx.scene.layout.VBox;
 import javafx.stage.Window;
 import minierp.common.StockTradeOperation;
 import minierp.common.TradeStatus;
+import minierp.lib.AppDashboard;
 import minierp.lib.DocumentDataModule;
 import minierp.lib.MiniErpForms;
 import minierp.lib.Registry;
@@ -34,6 +42,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import tripous.Json;
 import tripous.TypeStore;
 import tripous.UserContext;
 import tripous.data.*;
@@ -224,6 +233,158 @@ class OperationalFormsTest extends FxTest {
                 onFx(query::closeForm);
             }
         }
+    }
+
+    //  ● Dashboard
+    /** Requests one refresh and checks that a second click cannot start a competing load. */
+    private CompletableFuture<List<DataTable>> refreshDashboard(AppDashboardForm dashboard,
+            List<CompletableFuture<List<DataTable>>> loads) throws Exception {
+        return onFx(() -> {
+            int before = loads.size();
+            var refresh = (Button) dashboard.lookup("#btnRefresh");
+            assertFalse(refresh.isDisabled());
+            refresh.fire();
+            assertTrue(refresh.isDisabled());
+            refresh.fire();
+            assertEquals(before + 1, loads.size());
+            return loads.getLast();
+        });
+    }
+    /** Verifies that every table owned by an obsolete result was closed. */
+    private void checkReleased(List<DataTable> tables) {
+        for (var tbl : tables) {
+            assertThrows(IllegalStateException.class, tbl::defaultView, tbl.name());
+        }
+    }
+    /** Exercises real SQLite results, rejected replacements, JSON metrics and late completion. */
+    @Test
+    void dashboard() throws Exception {
+        var loads = new ArrayList<CompletableFuture<List<DataTable>>>();
+        AppDashboardForm.Source source = () -> {
+            var pending = new CompletableFuture<List<DataTable>>();
+            loads.add(pending);
+            return pending;
+        };
+        var dashboard = onFx(AppDashboardForm::new);
+        try {
+            var startup = onFx(() -> {
+                new Scene(dashboard, 1100, 700);
+                var stage = dashboard.setup(FormContext.create(AppDashboardForm.class, FormDisplayMode.TabItem, null, source));
+                dashboard.applyCss();
+                dashboard.layout();
+                return stage;
+            });
+            var initial = new AppDashboard().load();
+            initial.getLast().addRow("Sales", "EUR", new BigDecimal("1234.56"));
+            loads.getFirst().complete(initial);
+            startup.toCompletableFuture().get(10, TimeUnit.SECONDS);
+            var tabs = onFx(() -> (TabPane) dashboard.lookup("#tabDashboard"));
+            var metrics = onFx(() -> (GridPane) dashboard.lookup("#pnlMetrics"));
+            var original = onFx(() -> {
+                assertEquals(6, metrics.getChildren().size());
+                var sales = (VBox) metrics.getChildren().getFirst();
+                assertEquals("Sales", ((Label) sales.getChildren().getFirst()).getText());
+                assertEquals(3, sales.getChildren().size());
+                assertEquals(NumberFormat.getNumberInstance().format(1234.56) + " EUR",
+                        ((Label) sales.getChildren().getLast()).getText());
+                assertEquals(List.of("Top Customers", "Top Suppliers", "Stock Snapshot", "Posted Invoice Totals by Currency",
+                        "Stock Value by Warehouse", "Finance Balances by Currency"),
+                        tabs.getTabs().stream().map(Tab::getText).toList());
+                for (var tab : tabs.getTabs()) {
+                    var grid = (TableView<?>) tab.getContent();
+                    assertFalse(grid.isEditable());
+                    assertFalse(grid.getColumns().isEmpty());
+                }
+                tabs.getSelectionModel().select(4);
+                return tabs.getTabs().get(4);
+            });
+            for (String defect : List.of("missing", "duplicate", "column", "empty", "blank", "amount", "failure")) {
+                var pending = refreshDashboard(dashboard, loads);
+                var rejected = new ArrayList<DataTable>();
+                if (defect.equals("failure")) {
+                    pending.completeExceptionally(new IllegalStateException("Load failed"));
+                } else {
+                    rejected.addAll(new AppDashboard().load());
+                    var tblMetrics = rejected.getLast();
+                    var tblFinance = rejected.stream().filter(tbl -> tbl.name().equals("FinanceBalances")).findFirst().orElseThrow();
+                    switch (defect) {
+                        case "missing" -> tblFinance.setName("Other");
+                        case "duplicate" -> rejected.add(tblFinance.copy());
+                        case "column" -> assertTrue(tblFinance.removeColumn("Balance"));
+                        case "empty" -> tblMetrics.clearRows();
+                        case "blank" -> tblMetrics.rows().getFirst().set("Metric", "  ");
+                        case "amount" -> tblMetrics.rows().getFirst().set("Amount", null);
+                    }
+                    pending.complete(rejected);
+                }
+                answer("Close");
+                awaitFx(() -> !dashboard.lookup("#btnRefresh").isDisabled(), defect);
+                checkReleased(rejected);
+                onFx(() -> {
+                    assertSame(original, tabs.getSelectionModel().getSelectedItem());
+                    assertFalse(((TableView<?>) original.getContent()).getColumns().isEmpty());
+                    assertEquals(6, metrics.getChildren().size());
+                    return null;
+                });
+            }
+            var restored = initial.stream().map(tbl -> {
+                if (!tbl.name().equals("Metrics")) {
+                    return tbl.copy();
+                }
+                var packet = Json.deserialize(Json.serialize(new JsonDataTable(tbl)), JsonDataTable.class);
+                var tblCopy = tbl.clone();
+                packet.rowsTo(tblCopy);
+                return tblCopy;
+            }).toList();
+            refreshDashboard(dashboard, loads).complete(restored);
+            awaitFx(() -> !dashboard.lookup("#btnRefresh").isDisabled(), "Dashboard retry");
+            checkReleased(initial);
+            onFx(() -> {
+                assertEquals(4, tabs.getSelectionModel().getSelectedIndex());
+                assertNotSame(original, tabs.getSelectionModel().getSelectedItem());
+                assertTrue(((TableView<?>) original.getContent()).getColumns().isEmpty());
+                return null;
+            });
+            var pending = refreshDashboard(dashboard, loads);
+            onFx(() -> {
+                ((Button) dashboard.lookup("#btnClose")).fire();
+                assertTrue(dashboard.isDisposed());
+                assertTrue(tabs.getTabs().isEmpty());
+                assertTrue(metrics.getChildren().isEmpty());
+                return null;
+            });
+            checkReleased(restored);
+            var late = new AppDashboard().load();
+            pending.complete(late);
+            onFx(() -> {
+                checkReleased(late);
+                assertNull(window(MessageBox.class));
+                return null;
+            });
+        } finally {
+            onFx(dashboard::closeForm);
+        }
+    }
+
+    /** Closing during a pending load suppresses any subsequent error dialog. */
+    @Test
+    void dashboardLateFailure() throws Exception {
+        var pending = new CompletableFuture<List<DataTable>>();
+        AppDashboardForm.Source source = () -> pending;
+        var dashboard = onFx(() -> {
+            var form = new AppDashboardForm();
+            form.setup(FormContext.create(AppDashboardForm.class, FormDisplayMode.TabItem, null, source));
+            assertTrue(form.closeForm());
+            return form;
+        });
+        pending.completeExceptionally(new IllegalStateException("Late failure"));
+        // Allow both JavaFX continuations to run before checking the windows.
+        onFx(() -> null);
+        onFx(() -> {
+            assertTrue(dashboard.isDisposed());
+            assertNull(window(MessageBox.class));
+            return null;
+        });
     }
 
     //  ● Policies
