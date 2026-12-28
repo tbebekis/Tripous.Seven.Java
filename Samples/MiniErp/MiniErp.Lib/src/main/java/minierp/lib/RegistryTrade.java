@@ -437,6 +437,15 @@ final class RegistryTrade {
         registerTradeDocument("SalesCancellation", "Sales Cancellations", SalesCancellationDataModule.class, "SAL-CANCEL", false);
         registerTradeDocument("SalesReturn", "Sales Returns", SalesReturnDataModule.class, "SAL-RET", false);
     }
+    /** Registers purchase documents in descriptor order. */
+    static void registerPurchases() {
+        registerTradeDocument("PurchaseOrder", "Purchase Orders", PurchaseOrderDataModule.class, "PUR-ORD", true);
+        registerTradeDocument("PurchaseDeliveryNote", "Purchase Delivery Notes", PurchaseDeliveryNoteDataModule.class, "PUR-DN", true);
+        registerTradeDocument("PurchaseInvoice", "Purchase Invoices", PurchaseInvoiceDataModule.class, "PUR-INV", true);
+        registerTradeDocument("PurchaseReturn", "Purchase Returns", PurchaseReturnDataModule.class, "PUR-RET", true);
+        registerTradeDocument("PurchaseCreditNote", "Purchase Credit Notes", PurchaseCreditNoteDataModule.class, "PUR-CN", true);
+        registerTradeDocument("PurchaseCancellation", "Purchase Cancellations", PurchaseCancellationDataModule.class, "PUR-CANCEL", true);
+    }
     /** Registers a commercial document with its own draft number series and list. */
     static void registerTradeDocument(String name, String title, Class<? extends TradeDataModule> moduleClass,
                                       String documentCode, boolean purchase) {
