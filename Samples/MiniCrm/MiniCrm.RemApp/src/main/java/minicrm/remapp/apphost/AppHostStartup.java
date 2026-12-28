@@ -41,8 +41,16 @@ final class AppHostStartup {
     private final StartupMainWindow owner;
     private URI address;
     private boolean cancelled;
-    private boolean authenticated;
+    private CompletableFuture<Void> logout;
     private String failureMessage = "Could not connect to the Mini CRM API.";
+
+    //  ● Session cleanup
+    /** Shares one bounded logout between startup failure and cancellation. */
+    private CompletableFuture<Void> signOut() {
+        if (logout == null)
+            logout = AppHost.api() == null ? CompletableFuture.completedFuture(null) : AppHost.signOut();
+        return logout;
+    }
 
     //  ● Construction
     /** Associates all startup prompts with the first window. */
@@ -239,7 +247,6 @@ final class AppHostStartup {
     private CompletionStage<Void> finish(LoginBoxData login) {
         if (cancelled)
             return CompletableFuture.completedStage(null);
-        authenticated = true;
         failureMessage = "Could not initialize the signed-in Mini CRM session.";
         owner.setStatus("Loading the Mini CRM session…");
         var api = AppHost.api();
@@ -292,15 +299,27 @@ final class AppHostStartup {
                 owner.close();
             } else {
                 Sys.logWarn(failureMessage);
-                var logout = authenticated ? AppHost.signOut() : CompletableFuture.completedFuture(null);
+                var revocation = signOut();
                 var message = MessageBox.error(failureMessage, owner).toCompletableFuture();
-                CompletableFuture.allOf(logout, message).whenCompleteAsync((result, error) -> owner.close(), Platform::runLater);
+                CompletableFuture.allOf(revocation, message).whenCompleteAsync((result, error) -> owner.close(), Platform::runLater);
             }
         }, Platform::runLater);
     }
-    /** Suppresses late prompts when the startup window is closed. */
+    /** Keeps JavaFX alive while the client revokes any session acquired during startup. */
     void cancel() {
         cancelled = true;
-        AppHost.disconnect();
+        var client = AppHost.api();
+        boolean implicitExit = Platform.isImplicitExit();
+        if (implicitExit)
+            Platform.setImplicitExit(false);
+        signOut().whenCompleteAsync((ignored, failure) -> {
+            try {
+                if (AppHost.api() == client)
+                    AppHost.disconnect();
+            } finally {
+                if (implicitExit)
+                    Platform.setImplicitExit(true);
+            }
+        }, Platform::runLater);
     }
 }

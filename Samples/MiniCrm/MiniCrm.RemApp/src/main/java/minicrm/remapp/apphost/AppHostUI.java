@@ -17,6 +17,7 @@ import javafx.application.Platform;
 import javafx.scene.control.ComboBox;
 import minicrm.desktop.MainWindow;
 import tripous.Json;
+import tripous.Sys;
 import tripous.data.ConfigDialogChanges;
 import tripous.data.ConfigDialogPacket;
 import tripous.data.ConfigScope;
@@ -31,7 +32,7 @@ final class AppHostUI {
     private String theme;
     private ComboBox<String> selector;
     private boolean editing;
-    private boolean refreshFailed;
+    private boolean settingsSaved;
     private CompletionStage<Void> pendingTheme = CompletableFuture.completedStage(null);
 
     //  ● Settings packets
@@ -62,17 +63,21 @@ final class AppHostUI {
         return AppHost.operation("Settings.Save", Map.of("Changes", Json.deserialize(text, Object.class)))
                 .thenAccept(ignored -> { });
     }
-    /** Keeps a committed edit successful even if the subsequent read fails. */
-    private CompletionStage<Void> saveSettings(MainWindow main, String text) {
-        return save(text).thenComposeAsync(ignored -> load().thenApply(AppHostUI::readTheme)
-                .handleAsync((value, error) -> {
-                    refreshFailed = error != null;
-                    if (!refreshFailed && main.isShowing()) {
-                        theme = value;
-                        main.setThemeSelection(theme);
-                    }
-                    return null;
-                }, Platform::runLater), Platform::runLater);
+    /** Refreshes the workspace only after the committed editor has closed. */
+    private CompletionStage<Void> refreshSettings(MainWindow main) {
+        if (!settingsSaved || !main.isShowing())
+            return CompletableFuture.completedStage(null);
+        return load().thenApply(AppHostUI::readTheme).thenAcceptAsync(value -> {
+            if (main.isShowing()) {
+                main.setThemeSelection(value);
+                theme = value;
+            }
+        }, Platform::runLater).exceptionallyComposeAsync(error -> {
+            Sys.logWarn("Could not reload or apply the saved Mini CRM settings.");
+            return main.isShowing()
+                    ? MessageBox.info("Settings saved. Sign in again to apply the changes.", main)
+                    : CompletableFuture.completedStage(null);
+        }, Platform::runLater);
     }
     /** Applies a toolbar choice only after the API confirms it. */
     private void changeTheme() {
@@ -128,15 +133,14 @@ final class AppHostUI {
             return CompletableFuture.completedStage(null);
         editing = true;
         selector.setDisable(true);
-        refreshFailed = false;
+        settingsSaved = false;
         return pendingTheme.thenCompose(ignored -> load()).thenComposeAsync(text -> {
             if (!main.isShowing() || main.getScene().getRoot().isDisabled())
                 return CompletableFuture.completedStage(null);
-            return ConfigDialog.showJsonModal(text, changes -> saveSettings(main, changes), main,
+            return ConfigDialog.showJsonModal(text, changes -> save(changes)
+                    .thenRunAsync(() -> settingsSaved = true, Platform::runLater), main,
                     dialog -> AppHost.connectionSettings.editAsync(dialog, address));
-        }, Platform::runLater).thenComposeAsync(ignored -> refreshFailed && main.isShowing()
-                ? MessageBox.error("Settings saved. Could not reload the settings.", main)
-                : CompletableFuture.<Void>completedStage(null), Platform::runLater)
+        }, Platform::runLater).thenComposeAsync(ignored -> refreshSettings(main), Platform::runLater)
                 .whenCompleteAsync((ignored, error) -> {
                     editing = false;
                     selector.setDisable(false);

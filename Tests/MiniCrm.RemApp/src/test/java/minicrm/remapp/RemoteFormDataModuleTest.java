@@ -163,6 +163,14 @@ class RemoteFormDataModuleTest extends ApiTestHost {
         assertTrue(failure.getCause().getMessage().contains("parent changed"));
         assertEquals(1, activities.rowCount());
         run(() -> source.editAsync(id));
+        var removed = fx(() -> {
+            var stage = source.addDetailAsync(activities);
+            item.deleteRow(item.currentRow());
+            return stage;
+        });
+        var rejected = assertThrows(ExecutionException.class, () -> removed.toCompletableFuture().get(10, TimeUnit.SECONDS));
+        assertTrue(rejected.getCause().getMessage().contains("parent changed"));
+        run(() -> source.editAsync(id));
         fx(() -> {
             activities.deleteRow(activities.currentRow());
             contacts.deleteRow(contacts.currentRow());

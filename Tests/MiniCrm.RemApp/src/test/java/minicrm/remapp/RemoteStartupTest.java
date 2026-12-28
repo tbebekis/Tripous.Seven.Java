@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -66,10 +67,13 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Exercises the remote startup dialogs on a private HTTPS host with disposable settings. */
 class RemoteStartupTest extends ApiTestHost {
-    /** Rejects only the requested dictionary read on the isolated test server. */
+    /** Delays or rejects selected reads on the isolated test server. */
     @ControllerAdvice
-    static class ResourceReadFailure extends RequestBodyAdviceAdapter {
+    static class ReadFailure extends RequestBodyAdviceAdapter {
         volatile boolean reject;
+        volatile String delayed;
+        volatile CompletableFuture<Void> entered = new CompletableFuture<>();
+        volatile CompletableFuture<Void> release = new CompletableFuture<>();
 
         //  ● Request interception
         /** Limits inspection to the operations endpoint. */
@@ -81,10 +85,17 @@ class RemoteStartupTest extends ApiTestHost {
         @Override
         public Object afterBodyRead(Object body, HttpInputMessage input, MethodParameter parameter, Type type,
                                     Class<? extends HttpMessageConverter<?>> converter) {
-            if (reject && body instanceof byte[] bytes && Json.deserialize(
-                    new String(bytes, java.nio.charset.StandardCharsets.UTF_8), Object.class) instanceof java.util.Map<?, ?> map
-                    && "App.GetStringResources".equals(map.get("OperationName")))
-                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+            if (body instanceof byte[] bytes && Json.deserialize(
+                    new String(bytes, java.nio.charset.StandardCharsets.UTF_8), Object.class) instanceof java.util.Map<?, ?> map) {
+                Object operation = map.get("OperationName");
+                if (operation instanceof String name && name.equals(delayed)) {
+                    entered.complete(null);
+                    release.orTimeout(10, TimeUnit.SECONDS).join();
+                    throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+                }
+                if (reject && "App.GetStringResources".equals(operation))
+                    throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+            }
             return body;
         }
     }
@@ -197,9 +208,15 @@ class RemoteStartupTest extends ApiTestHost {
         });
         window(ConfigDialog.class);
     }
+    /** Waits for the editor to be attached and matches the literal setting ID, including its dot. */
+    @SuppressWarnings("unchecked")
+    private static ComboBox<String> themeEditor(ConfigDialog dialog) throws Exception {
+        return until(() -> (ComboBox<String>) dialog.getScene().getRoot().lookupAll(".combo-box").stream()
+                .filter(node -> Ui.THEME.equals(node.getId())).findFirst().orElse(null));
+    }
     /** Verifies toolbar persistence, rejection, the JSON dialog and separate connection preferences. */
     @SuppressWarnings("unchecked")
-    private void settings(String address) throws Exception {
+    private void settings(String address, ReadFailure failure) throws Exception {
         var main = window(MainWindow.class);
         var selector = (ComboBox<String>) theme(main, "Dark");
         fx(() -> {
@@ -224,8 +241,7 @@ class RemoteStartupTest extends ApiTestHost {
             return null;
         });
         var dialog = window(ConfigDialog.class);
-        var editor = fx(() -> (ComboBox<String>) dialog.getScene().getRoot().lookupAll(".combo-box").stream()
-                .filter(node -> Ui.THEME.equals(node.getId())).findFirst().orElseThrow());
+        var editor = themeEditor(dialog);
         fx(() -> {
             assertEquals("Forest", editor.getValue());
             editor.setValue("Invalid");
@@ -254,11 +270,40 @@ class RemoteStartupTest extends ApiTestHost {
         });
         var reopened = window(ConfigDialog.class);
         nextServer(reopened, address);
+        var preference = themeEditor(reopened);
+        failure.delayed = "Settings.Load";
+        try {
+            fx(() -> {
+                preference.setValue("Forest");
+                press(reopened, "OK");
+                return null;
+            });
+            failure.entered.get(10, TimeUnit.SECONDS);
+            assertFalse(fx(reopened::isShowing));
+        } finally {
+            failure.delayed = null;
+            failure.release.complete(null);
+        }
+        var notice = window(MessageBox.class);
         fx(() -> {
-            press(reopened, "Cancel");
+            assertTrue(((TextArea) notice.getScene().lookup(".text-area")).getText().contains("Settings saved"));
+            press(notice, "Close");
             return null;
         });
-        until(() -> reopened.isShowing() ? null : Boolean.TRUE);
+        theme(main, "Coffee");
+        fx(() -> {
+            select(main, "ApplicationSettings");
+            return null;
+        });
+        var saved = window(ConfigDialog.class);
+        var choice = themeEditor(saved);
+        fx(() -> {
+            assertEquals("Forest", choice.getValue());
+            choice.setValue("Coffee");
+            press(saved, "OK");
+            return null;
+        });
+        theme(main, "Coffee");
     }
     /** Checks duplicate suppression, session bindings, references and server diagnostics. */
     private static void workspace() throws Exception {
@@ -411,7 +456,7 @@ class RemoteStartupTest extends ApiTestHost {
     }
     /** Exercises the Greek dictionary, a normal refresh and isolated HTTP failures after committed changes. */
     @SuppressWarnings("unchecked")
-    private static void translations(ResourceReadFailure failure) throws Exception {
+    private static void translations(ReadFailure failure) throws Exception {
         var main = window(MainWindow.class);
         assertEquals("Πελάτες", Texts.L("CUSTOMERS"));
         assertEquals("Fallback", Texts.L("CRM-EN", "Customers", "Fallback"));
@@ -636,6 +681,41 @@ class RemoteStartupTest extends ApiTestHost {
         });
         assertNull(Texts.current());
     }
+    /** Cancels an authenticated startup while the registry request is still in flight. */
+    private static void cancelStartup(App app, String password, ReadFailure failure) throws Exception {
+        failure.entered = new CompletableFuture<>();
+        failure.release = new CompletableFuture<>();
+        failure.delayed = "App.GetDesktopRegistry";
+        try {
+            start(app);
+            var login = window(LoginDialog.class);
+            fx(() -> {
+                editor(login, "User Name").setText("tester");
+                editor(login, "Password").setText(password);
+                press(login, "OK");
+                return null;
+            });
+            failure.entered.get(10, TimeUnit.SECONDS);
+            var store = new SqlStore(Db.getDefaultConnectionInfo());
+            String sql = "select count(*) from AppUserSession where RevokedAt is null";
+            assertEquals(1, store.integerResult(sql, -1));
+            fx(() -> {
+                assertInstanceOf(StartupMainWindow.class, Ui.mainWindow()).close();
+                return null;
+            });
+            until(() -> AppHost.api() == null ? Boolean.TRUE : null);
+            assertEquals(0, store.integerResult(sql, -1));
+            assertTrue(fx(() -> Window.getWindows().isEmpty()));
+            assertNull(Texts.current());
+        } finally {
+            failure.delayed = null;
+            failure.release.complete(null);
+            fx(() -> {
+                app.stop();
+                return null;
+            });
+        }
+    }
     /** Breaks only the test server registry after its profile request succeeds. */
     private static void failedRegistry(App app, String password) throws Exception {
         var modules = DataRegistry.modules();
@@ -684,7 +764,7 @@ class RemoteStartupTest extends ApiTestHost {
         SysConfig.setAppFolderPath(folder);
         Platform.startup(() -> Platform.setImplicitExit(false));
         var application = host(path);
-        application.addPrimarySources(Set.of(ResourceReadFailure.class));
+        application.addPrimarySources(Set.of(ReadFailure.class));
         try (var server = application.run()) {
             var address = "https://127.0.0.1:" + server.getEnvironment().getRequiredProperty("local.server.port") + "/";
             var app = new App();
@@ -725,7 +805,7 @@ class RemoteStartupTest extends ApiTestHost {
                 press(first, "OK");
                 return null;
             });
-            settings(address);
+            settings(address, server.getBean(ReadFailure.class));
             workspace();
             try (var http = HttpClient.newHttpClient()) {
                 regularWorkspace(app, new WebApiClient(http, URI.create(address)));
@@ -764,13 +844,14 @@ class RemoteStartupTest extends ApiTestHost {
                 return null;
             });
             theme(window(MainWindow.class), "Coffee");
-            translations(server.getBean(ResourceReadFailure.class));
+            translations(server.getBean(ReadFailure.class));
             close(app, "tester");
             assertNull(Texts.current());
             assertEquals("el-GR", Files.readString(folder.resolve("LoginCulture.txt")));
 
             failedRegistry(app, password);
-            var failure = server.getBean(ResourceReadFailure.class);
+            var failure = server.getBean(ReadFailure.class);
+            cancelStartup(app, password, failure);
             failure.reject = true;
             try {
                 failedStartup(app, password, "session profile");

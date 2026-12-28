@@ -78,7 +78,7 @@ public final class AppHost {
         connectionSettings = new RemoteConnectionSettings("https://localhost:8443/");
         startup = new StartupMainWindow();
         var flow = new AppHostStartup(startup);
-        startup.setOnHidden(event -> flow.cancel());
+        startup.setOnHiding(event -> flow.cancel());
         startup.setOnShown(event -> Ui.post(flow::start));
         Ui.setMainWindow(startup);
         startup.show();
@@ -122,7 +122,7 @@ public final class AppHost {
         mainWindow = main;
         Ui.setMainWindow(main);
         main.show();
-        startup.setOnHidden(null);
+        startup.setOnHiding(null);
         startup.close();
         startup = null;
     }

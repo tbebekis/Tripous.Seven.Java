@@ -237,7 +237,9 @@ public final class RemoteFormDataModule implements IDataModule, IDetailReference
         if (key == null)
             return CompletableFuture.failedFuture(new IllegalStateException("The selected parent has no ID."));
         return client.getRowDefaultsAsync(table.name(), key.toString(), buildWorkingPacket(false)).thenApplyAsync(packet -> {
-            if (table.master() != master || master.currentRow() != parent || !Objects.equals(key, parent.get(master.keyField())))
+            if (table.master() != master || master.currentRow() != parent
+                    || parent.state() == DataRowState.Deleted || parent.state() == DataRowState.Detached
+                    || !Objects.equals(key, parent.get(master.keyField())))
                 throw new IllegalStateException("The selected parent changed while loading detail defaults.");
             checkDefaults(table, packet);
             try (var defaults = table.clone()) {
