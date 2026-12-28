@@ -15,12 +15,14 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Consumer;
 
 import minierp.common.TradeStatus;
 import minierp.common.TradeType;
+import tripous.ExecTime;
 import tripous.Sys;
 import tripous.data.*;
 
@@ -189,13 +191,15 @@ public final class PaymentDataModule extends DocumentDataModule {
                 .add("User", currentUserId()));
         String partnerAccount = isSupplierPayment() ? "20-1000" : "10-3000";
         if (direction == 1) {
-            insertJournalLine(transaction, entryId, code, 10, cashBankAccountCode, value, BigDecimal.ZERO, "Payment received");
+            insertJournalLine(transaction, entryId, code, 10, cashBankAccountCode, value, BigDecimal.ZERO,
+                    isCancellation() ? "Cash or bank reversal" : "Payment received");
             insertJournalLine(transaction, entryId, code, 20, partnerAccount, BigDecimal.ZERO, value,
-                    "Customer receivable settlement");
+                    isCancellation() ? "Supplier payment cancellation" : "Customer receivable settlement");
         } else {
             insertJournalLine(transaction, entryId, code, 10, partnerAccount, value, BigDecimal.ZERO,
-                    "Supplier payable settlement");
-            insertJournalLine(transaction, entryId, code, 20, cashBankAccountCode, BigDecimal.ZERO, value, "Payment sent");
+                    isCancellation() ? "Customer receipt cancellation" : "Supplier payable settlement");
+            insertJournalLine(transaction, entryId, code, 20, cashBankAccountCode, BigDecimal.ZERO, value,
+                    isCancellation() ? "Cash or bank reversal" : "Payment sent");
         }
         return entryId;
     }
@@ -220,6 +224,69 @@ public final class PaymentDataModule extends DocumentDataModule {
                 .add("DisplayOrder", displayOrder).add("AccountId", accountId).add("Debit", debit).add("Credit", credit)
                 .add("CurrencyId", currentRow().get("CurrencyId")).add("Rate", currentRow().get("ExchangeRate"))
                 .add("Code", code).add("Remarks", remarks).add("Module", moduleDef().name()).add("SourceId", id()));
+    }
+
+    //  ● Reversals
+    /** Locks the original payment and checks that the cancellation reverses it in full. */
+    private DataRow lockSourcePayment(SqlTransactionContext transaction, DataRow documentType) throws SQLException {
+        var row = currentRow();
+        var source = row.isNull("CancelledPaymentId") ? null : lockRow(transaction, "Payment", row.get("CancelledPaymentId"));
+        if (source == null || documentType == null
+                || !Objects.equals(source.get("DocumentTypeId"), documentType.get("CancellationTargetId"))
+                || ((Number) source.get("StatusId")).intValue() != TradeStatus.Posted.value()
+                || Sys.toBoolean(source.get("IsCancelled")) || !source.isNull("CancellationPaymentId")
+                || !source.isNull("CancelledPaymentId")) {
+            throw new IllegalStateException("Only a posted, uncancelled payment can be reversed.");
+        }
+        var fields = List.of("PersonId", "PaymentMethodId", "CashAccountId", "CompanyBankAccountId", "CurrencyId");
+        if (tblSettlements.rowCount() != 0 || fields.stream().anyMatch(field -> !Objects.equals(source.get(field), row.get(field)))
+                || amount(source).compareTo(amount(row)) != 0
+                || new BigDecimal(source.get("ExchangeRate").toString()).compareTo((BigDecimal) row.get("ExchangeRate")) != 0) {
+            throw new IllegalStateException("The cancellation must preserve the original payment accounts, customer, currency and amount.");
+        }
+        return source;
+    }
+    /** Links the original movement and its reversal in both directions. */
+    private void linkReversingMovement(SqlTransactionContext transaction, Object sourceId, String reversalId, TradeType kind)
+            throws SQLException {
+        var movementId = store().selectResult(transaction, """
+                select Id from FinanceMovement
+                where SourceTable='Payment' and SourceId=:SourceId and TradeTypeId=:Kind and CancellationMovementId is null
+                """, null, new SqlParams().add("SourceId", sourceId).add("Kind", kind.value()));
+        if (movementId == null) {
+            throw new IllegalStateException("An original payment finance movement is missing or already reversed.");
+        }
+        store().execSql(transaction, "update FinanceMovement set CancelledMovementId=:SourceId where Id=:Id",
+                new SqlParams().add("SourceId", movementId).add("Id", reversalId));
+        store().execSql(transaction, "update FinanceMovement set CancellationMovementId=:ReversalId where Id=:Id",
+                new SqlParams().add("ReversalId", reversalId).add("Id", movementId));
+    }
+    /** Links both reversals and cancels the original journal and payment with one audit timestamp. */
+    private void reverseSourcePayment(SqlTransactionContext transaction, Object sourceId, String partnerMovementId,
+                                      String accountMovementId, String journalId) throws SQLException {
+        linkReversingMovement(transaction, sourceId, partnerMovementId, partnerTradeType());
+        linkReversingMovement(transaction, sourceId, accountMovementId, TradeType.Financial);
+        var sourceJournalId = store().selectResult(transaction,
+                "select Id from JournalEntry where SourceTable='Payment' and SourceId=:SourceId", null,
+                new SqlParams().add("SourceId", sourceId));
+        if (sourceJournalId == null) {
+            throw new IllegalStateException("The original payment journal entry is missing.");
+        }
+        store().execSql(transaction, "update JournalEntry set CancelledDocumentId=:SourceId where Id=:Id",
+                new SqlParams().add("SourceId", sourceJournalId).add("Id", journalId));
+        var now = LocalDateTime.now(ZoneOffset.UTC);
+        store().execSql(transaction, """
+                update JournalEntry
+                set StatusId=:Status, CancellationDocumentId=:Cancellation, IsCancelled=1, CancelledAt=:Now, CancelledBy=:User
+                where Id=:Id
+                """, new SqlParams().add("Status", TradeStatus.Cancelled.value()).add("Cancellation", journalId)
+                .add("Now", now).add("User", currentUserId()).add("Id", sourceJournalId));
+        store().execSql(transaction, """
+                update Payment
+                set StatusId=:Status, CancellationPaymentId=:Cancellation, IsCancelled=1, CancelledAt=:Now, CancelledBy=:User
+                where Id=:Id
+                """, new SqlParams().add("Status", TradeStatus.Cancelled.value()).add("Cancellation", id())
+                .add("Now", now).add("User", currentUserId()).add("Id", sourceId));
     }
 
     //  ● Construction
@@ -354,11 +421,8 @@ public final class PaymentDataModule extends DocumentDataModule {
         super.committing(reselect);
         calculateTotals(true);
         checkHeader();
-        if (isCancellation()) {
-            if (tblSettlements.rowCount() != 0) {
-                throw new IllegalStateException("Payment cancellations cannot have settlement lines.");
-            }
-            throw new UnsupportedOperationException("Payment cancellation requires source payment validation.");
+        if (isCancellation() && tblSettlements.rowCount() != 0) {
+            throw new IllegalStateException("Payment cancellations cannot have settlement lines.");
         }
         int order = 0;
         for (var line : tblSettlements.rows()) {
@@ -369,23 +433,62 @@ public final class PaymentDataModule extends DocumentDataModule {
         }
     }
 
-    //  ● Posting
-    /** Prevents posting a cancellation without reversing the original payment. */
-    @Override
-    protected void checkCanPost() throws SQLException {
-        super.checkCanPost();
-        if (isCancellation()) {
-            throw new UnsupportedOperationException("Payment cancellation requires source payment reversal.");
+    //  ● Cancellation drafts
+    /** Reports whether the loaded payment is posted, unchanged and not already reversed. */
+    public boolean canCreateCancellation() {
+        return !isCancellation() && status() == TradeStatus.Posted && !hasChanges()
+                && !Sys.toBoolean(currentRow().get("IsCancelled")) && currentRow().isNull("CancelledPaymentId")
+                && currentRow().isNull("CancellationPaymentId");
+    }
+    /** Reloads the original and returns an unsaved cancellation owned by the caller. */
+    public PaymentDataModule createCancellation() throws SQLException {
+        if (!canCreateCancellation()) {
+            throw new IllegalStateException("Only a posted payment can be cancelled.");
+        }
+        try (var source = (PaymentDataModule) moduleDef().create(userContext())) {
+            if (!source.edit(id()) || !source.canCreateCancellation()) {
+                throw new IllegalStateException("The selected payment can no longer be cancelled.");
+            }
+            var definition = DataRegistry.modules().get(moduleDef().name() + "Cancellation");
+            var cancellation = (PaymentDataModule) definition.create(userContext());
+            try {
+                cancellation.insert();
+                var row = cancellation.currentRow();
+                row.set("CancelledPaymentId", source.id());
+                row.set("CancelledPayment__Code", source.currentRow().get("Code"));
+                for (String field : List.of("PersonId", "Person__Code", "Person__Name", "PaymentMethodId",
+                        "CashAccountId", "CompanyBankAccountId", "CurrencyId", "ExchangeRate", "Amount")) {
+                    row.set(field, source.currentRow().get(field));
+                }
+                row.set("ExternalRef", source.currentRow().get("Code"));
+                cancellation.calculateTotals(false);
+                return cancellation;
+            } catch (SQLException | RuntimeException error) {
+                cancellation.close();
+                throw error;
+            }
         }
     }
+    /** Checks the original under lock before saving a cancellation draft. */
+    @Override
+    protected void tableSetTransactionStageCommit(TransactionEventArgs args) throws SQLException {
+        super.tableSetTransactionStageCommit(args);
+        if (isCancellation() && args.stage() == TransactionStage.Post && args.execTime() == ExecTime.Before) {
+            var type = store().selectResults(args.transaction(), "select CancellationTargetId from DocumentType where Id=:Id",
+                    new SqlParams().add("Id", currentRow().get("DocumentTypeId")));
+            lockSourcePayment(args.transaction(), type);
+        }
+    }
+
+    //  ● Posting
     /** Rechecks the payment under lock and posts all effects in the document transaction. */
     @Override
     protected void onDocumentPosted(SqlTransactionContext transaction, String code, DataRow documentType)
             throws SQLException {
         checkHeader();
-        int direction = settlementDirection();
+        int direction = isCancellation() ? -settlementDirection() : settlementDirection();
         if (!Sys.toBoolean(documentType.get("AffectsFinancial")) || !Sys.toBoolean(documentType.get("AffectsAccounting"))
-                || Sys.toBoolean(documentType.get("IsCancellation"))
+                || Sys.toBoolean(documentType.get("IsCancellation")) != isCancellation()
                 || ((Number) documentType.get("FinancialDirection")).intValue() != direction
                 || ((Number) documentType.get("AccountingDirection")).intValue() != direction) {
             throw new IllegalStateException("The payment type has incompatible finance or accounting effects.");
@@ -395,6 +498,7 @@ public final class PaymentDataModule extends DocumentDataModule {
         if (lockRow(transaction, "Person", personId) == null) {
             throw new IllegalStateException("The payment partner does not exist.");
         }
+        var source = isCancellation() ? lockSourcePayment(transaction, documentType) : null;
         var lines = tblSettlements.rows().stream()
                 .sorted(Comparator.comparing(line -> (String) line.get("FinanceMovementId"))).toList();
         for (var line : lines) {
@@ -406,12 +510,15 @@ public final class PaymentDataModule extends DocumentDataModule {
         String accountField = accountTable + "Id";
         var accountId = row.get(accountField);
         var account = lockRow(transaction, accountTable, accountId);
-        if (account == null || !Sys.toBoolean(account.get("IsActive"))
+        if (account == null || (!isCancellation() && !Sys.toBoolean(account.get("IsActive")))
                 || !Objects.equals(account.get("CurrencyId"), row.get("CurrencyId"))) {
             throw new IllegalStateException("Select an active receiving account in the receipt currency.");
         }
-        postMovement(transaction, code, "PersonId", personId, partnerTradeType(), -direction);
-        postMovement(transaction, code, accountField, accountId, TradeType.Financial, direction);
-        postJournal(transaction, code, cash ? "10-1000" : "10-2000", direction);
+        String partnerMovement = postMovement(transaction, code, "PersonId", personId, partnerTradeType(), -direction);
+        String accountMovement = postMovement(transaction, code, accountField, accountId, TradeType.Financial, direction);
+        String journal = postJournal(transaction, code, cash ? "10-1000" : "10-2000", direction);
+        if (source != null) {
+            reverseSourcePayment(transaction, source.get("Id"), partnerMovement, accountMovement, journal);
+        }
     }
 }

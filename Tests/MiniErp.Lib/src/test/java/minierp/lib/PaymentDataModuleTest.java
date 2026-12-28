@@ -13,6 +13,7 @@ import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.List;
 
+import minierp.common.TradeStatus;
 import minierp.common.TradeType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -434,6 +435,191 @@ class PaymentDataModuleTest extends RegistryVersion2Fixture {
             store().execSql("update Account set IsPosting=1 where Code='10-3000'");
             module.post();
             assertEquals(next + 1, nextReceiptNumber());
+        }
+    }
+
+    //  ● Cancellations
+    /** Posts and reopens a payment with one partially settled invoice. */
+    private void postOriginal(PaymentDataModule module, boolean receipt) throws SQLException {
+        invoice("invoice", receipt ? 1 : 2, receipt ? 1 : -1);
+        draft(module);
+        if (!receipt) {
+            module.currentRow().set("CompanyBankAccountId", null);
+            module.currentRow().set("CashAccountId", store().stringResult("select Id from CashAccount order by Code"));
+        }
+        module.currentRow().set("ExchangeRate", new BigDecimal("1.2"));
+        settle(module, "invoice", "25.125");
+        Object id = module.commit(true);
+        assertFalse(module.canCreateCancellation());
+        assertThrows(IllegalStateException.class, module::createCancellation);
+        module.post();
+        assertTrue(module.edit(id));
+        assertTrue(module.canCreateCancellation());
+    }
+    /** Checks reciprocal links, audit values and restoration of the invoice balance. */
+    private void checkReversal(Object originalId, Object cancellationId) throws SQLException {
+        var links = new SqlParams().add("Original", originalId).add("Cancellation", cancellationId);
+        assertEquals(2, store().integerResult("""
+                select count(*) from FinanceMovement M join FinanceMovement R
+                    on M.CancellationMovementId=R.Id and R.CancelledMovementId=M.Id
+                where M.SourceId=:Original and R.SourceId=:Cancellation and M.TradeTypeId=R.TradeTypeId
+                    and M.Amount=R.Amount and M.Direction=-R.Direction
+                """, -1, links));
+        var entry = store().selectResults("""
+                select J.StatusId, J.CancelledAt, J.CancelledBy, P.CancelledAt as PaymentCancelledAt,
+                       P.CancelledBy as PaymentCancelledBy
+                from JournalEntry J join JournalEntry R
+                    on J.CancellationDocumentId=R.Id and R.CancelledDocumentId=J.Id
+                join Payment P on J.SourceId=P.Id and P.CancellationPaymentId=R.SourceId
+                join Payment C on C.Id=R.SourceId and C.CancelledPaymentId=P.Id
+                where P.Id=:Original and C.Id=:Cancellation and J.IsCancelled=1 and P.IsCancelled=1
+                """, links);
+        assertNotNull(entry);
+        assertEquals(TradeStatus.Cancelled.value(), ((Number) entry.get("StatusId")).intValue());
+        assertNotNull(entry.get("CancelledAt"));
+        assertEquals(entry.get("CancelledAt"), entry.get("PaymentCancelledAt"));
+        assertEquals(context.currentUser().id(), entry.get("CancelledBy"));
+        assertEquals(entry.get("CancelledBy"), entry.get("PaymentCancelledBy"));
+        var movement = store().selectResults("select * from FinanceMovement where Id='invoice'");
+        assertEquals(new BigDecimal("100.0000"), PaymentDataModule.getOpenAmount(store(), movement));
+        assertEquals(1, store().integerResult("select count(*) from PaymentSettlement", -1));
+    }
+    /** Verifies the two payment directions with an account deactivated after the original post. */
+    private void reversePayment(boolean receipt) throws SQLException {
+        String name = receipt ? "CustomerReceipt" : "SupplierPayment";
+        try (var source = payment(name)) {
+            postOriginal(source, receipt);
+            Object sourceId = source.id();
+            String accountField = receipt ? "CompanyBankAccountId" : "CashAccountId";
+            var accountId = source.currentRow().get(accountField);
+            store().execSql(receipt ? "update CompanyBankAccount set IsActive=0" : "update CashAccount set IsActive=0");
+            try (var reversal = source.createCancellation()) {
+                assertEquals(name + "Cancellation", reversal.moduleDef().name());
+                assertEquals(DataMode.Insert, reversal.state());
+                assertEquals(1, store().integerResult("select count(*) from Payment", -1));
+                var row = reversal.currentRow();
+                assertEquals(sourceId, row.get("CancelledPaymentId"));
+                assertEquals(source.currentRow().get("Code"), row.get("CancelledPayment__Code"));
+                assertEquals(row.get("CancelledPayment__Code"), row.get("ExternalRef"));
+                assertEquals(accountId, row.get(accountField));
+                checkAmount(row, "SettledAmount", "0");
+                checkAmount(row, "UnappliedAmount", "25.125");
+                assertEquals(0, reversal.getTable("PaymentSettlement").rowCount());
+                assertFalse(reversal.canAddDetailLine(reversal.getTable("PaymentSettlement")));
+                Object id = reversal.commit(true);
+                String code = reversal.post();
+                assertTrue(code.startsWith(receipt ? "CREC-CANCEL-" : "SPAY-CANCEL-"));
+                checkMovement(code, "PersonId", partner, receipt ? TradeType.Sales : TradeType.Purchases,
+                        receipt ? 1 : -1, "0");
+                checkMovement(code, accountField, accountId, TradeType.Financial, receipt ? -1 : 1, "0");
+                checkJournal(code, id, receipt ? "10-3000" : "10-1000", receipt ? "10-2000" : "20-1000");
+                checkReversal(sourceId, id);
+                assertTrue(reversal.edit(id));
+                assertTrue(reversal.isPosted());
+                assertFalse(reversal.canCreateCancellation());
+                assertThrows(IllegalStateException.class, source::createCancellation);
+                assertTrue(source.edit(sourceId));
+                assertEquals(TradeStatus.Cancelled, source.status());
+                assertFalse(source.canCreateCancellation());
+                assertEquals(code, source.currentRow().get("CancellationPayment__Code"));
+            }
+        }
+    }
+    /** Reverses a customer receipt through the original bank account. */
+    @Test
+    void cancelsReceipt() throws SQLException {
+        reversePayment(true);
+    }
+    /** Reverses a supplier payment through the original cash account. */
+    @Test
+    void cancelsSupplierPayment() throws SQLException {
+        reversePayment(false);
+    }
+    /** Refuses a partial reversal and rechecks the original at both save and post. */
+    @Test
+    void checksOriginalPayment() throws SQLException {
+        try (var source = payment("CustomerReceipt")) {
+            postOriginal(source, true);
+            try (var reversal = source.createCancellation()) {
+                var row = reversal.currentRow();
+                row.set("Amount", BigDecimal.TEN);
+                assertThrows(IllegalStateException.class, () -> reversal.commit(true));
+                row.set("Amount", new BigDecimal("25.1250"));
+                row.set("ExchangeRate", BigDecimal.ONE);
+                assertThrows(IllegalStateException.class, () -> reversal.commit(true));
+                row.set("ExchangeRate", new BigDecimal("1.20"));
+                row.set("PaymentMethodId", null);
+                assertThrows(IllegalStateException.class, () -> reversal.commit(true));
+                row.set("PaymentMethodId", source.currentRow().get("PaymentMethodId"));
+                reversal.commit(true);
+                store().execSql("update Payment set Amount=30, UnappliedAmount=4.875 where StatusId=2");
+                assertTrue(assertThrows(IllegalStateException.class, reversal::post).getMessage().contains("preserve"));
+                assertEquals(1, store().integerResult("select count(*) from JournalEntry", -1));
+            }
+        }
+    }
+    /** Only the first cancellation may reverse the original even if both drafts were already saved. */
+    @Test
+    void rejectsSecondReversal() throws SQLException {
+        try (var source = payment("CustomerReceipt")) {
+            postOriginal(source, true);
+            try (var first = source.createCancellation(); var second = source.createCancellation()) {
+                first.commit(true);
+                second.commit(true);
+                first.post();
+                assertTrue(assertThrows(IllegalStateException.class, second::post).getMessage().contains("uncancelled"));
+                assertThrows(IllegalStateException.class, () -> second.commit(true));
+                assertEquals(2, store().integerResult("select count(*) from JournalEntry", -1));
+                assertEquals(4, store().integerResult("select count(*) from FinanceMovement where SourceTable='Payment'", -1));
+                assertEquals(2, store().integerResult("select count(*) from FinanceBalance where Balance=0", -1));
+            }
+        }
+    }
+    /** Rejects a cancellation targeting the wrong type or a missing original account movement. */
+    @Test
+    void checksTargetAndSourceMovement() throws SQLException {
+        try (var source = payment("CustomerReceipt")) {
+            postOriginal(source, true);
+            try (var reversal = source.createCancellation()) {
+                store().execSql("""
+                        update DocumentType set CancellationTargetId=(select Id from DocumentType where Code='SUP-PAY')
+                        where Code='CUS-REC-CANCEL'
+                        """);
+                assertThrows(IllegalStateException.class, () -> reversal.commit(true));
+                store().execSql("""
+                        update DocumentType set CancellationTargetId=(select Id from DocumentType where Code='CUS-REC')
+                        where Code='CUS-REC-CANCEL'
+                        """);
+                reversal.commit(true);
+                store().execSql("update FinanceMovement set SourceTable='Missing' where CompanyBankAccountId is not null");
+                assertTrue(assertThrows(IllegalStateException.class, reversal::post).getMessage().contains("movement"));
+                assertEquals(0, store().integerResult("select count(*) from FinanceMovement where CancellationMovementId is not null", -1));
+                assertEquals(1, store().integerResult("select count(*) from JournalEntry", -1));
+                assertEquals(2, store().integerResult("select count(*) from FinanceBalance where Balance<>0", -1));
+            }
+        }
+    }
+    /** A missing source journal rolls back both movement links and the reversing journal. */
+    @Test
+    void rollsBackMissingJournal() throws SQLException {
+        try (var source = payment("CustomerReceipt")) {
+            postOriginal(source, true);
+            try (var reversal = source.createCancellation()) {
+                var id = reversal.commit(true);
+                store().execSql("update JournalEntry set SourceTable='Missing'");
+                assertTrue(assertThrows(IllegalStateException.class, reversal::post).getMessage().contains("journal"));
+                assertEquals(1, store().integerResult("select count(*) from JournalEntry", -1));
+                assertEquals(2, store().integerResult("""
+                        select count(*) from FinanceMovement
+                        where SourceTable='Payment' and CancellationMovementId is null and CancelledMovementId is null
+                        """, -1));
+                assertEquals(2, store().integerResult("select count(*) from FinanceBalance where Balance<>0", -1));
+                assertTrue(reversal.edit(id));
+                assertEquals(TradeStatus.Draft, reversal.status());
+                store().execSql("update JournalEntry set SourceTable='Payment'");
+                reversal.post();
+                checkReversal(source.id(), id);
+            }
         }
     }
 }
