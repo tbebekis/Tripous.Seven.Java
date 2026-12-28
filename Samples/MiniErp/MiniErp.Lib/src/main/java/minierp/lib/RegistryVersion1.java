@@ -45,13 +45,28 @@ public class RegistryVersion1 extends RegistryVersion {
         RegistryTaxSetup.registerTaxClause();
         RegistryTaxSetup.registerTaxRate();
         RegistryTaxSetup.registerTaxRule();
+        RegistryGeneralSetup.registerCountry();
+        RegistryGeneralSetup.registerCurrency();
+        RegistryGeneralSetup.registerCustomerCategory();
         RegistryTaxSetup.registerTaxProductGroup();
+        RegistryProductSetup.registerCategory();
+        RegistryProductSetup.registerUnitOfMeasure();
+        RegistryProductSetup.registerProductGroup();
+        RegistryProductSetup.registerProductAttributeGroup();
         RegistryProduct.registerProduct();
         RegistryTaxSetup.registerTaxOffice();
         RegistryTaxSetup.registerTaxBusinessGroup();
+        RegistryGeneralSetup.registerPersonRoleType();
+        RegistryGeneralSetup.registerContactType();
         RegistryPerson.registerPerson();
+        RegistryGeneralSetup.registerBank();
         RegistryCompany.registerCompany();
         RegistryWarehouse.registerWarehouse();
+        RegistryPaymentSetup.registerPaymentTerm();
+        RegistryPaymentSetup.registerPaymentMethod();
+        RegistryProjects.registerCostCenter();
+        RegistryProjects.registerProject();
+        RegistryPaymentSetup.registerPriceListType();
         RegistryTaxSetup.registerTaxJurisdiction();
     }
 
