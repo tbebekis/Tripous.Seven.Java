@@ -16,6 +16,7 @@ import java.util.List;
 import minierp.common.TradeStatus;
 import minierp.common.TradeType;
 import org.junit.jupiter.api.Test;
+import tripous.Json;
 import tripous.UserContext;
 import tripous.data.*;
 
@@ -35,6 +36,16 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
         protected int tradeType() {
             return TradeType.Sales.value();
         }
+        /** Returns the required partner role. */
+        @Override
+        protected String partnerRole() {
+            return "CUS";
+        }
+        /** Returns the partner label for validation. */
+        @Override
+        protected String partnerTitle() {
+            return "customer";
+        }
     }
 
     /** Supplies the purchase document type for the shared lifecycle tests. */
@@ -48,6 +59,16 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
         @Override
         protected int tradeType() {
             return TradeType.Purchases.value();
+        }
+        /** Returns the required partner role. */
+        @Override
+        protected String partnerRole() {
+            return "SUP";
+        }
+        /** Returns the partner label for validation. */
+        @Override
+        protected String partnerTitle() {
+            return "supplier";
         }
     }
 
@@ -191,6 +212,122 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
             assertEquals("Saved", module.currentRow().get("ExternalRef"));
             module.delete(id);
             assertFalse(module.edit(id));
+        }
+    }
+
+    //  ● Trading partners
+    /** Selects a customer with distinct billing and shipping addresses. */
+    private String customer() throws SQLException {
+        return store().stringResult("select Id from Person where Code='CUST-ACME'");
+    }
+    /** Verifies classification, separate addresses and jurisdiction invalidation. */
+    @Test
+    void partnerChanges() throws SQLException {
+        try (var module = open("SalesOrder")) {
+            module.insert();
+            var row = module.currentRow();
+            var jurisdiction = store().stringResult("select Id from TaxJurisdiction where Code='GR'");
+            row.set("OriginTaxJurisdictionId", jurisdiction);
+            row.set("DestinationTaxJurisdictionId", jurisdiction);
+            row.set("PersonId", customer());
+            assertEquals(store().stringResult("select TaxBusinessGroupId from Person where Code='CUST-ACME'"),
+                    row.get("TaxBusinessGroupId"));
+            assertEquals("10 Ermou Street", row.get("BillingAddressLine1"));
+            assertEquals("20 Iera Odos", row.get("ShippingAddressLine1"));
+            assertTrue(row.isNull("DestinationTaxJurisdictionId"));
+            assertEquals(jurisdiction, row.get("OriginTaxJurisdictionId"));
+            row.set("DestinationTaxJurisdictionId", jurisdiction);
+            row.set("BranchId", null);
+            assertTrue(row.isNull("OriginTaxJurisdictionId"));
+            assertEquals(jurisdiction, row.get("DestinationTaxJurisdictionId"));
+            row.set("ShippingRegion", "Attica");
+            assertTrue(row.isNull("DestinationTaxJurisdictionId"));
+            row.set("PersonId", store().stringResult("select Id from Person where Code='CUST-NORTH'"));
+            assertEquals("Marousi", row.get("ShippingCity"));
+            assertTrue(row.isNull("ShippingRegion"));
+            row.set("PersonId", null);
+            for (String name : List.of("TaxBusinessGroupId", "BillingName", "BillingCity", "ShippingName", "ShippingCountryId")) {
+                assertTrue(row.isNull(name), name);
+            }
+        }
+    }
+    /** Prefers a main address over an unrelated default, then falls back to the default or clears both. */
+    @Test
+    void addressFallback() throws SQLException {
+        var params = new SqlParams().add("Id", customer()).add("City", "A".repeat(90)).add("Postal", "1".repeat(30));
+        store().execSql("""
+                update PersonAddress set AddressTypeId=1, IsDefault=0, City=:City, PostalCode=:Postal
+                where PersonId=:Id and AddressTypeId=2
+                """, params);
+        var key = new SqlParams().add("Id", customer());
+        store().execSql("update PersonAddress set AddressTypeId=4, IsDefault=2 where PersonId=:Id and AddressTypeId=3", key);
+        try (var module = open("SalesOrder")) {
+            module.insert();
+            var row = module.currentRow();
+            row.set("PersonId", customer());
+            assertEquals("A".repeat(64), row.get("BillingCity"));
+            assertEquals("1".repeat(20), row.get("ShippingPostalCode"));
+            assertEquals("10 Ermou Street", row.get("ShippingAddressLine1"));
+            store().execSql("update PersonAddress set AddressTypeId=4 where PersonId=:Id", key);
+            row.set("PersonId", null);
+            row.set("PersonId", customer());
+            assertEquals("20 Iera Odos", row.get("BillingAddressLine1"));
+            store().execSql("delete from PersonAddress where PersonId=:Id", key);
+            row.set("PersonId", store().stringResult("select Id from Person where Code='CUST-NORTH'"));
+            row.set("PersonId", customer());
+            assertTrue(row.isNull("BillingName"));
+            assertTrue(row.isNull("ShippingName"));
+        }
+    }
+    /** Collects all missing fields on orders and allows billing alone on invoices. */
+    @Test
+    void requiredAddresses() throws SQLException {
+        try (var order = open("SalesOrder"); var invoice = open("PurchaseInvoice")) {
+            order.insert();
+            var row = order.currentRow();
+            row.set("PersonId", customer());
+            row.set("BillingCity", "\u00a0");
+            row.set("ShippingCountryId", null);
+            var error = assertThrows(IllegalStateException.class, () -> order.checkCanCommit(true));
+            assertEquals("Billing city is required." + System.lineSeparator() + "Shipping country is required.", error.getMessage());
+            invoice.insert();
+            invoice.currentRow().set("PersonId", store().stringResult("select SupplierId from ProductSupplier"));
+            invoice.currentRow().set("ShippingName", null);
+            invoice.checkCanCommit(true);
+            invoice.currentRow().set("TaxBusinessGroupId", null);
+            var tax = assertThrows(IllegalStateException.class, () -> invoice.checkCanCommit(true));
+            assertEquals("Tax business group is required.", tax.getMessage());
+        }
+    }
+    /** Rechecks active status and role at save even if the partner was valid when selected. */
+    @Test
+    void partnerRoles() throws SQLException {
+        try (var order = open("SalesOrder"); var invoice = open("PurchaseInvoice")) {
+            order.insert();
+            invoice.insert();
+            invoice.currentRow().set("PersonId", customer());
+            order.currentRow().set("PersonId", store().stringResult("select SupplierId from ProductSupplier"));
+            assertEquals("Select an active supplier.", assertThrows(IllegalStateException.class, () -> invoice.commit(true)).getMessage());
+            assertEquals("Select an active customer.", assertThrows(IllegalStateException.class, () -> order.commit(true)).getMessage());
+            order.currentRow().set("PersonId", customer());
+            store().execSql("update Person set IsActive=0 where Code='CUST-ACME'");
+            assertEquals("Select an active customer.", assertThrows(IllegalStateException.class, () -> order.commit(true)).getMessage());
+        }
+    }
+    /** A remote partner edit refreshes addresses, while saving retains a manually edited snapshot. */
+    @Test
+    void remotePartner() throws SQLException {
+        try (var client = open("SalesOrder"); var calculator = open("SalesOrder"); var server = open("SalesOrder")) {
+            client.insert();
+            client.currentRow().set("PersonId", customer());
+            client.currentRow().set("BillingCity", "Old city");
+            var packet = Json.deserialize(Json.serialize(new JsonDataModule(client)), JsonDataModule.class);
+            calculator.jsonCalculate(packet, "Trade", "PersonId", null);
+            assertEquals("Athens", calculator.currentRow().get("BillingCity"));
+            calculator.currentRow().set("BillingCity", "Customer site");
+            server.jsonCommit(Json.deserialize(Json.serialize(new JsonDataModule(calculator)), JsonDataModule.class));
+            assertEquals("Customer site", server.currentRow().get("BillingCity"));
+            assertEquals("20 Iera Odos", server.currentRow().get("ShippingAddressLine1"));
         }
     }
 }
