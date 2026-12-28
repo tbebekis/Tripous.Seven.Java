@@ -11,8 +11,12 @@ package minierp.lib;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
+import java.util.Objects;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 
@@ -20,6 +24,7 @@ import minierp.common.StockTradeOperation;
 import minierp.common.TradeStatus;
 import minierp.common.TradeType;
 import tripous.Strings;
+import tripous.Sys;
 import tripous.TripousRuntimeException;
 import tripous.data.*;
 
@@ -267,21 +272,135 @@ public final class StockTradeDataModule extends DocumentDataModule {
         }
     }
 
+    //  ● Cancellations
+    /** Reports whether the loaded document is an unchanged, unreversed original. */
+    public boolean canCreateCancellation() {
+        return isPosted() && !hasChanges() && !isCancellation()
+                && !Sys.toBoolean(currentRow().get("IsCancelled")) && currentRow().isNull("CancelledByStockTradeId");
+    }
+    /** Returns the opposite stock operation. Transfers reverse their warehouses instead. */
+    private static StockTradeOperation reverseOperation(StockTradeOperation original) {
+        return switch (original) {
+            case Receipt -> StockTradeOperation.Issue;
+            case Issue -> StockTradeOperation.Receipt;
+            case Transfer -> StockTradeOperation.Transfer;
+            case None -> throw new IllegalStateException("The original transaction has no stock operation.");
+        };
+    }
+    /** Reloads the posted document and returns an unsaved reversal owned by the caller. */
+    public StockTradeDataModule createCancellation() throws SQLException {
+        if (!canCreateCancellation()) {
+            throw new IllegalStateException("Only a posted stock transaction can be cancelled.");
+        }
+        try (var source = (StockTradeDataModule) moduleDef().create(userContext())) {
+            if (!source.edit(id()) || !source.canCreateCancellation()) {
+                throw new IllegalStateException("The selected stock transaction can no longer be cancelled.");
+            }
+            var draft = (StockTradeDataModule) moduleDef().create(userContext());
+            try {
+                draft.insert();
+                var row = draft.currentRow();
+                var original = source.currentRow();
+                boolean transfer = source.operation() == StockTradeOperation.Transfer;
+                row.set("CancelsStockTradeId", source.id());
+                row.set("CancelsStockTrade__Code", original.get("Code"));
+                row.set("OperationTypeId", reverseOperation(source.operation()).value());
+                row.set("WarehouseId", original.get(transfer ? "ToWarehouseId" : "WarehouseId"));
+                row.set("ToWarehouseId", transfer ? original.get("WarehouseId") : null);
+                row.set("Remarks", "Cancellation of " + original.get("Code"));
+                var lines = new ArrayList<>(source.tblLines.rows());
+                lines.sort(Comparator.comparingInt(line -> (int) line.get("DisplayOrder")));
+                var fields = List.of("ProductId", "ProductCode", "ProductName", "UnitOfMeasureId", "UnitOfMeasureName",
+                        "UnitRatio", "Quantity", "PrimaryQuantity", "UnitCost", "CostAmount", "Remarks");
+                for (var originalLine : lines) {
+                    var line = draft.tblLines.newRow();
+                    for (String field : fields) {
+                        line.set(field, originalLine.get(field));
+                    }
+                    line.set("WarehouseId", transfer ? row.get("WarehouseId") : originalLine.get("WarehouseId"));
+                    line.set("SourceStockTradeLineId", originalLine.get("Id"));
+                    draft.tblLines.addRow(line);
+                }
+                return draft;
+            } catch (SQLException | RuntimeException error) {
+                draft.close();
+                throw error;
+            }
+        }
+    }
+    /** Compares the posted conversion, quantities and costs independently of JDBC decimal scale. */
+    private static boolean sameAmounts(DataRow line, DataRow original) {
+        for (String field : List.of("UnitRatio", "Quantity", "PrimaryQuantity", "UnitCost", "CostAmount")) {
+            if (line.isNull(field) || original.isNull(field)
+                    || ((BigDecimal) line.get(field)).compareTo(new BigDecimal(original.get(field).toString())) != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+    /** Locks the original and matches every cancellation line exactly once before moving stock. */
+    private Object validateCancellation(SqlTransactionContext transaction) throws SQLException {
+        var sourceId = currentRow().get("CancelsStockTradeId");
+        var source = lockRow(transaction, "StockTrade", sourceId);
+        if (source == null || ((Number) source.get("StatusId")).intValue() != TradeStatus.Posted.value()
+                || Sys.toBoolean(source.get("IsCancelled")) || !source.isNull("CancelsStockTradeId")
+                || !source.isNull("CancelledByStockTradeId")) {
+            throw new IllegalStateException("The source stock transaction is not available for cancellation.");
+        }
+        var originalOperation = StockTradeOperation.fromValue(((Number) source.get("OperationTypeId")).intValue());
+        boolean transfer = originalOperation == StockTradeOperation.Transfer;
+        if (operation() != reverseOperation(originalOperation)
+                || !Objects.equals(currentRow().get("WarehouseId"), source.get(transfer ? "ToWarehouseId" : "WarehouseId"))
+                || !Objects.equals(currentRow().get("ToWarehouseId"), transfer ? source.get("WarehouseId") : null)) {
+            throw new IllegalStateException("The cancellation must reverse the original operation and warehouses.");
+        }
+        try (var tblSource = store().select(transaction, "select * from StockTradeLine where StockTradeId=:Id",
+                new SqlParams().add("Id", sourceId))) {
+            var originals = new TreeMap<String, DataRow>(String.CASE_INSENSITIVE_ORDER);
+            for (var original : tblSource.rows()) {
+                if (originals.put((String) original.get("Id"), original) != null) {
+                    throw new IllegalStateException("Duplicate original stock line.");
+                }
+            }
+            for (var line : tblLines.rows()) {
+                String key = (String) line.get("SourceStockTradeLineId");
+                var original = key == null ? null : originals.remove(key);
+                if (original == null || !Objects.equals(line.get("WarehouseId"),
+                        transfer ? source.get("ToWarehouseId") : original.get("WarehouseId"))
+                        || !Objects.equals(line.get("ProductId"), original.get("ProductId"))
+                        || !Objects.equals(line.get("UnitOfMeasureId"), original.get("UnitOfMeasureId"))
+                        || !sameAmounts(line, original)) {
+                    throw new IllegalStateException("Cancellation lines must preserve the original products, quantities and costs.");
+                }
+            }
+            if (!originals.isEmpty()) {
+                throw new IllegalStateException("The cancellation must contain all original stock lines.");
+            }
+        }
+        return sourceId;
+    }
+    /** Links the locked original to its posted reversal in the same transaction. */
+    private void markCancelled(SqlTransactionContext transaction, Object sourceId) throws SQLException {
+        store().execSql(transaction, """
+                update StockTrade set StatusId=:Status, IsCancelled=1, CancelledByStockTradeId=:CancellationId,
+                    CancelledAt=:Now, CancelledBy=:User where Id=:Id
+                """, new SqlParams().add("Status", TradeStatus.Cancelled.value()).add("CancellationId", id())
+                .add("Now", LocalDateTime.now(ZoneOffset.UTC)).add("User", currentUserId()).add("Id", sourceId));
+    }
+
     //  ● Posting
-    /** Requires saved lines and prevents treating reversals as ordinary transactions. */
+    /** Requires at least one saved line before posting. */
     @Override
     protected void checkCanPost() throws SQLException {
         super.checkCanPost();
         if (tblLines.rows().isEmpty()) {
             throw new IllegalStateException("Add at least one stock transaction line.");
         }
-        if (isCancellation()) {
-            throw new UnsupportedOperationException("Stock cancellations require validation of the original transaction.");
-        }
     }
     /** Locks warehouses in a consistent order before acquiring individual product balances. */
     @Override
     protected void onDocumentPosted(SqlTransactionContext transaction, String code, DataRow documentType) throws SQLException {
+        var sourceId = isCancellation() ? validateCancellation(transaction) : null;
         var lines = new ArrayList<>(tblLines.rows());
         lines.sort(Comparator.comparing((DataRow line) -> (String) line.get("ProductId")).thenComparing(this::sourceWarehouse));
         String destination = (String) currentRow().get("ToWarehouseId");
@@ -312,7 +431,7 @@ public final class StockTradeDataModule extends DocumentDataModule {
             var balance = lockStockBalance(transaction, product, source);
             var quantity = (BigDecimal) line.get("PrimaryQuantity");
             boolean receipt = operation == StockTradeOperation.Receipt;
-            var unitCost = receipt ? (BigDecimal) line.get("UnitCost")
+            var unitCost = sourceId != null || receipt ? (BigDecimal) line.get("UnitCost")
                     : balance == null ? BigDecimal.ZERO : new BigDecimal(balance.get("AverageUnitCost").toString());
             var cost = roundStockAmount(quantity.multiply(unitCost));
             applyStockMovement(transaction, code, line, warehouses.get(source), balance, receipt ? 1 : -1,
@@ -328,5 +447,8 @@ public final class StockTradeDataModule extends DocumentDataModule {
         }
         store().execSql(transaction, "update StockTrade set TotalCostAmount=:Total where Id=:Id",
                 new SqlParams().add("Total", roundStockAmount(total)).add("Id", id()));
+        if (sourceId != null) {
+            markCancelled(transaction, sourceId);
+        }
     }
 }

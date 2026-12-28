@@ -13,6 +13,7 @@ import java.sql.SQLException;
 import java.time.LocalDate;
 
 import minierp.common.StockTradeOperation;
+import minierp.common.TradeStatus;
 import minierp.common.TradeType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -341,6 +342,146 @@ class StockTradeDataModuleTest extends RegistryVersion2Fixture {
             var failure = assertThrows(IllegalStateException.class, module::post);
             assertEquals("Stock value cannot become negative.", failure.getMessage());
             balance(warehouse, "3", "2", "0.6667");
+        }
+    }
+
+    //  ● Cancellations
+    /** Posts the saved transaction and reloads the original for cancellation. */
+    private void postOriginal(StockTradeDataModule source) throws SQLException {
+        var id = source.id();
+        assertFalse(source.canCreateCancellation());
+        source.post();
+        assertTrue(source.edit(id));
+        assertTrue(source.canCreateCancellation());
+    }
+    /** Reverses a receipt at its historical cost after a later receipt changed the average. */
+    @Test
+    void reverseReceipt() throws SQLException {
+        resetStock();
+        try (var source = stock(); var later = stock()) {
+            save(source, StockTradeOperation.Receipt, 2, 4, true);
+            postOriginal(source);
+            save(later, StockTradeOperation.Receipt, 24, 8, false);
+            later.post();
+            balance(warehouse, "48", "288", "6");
+            store().execSql("update ProductUnitOfMeasure set IsActive=0 where Ratio=12");
+            try (var reversal = source.createCancellation(); var competing = source.createCancellation()) {
+                assertEquals(DataMode.Insert, reversal.state());
+                assertEquals(StockTradeOperation.Issue.value(), reversal.currentRow().get("OperationTypeId"));
+                assertEquals(source.id(), reversal.currentRow().get("CancelsStockTradeId"));
+                assertEquals(source.currentRow().get("Code"), reversal.currentRow().get("CancelsStockTrade__Code"));
+                var line = reversal.getTable("StockTradeLine").rows().getFirst();
+                assertEquals(source.getTable("StockTradeLine").rows().getFirst().get("Id"), line.get("SourceStockTradeLineId"));
+                amount(line, "UnitRatio", "12");
+                amount(reversal.currentRow(), "TotalCostAmount", "96");
+                var reversalId = reversal.commit(true);
+                competing.commit(true);
+                var code = reversal.post();
+                var movement = balance(warehouse, "24", "192", "8");
+                assertEquals(code, movement.get("DocumentCode"));
+                amount(movement, "UnitCost", "4");
+                amount(movement, "Direction", "-1");
+                assertTrue(reversal.edit(reversalId));
+                assertFalse(reversal.canCreateCancellation());
+                assertThrows(IllegalStateException.class, reversal::createCancellation);
+                int next = nextNumber();
+                assertThrows(IllegalStateException.class, competing::post);
+                assertEquals(next, nextNumber());
+                assertThrows(IllegalStateException.class, source::createCancellation);
+                assertTrue(source.edit(source.id()));
+                assertEquals(TradeStatus.Cancelled, source.status());
+                assertFalse(source.canCreateCancellation());
+                var row = source.currentRow();
+                assertEquals(reversalId, row.get("CancelledByStockTradeId"));
+                assertFalse(row.isNull("CancelledAt"));
+                assertFalse(row.isNull("CancelledBy"));
+                balance(warehouse, "24", "192", "8");
+            }
+        }
+    }
+    /** A reversed issue returns its original quantity and cost to the line warehouse. */
+    @Test
+    void reverseIssue() throws SQLException {
+        resetStock();
+        try (var source = stock()) {
+            save(source, StockTradeOperation.Receipt, 12, 3, false);
+            source.getTable("StockTradeLine").rows().getFirst().set("WarehouseId", destination);
+            source.commit(true);
+            source.post();
+            save(source, StockTradeOperation.Issue, 7, 100, false);
+            source.getTable("StockTradeLine").rows().getFirst().set("WarehouseId", destination);
+            source.commit(true);
+            postOriginal(source);
+            balance(destination, "5", "15", "3");
+            try (var reversal = source.createCancellation()) {
+                assertEquals(StockTradeOperation.Receipt.value(), reversal.currentRow().get("OperationTypeId"));
+                assertEquals(destination, reversal.getTable("StockTradeLine").rows().getFirst().get("WarehouseId"));
+                reversal.commit(true);
+                reversal.post();
+                amount(balance(destination, "12", "36", "3"), "Direction", "1");
+            }
+        }
+    }
+    /** Reverses both transfer movements and rolls them back if the final link cannot be written. */
+    @Test
+    void reverseTransfer() throws SQLException {
+        resetStock();
+        try (var source = stock()) {
+            save(source, StockTradeOperation.Receipt, 20, 7, false);
+            source.post();
+            save(source, StockTradeOperation.Transfer, 8, 0, false);
+            postOriginal(source);
+            try (var reversal = source.createCancellation()) {
+                assertEquals(destination, reversal.currentRow().get("WarehouseId"));
+                assertEquals(warehouse, reversal.currentRow().get("ToWarehouseId"));
+                assertEquals(destination, reversal.getTable("StockTradeLine").rows().getFirst().get("WarehouseId"));
+                reversal.commit(true);
+                int next = nextNumber();
+                store().execSql("""
+                        create trigger reject_link before update of CancelledByStockTradeId on StockTrade
+                        begin select raise(abort, 'Rejected cancellation link'); end
+                        """);
+                assertThrows(SQLException.class, reversal::post);
+                assertEquals(next, nextNumber());
+                balance(warehouse, "12", "84", "7");
+                balance(destination, "8", "56", "7");
+                store().execSql("drop trigger reject_link");
+                var code = reversal.post();
+                assertEquals(code, balance(destination, "0", "0", "0").get("DocumentCode"));
+                assertEquals(code, balance(warehouse, "20", "140", "7").get("DocumentCode"));
+            }
+        }
+    }
+    /** Rejects partial, repeated or altered lines and changes to the header warehouse. */
+    @Test
+    void invalidReversals() throws SQLException {
+        resetStock();
+        try (var source = stock()) {
+            save(source, StockTradeOperation.Receipt, 2, 4, false);
+            var extra = addLine(source);
+            extra.set("Quantity", BigDecimal.TWO);
+            extra.set("UnitCost", BigDecimal.valueOf(4));
+            source.commit(true);
+            postOriginal(source);
+            int next = nextNumber();
+            for (String change : new String[] { "remove", "duplicate", "cost", "quantity", "warehouse", "operation" }) {
+                try (var reversal = source.createCancellation()) {
+                    var lines = reversal.getTable("StockTradeLine").rows();
+                    var line = lines.getFirst();
+                    switch (change) {
+                        case "remove" -> line.remove();
+                        case "duplicate" -> line.set("SourceStockTradeLineId", lines.getLast().get("SourceStockTradeLineId"));
+                        case "cost" -> line.set("UnitCost", BigDecimal.ONE);
+                        case "quantity" -> line.set("Quantity", BigDecimal.ONE);
+                        case "warehouse" -> reversal.currentRow().set("WarehouseId", destination);
+                        case "operation" -> reversal.currentRow().set("OperationTypeId", StockTradeOperation.Receipt.value());
+                    }
+                    reversal.commit(true);
+                    assertThrows(IllegalStateException.class, reversal::post, change);
+                    assertEquals(next, nextNumber());
+                    balance(warehouse, "4", "16", "4");
+                }
+            }
         }
     }
 }
