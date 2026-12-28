@@ -15,6 +15,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -247,8 +248,15 @@ public abstract class TradeDataModule extends DocumentDataModule {
         }
         return ratio;
     }
-    /** Checks commercial quantities and stores the primary quantity at the resolved ratio. */
+    /** Gives an explicit line warehouse precedence over the header default. */
+    private String warehouseId(DataRow line) {
+        return (String) (line.isNull("WarehouseId") ? currentRow().get("WarehouseId") : line.get("WarehouseId"));
+    }
+    /** Checks quantities and captures the effective warehouse and primary quantity when saving. */
     private void prepareCommercialLines(boolean saving) throws SQLException {
+        boolean movesStock = isStockDocument() && store().selectResult("""
+                select Id from DocumentType where Id=:Id and AffectsStock<>0 and StockDirection<>0
+                """, null, new SqlParams().add("Id", currentRow().get("DocumentTypeId"))) != null;
         int position = 0;
         for (var line : getTable("TradeLine").rows()) {
             position++;
@@ -261,6 +269,16 @@ public abstract class TradeDataModule extends DocumentDataModule {
                 throw new IllegalStateException("Line " + position + ": Select a product.");
             }
             var ratio = resolveCommercialUnit(line, position, saving);
+            if (movesStock) {
+                String warehouse = warehouseId(line);
+                if (store().selectResult("select Id from Warehouse where Id=:Id and IsActive<>0", null,
+                        new SqlParams().add("Id", warehouse)) == null) {
+                    throw new IllegalStateException("Line " + position + ": Select an active warehouse for the stock movement.");
+                }
+                if (saving) {
+                    line.set("WarehouseId", warehouse);
+                }
+            }
             if (saving) {
                 line.set("PrimaryUnitQuantity", roundAmount(quantity.multiply(ratio)));
             }
@@ -595,6 +613,36 @@ public abstract class TradeDataModule extends DocumentDataModule {
         }
     }
 
+    //  ● Stock valuation
+    /** Values incoming purchases after both discounts and other movements at the current average cost. */
+    private void postStockMovement(SqlTransactionContext transaction, String code, int direction, DataRow line)
+            throws SQLException {
+        String warehouseId = warehouseId(line);
+        var warehouse = lockRow(transaction, "Warehouse", warehouseId);
+        if (warehouse == null || !Sys.toBoolean(warehouse.get("IsActive"))) {
+            throw new IllegalStateException("The selected stock warehouse is unavailable.");
+        }
+        var balance = lockStockBalance(transaction, line.get("ProductId"), warehouseId);
+        var quantity = amount(line, "PrimaryUnitQuantity");
+        if (quantity.signum() <= 0 || line.isNull("UnitOfMeasureId")) {
+            throw new IllegalStateException("A valid unit and positive quantity are required for stock movement.");
+        }
+        BigDecimal unitCost;
+        BigDecimal cost;
+        if (tradeType() == TradeType.Purchases.value() && direction > 0) {
+            cost = roundAmount(amount(line, "NetAmount").subtract(amount(line, "DocumentDiscountAmount")));
+            if (cost.signum() < 0) {
+                throw new IllegalStateException("Net stock cost cannot be negative.");
+            }
+            unitCost = cost.divide(quantity, 4, RoundingMode.HALF_UP);
+        } else {
+            unitCost = balance == null ? BigDecimal.ZERO : new BigDecimal(balance.get("AverageUnitCost").toString());
+            cost = roundAmount(quantity.multiply(unitCost));
+        }
+        applyStockMovement(transaction, code, line, warehouse, balance, direction, quantity, unitCost, cost,
+                (LocalDate) currentRow().get("TradeDate"));
+    }
+
     //  ● Financial movements
     /** Locks the partner and updates the balance in the document currency. */
     private void postFinanceMovement(SqlTransactionContext transaction, String code, int direction) throws SQLException {
@@ -772,6 +820,26 @@ public abstract class TradeDataModule extends DocumentDataModule {
     @Override
     protected final String statusFieldName() {
         return "TradeStatusId";
+    }
+
+    //  ● Stock posting
+    /** Identifies the sales and purchase families that post stock movements. */
+    boolean isStockDocument() {
+        return false;
+    }
+    /** Locks warehouses and product balances in a consistent order within the posting transaction. */
+    protected final void postStockMovements(SqlTransactionContext transaction, String code, DataRow documentType)
+            throws SQLException {
+        int direction = ((Number) documentType.get("StockDirection")).intValue();
+        if (!Sys.toBoolean(documentType.get("AffectsStock")) || direction == 0) {
+            return;
+        }
+        var lines = new ArrayList<>(tblLines.rows());
+        lines.sort(Comparator.comparing(this::warehouseId, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(line -> (String) line.get("ProductId"), String.CASE_INSENSITIVE_ORDER));
+        for (var line : lines) {
+            postStockMovement(transaction, code, direction, line);
+        }
     }
 
     //  ● Draft lifecycle

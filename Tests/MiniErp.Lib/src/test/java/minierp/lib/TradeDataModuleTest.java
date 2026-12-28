@@ -116,11 +116,55 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
         }
     }
 
+    /** Exercises the sales stock hook before the production family is registered. */
+    public static final class TestSalesDeliveryNote extends TestSalesOrder {
+        /** Resolves the installed delivery note type. */
+        @Override
+        protected String draftDocumentTypeId() throws SQLException {
+            return resolveDocumentTypeId("SAL-DN");
+        }
+        /** Enables warehouse validation for this family. */
+        @Override
+        boolean isStockDocument() {
+            return true;
+        }
+        /** Posts inventory after the shared posting effects. */
+        @Override
+        protected void onDocumentPosted(SqlTransactionContext transaction, String code, DataRow documentType) throws SQLException {
+            super.onDocumentPosted(transaction, code, documentType);
+            postStockMovements(transaction, code, documentType);
+        }
+    }
+
+    /** Exercises the purchase stock hook before the production family is registered. */
+    public static final class TestPurchaseDeliveryNote extends TestPurchaseInvoice {
+        /** Resolves the installed delivery note type. */
+        @Override
+        protected String draftDocumentTypeId() throws SQLException {
+            return resolveDocumentTypeId("PUR-DN");
+        }
+        /** Enables warehouse validation for this family. */
+        @Override
+        boolean isStockDocument() {
+            return true;
+        }
+        /** Posts inventory after the shared posting effects. */
+        @Override
+        protected void onDocumentPosted(SqlTransactionContext transaction, String code, DataRow documentType) throws SQLException {
+            super.onDocumentPosted(transaction, code, documentType);
+            postStockMovements(transaction, code, documentType);
+        }
+    }
+
     //  ● Fixture
     /** Registers test documents from both families before resolving the item trees. */
     @Override
     void registerDescriptors() {
         super.registerDescriptors();
+        RegistryTrade.registerTradeDocument("PurchaseDeliveryNote", "Purchase Delivery Notes",
+                TestPurchaseDeliveryNote.class, "PUR-DN", true);
+        RegistryTrade.registerTradeDocument("SalesDeliveryNote", "Sales Delivery Notes",
+                TestSalesDeliveryNote.class, "SAL-DN", false);
         RegistryTrade.registerTradeDocument("PurchaseCancellation", "Purchase Cancellations",
                 TestPurchaseCancellation.class, "PUR-CANCEL", true);
         RegistryTrade.registerTradeDocument("SalesCancellation", "Sales Cancellations",
@@ -136,7 +180,7 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
     }
     /** Compares a value without requiring the same decimal scale. */
     private void amount(DataRow row, String name, String expected) {
-        assertEquals(0, new BigDecimal(expected).compareTo((BigDecimal) row.get(name)), name);
+        assertEquals(0, new BigDecimal(expected).compareTo(new BigDecimal(row.get(name).toString())), name);
     }
 
     //  ● Descriptors and defaults
@@ -964,6 +1008,134 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
             module.commit(true);
             assertTrue(assertThrows(IllegalStateException.class, module::post).getMessage().contains("positive amount"));
             assertEquals(next, nextInvoiceNumber());
+        }
+    }
+
+    //  ● Commercial stock
+    /** Starts a delivery note with the specified header warehouse. */
+    private void startDelivery(TradeDataModule module, String warehouse) throws SQLException {
+        module.insert();
+        module.currentRow().set("PersonId", module.tradeType() == TradeType.Sales.value() ? customer()
+                : store().stringResult("select Id from Person where Code='SUP-HELIOS'"));
+        module.currentRow().set("WarehouseId", warehouse);
+    }
+    /** Adds a commercial line using the selected product's default unit. */
+    private DataRow deliveryLine(TradeDataModule module, String quantity, String price) throws SQLException {
+        var line = module.getTable("TradeLine").addNewRow();
+        line.set("ProductId", store().stringResult("select Id from Product where Code='000001'"));
+        line.set("Quantity", new BigDecimal(quantity));
+        line.set("UnitPrice", new BigDecimal(price));
+        return line;
+    }
+    /** Reads the posted movement and the balance that points to it. */
+    private DataRow movement(String code) throws SQLException {
+        return store().selectResults("""
+                select M.*, B.PrimaryQuantity as OnHand, B.TotalCostAmount, B.AverageUnitCost
+                from StockMovement M join StockBalance B on B.LastMovementId=M.Id
+                    and B.WarehouseId=M.WarehouseId and B.ProductId=M.ProductId
+                where M.SourceTable='TradeLine' and M.DocumentCode=:Code
+                """, new SqlParams().add("Code", code));
+    }
+    /** Values receipts net of both discounts and issues at the weighted primary-unit average. */
+    @Test
+    void commercialValuation() throws SQLException {
+        var box = prepareBox();
+        String warehouse = store().stringResult("select Id from Warehouse where Code='WH-000001'");
+        String other = store().stringResult("select Id from Warehouse where Code='WH-000002'");
+        store().execSql("delete from StockBalance where WarehouseId=:Id", new SqlParams().add("Id", warehouse));
+        try (var purchase = open("PurchaseDeliveryNote"); var sale = open("SalesDeliveryNote")) {
+            startDelivery(purchase, other);
+            var line = deliveryLine(purchase, "2", "120");
+            line.set("WarehouseId", warehouse);
+            line.set("DiscountPercent", BigDecimal.TEN);
+            purchase.currentRow().set("DiscountAmount", new BigDecimal("24"));
+            purchase.currentRow().set("ChargesAmount", BigDecimal.TEN);
+            purchase.commit(true);
+            var source = purchase.getTable("TradeLine").rows().getFirst().get("Id");
+            var receipt = movement(purchase.post());
+            assertEquals(source, receipt.get("SourceId"));
+            assertEquals(warehouse, receipt.get("WarehouseId"));
+            assertEquals(box, receipt.get("UnitOfMeasureId"));
+            amount(receipt, "Quantity", "2");
+            amount(receipt, "PrimaryQuantity", "24");
+            amount(receipt, "UnitCost", "8");
+            amount(receipt, "CostAmount", "192");
+            amount(receipt, "OnHand", "24");
+            startDelivery(purchase, warehouse);
+            deliveryLine(purchase, "1", "168");
+            purchase.commit(true);
+            assertEquals(warehouse, purchase.getTable("TradeLine").rows().getFirst().get("WarehouseId"));
+            receipt = movement(purchase.post());
+            amount(receipt, "OnHand", "36");
+            amount(receipt, "TotalCostAmount", "360");
+            amount(receipt, "AverageUnitCost", "10");
+            startDelivery(sale, warehouse);
+            deliveryLine(sale, "1", "500");
+            sale.commit(true);
+            var issue = movement(sale.post());
+            amount(issue, "Direction", "-1");
+            amount(issue, "CostAmount", "120");
+            amount(issue, "OnHand", "24");
+            amount(issue, "TotalCostAmount", "240");
+            amount(issue, "AverageUnitCost", "10");
+        }
+    }
+    /** Rejects a missing warehouse on save and a warehouse disabled after saving. */
+    @Test
+    void warehouseValidation() throws SQLException {
+        try (var module = open("PurchaseDeliveryNote")) {
+            startDelivery(module, null);
+            deliveryLine(module, "1", "100");
+            assertTrue(assertThrows(IllegalStateException.class, () -> module.commit(true)).getMessage().contains("active warehouse"));
+            module.currentRow().set("WarehouseId", store().stringResult("select Id from Warehouse where Code='WH-000001'"));
+            module.commit(true);
+            store().execSql("update Warehouse set IsActive=0 where Code='WH-000001'");
+            assertTrue(assertThrows(IllegalStateException.class, module::post).getMessage().contains("active warehouse"));
+        }
+    }
+    /** Both the document family and the stock settings must allow a movement. */
+    @Test
+    void stockSettings() throws SQLException {
+        try (var module = open("SalesDeliveryNote"); var order = open("SalesOrder")) {
+            for (String setting : List.of("AffectsStock=0", "AffectsStock=1, StockDirection=0")) {
+                store().execSql("update DocumentType set " + setting + " where Code='SAL-DN'");
+                startDelivery(module, null);
+                deliveryLine(module, "1", "50");
+                module.commit(true);
+                module.post();
+            }
+            store().execSql("update DocumentType set AffectsStock=1, StockDirection=-1 where Code='SAL-ORD'");
+            startDelivery(order, null);
+            deliveryLine(order, "1", "50");
+            order.commit(true);
+            order.post();
+            assertEquals(0, store().integerResult("select count(*) from StockMovement where SourceTable='TradeLine'", -1));
+        }
+    }
+    /** An insufficient second issue rolls back the first issue, balances and final numbering. */
+    @Test
+    void commercialStockRollback() throws SQLException {
+        String warehouse = store().stringResult("select Id from Warehouse where Code='WH-000001'");
+        store().execSql("update Warehouse set AllowNegativeStock=0");
+        String sql = "select NextNumber from " + DbConfig.sysNumberSeriesTableName() + " where Code='SalesDeliveryNote'";
+        int next = store().integerResult(sql, -1);
+        assertTrue(next > 0);
+        try (var module = open("SalesDeliveryNote")) {
+            startDelivery(module, warehouse);
+            deliveryLine(module, "60", "200");
+            deliveryLine(module, "50", "200");
+            var id = module.commit(true);
+            assertTrue(assertThrows(IllegalStateException.class, module::post).getMessage().contains("negative"));
+            assertEquals(next, store().integerResult(sql, -1));
+            assertEquals(0, store().integerResult("select count(*) from StockMovement where SourceTable='TradeLine'", -1));
+            assertTrue(module.edit(id));
+            assertEquals(TradeStatus.Draft, module.status());
+            module.getTable("TradeLine").rows().getLast().set("Quantity", new BigDecimal("40"));
+            module.commit(true);
+            var last = movement(module.post());
+            amount(last, "OnHand", "0");
+            amount(last, "TotalCostAmount", "0");
+            amount(last, "AverageUnitCost", "0");
         }
     }
 }
