@@ -10,6 +10,6 @@
 module minierp.lib {
     requires transitive tripous.data;
     requires transitive minierp.common;
-    requires samples.shared;
+    requires transitive samples.shared;
     exports minierp.lib;
 }

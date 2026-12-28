@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import tripous.AppUser;
 import tripous.Strings;
 import tripous.data.*;
+import tripous.samples.FirstAccountCreator;
 
 /** Coordinates first-run setup and publishes the account service after successful preparation. */
 public abstract class AppDbBase {
@@ -50,20 +51,22 @@ public abstract class AppDbBase {
         provider.ensureConnection(info);
         SystemSchema.register(info.name()).execute();
         Registry.registerSchemas(info.name()).execute();
-        if (!loadSampleData) {
-            return new AppUserAccounts(info);
+        return new AppUserAccounts(info);
+    }
+    /** Installs the administrator and optional samples atomically for either setup path. */
+    private AppUser createFirstAccount(DbConnectionInfo info, AppUserAccounts service, String userName,
+                                       String fullName, String password) throws SQLException {
+        if (service.hasUsers()) {
+            return null;
         }
-        // FirstAccount.bootstrap uses the same service before the host publishes it.
-        return new AppUserAccounts(info) {
-            /** Includes sample records in the transaction opened by either first-account path. */
-            @Override
-            public AppUser createFirstAdministrator(SqlTransactionContext transaction, String userName, String fullName,
-                    String password) throws SQLException {
-                var user = super.createFirstAdministrator(transaction, userName, fullName, password);
+        try (var transaction = new SqlStore(info).beginTransactionContext()) {
+            var user = service.createFirstAdministrator(transaction, userName, fullName, password);
+            if (loadSampleData) {
                 SampleData.load(info, transaction, user.id());
-                return user;
             }
-        };
+            transaction.commit();
+            return user;
+        }
     }
 
     //  ● Construction
@@ -106,8 +109,8 @@ public abstract class AppDbBase {
             }
         }
     }
-    /** Allows the host to initialize account-dependent services. */
-    protected void onPrepared(AppUserAccounts accounts) throws SQLException {
+    /** Allows the host to run configured setup before publishing the ready database. */
+    protected void onPrepared(FirstAccountCreator createAccount) throws SQLException {
     }
     /** Lists enabled login cultures with the default language first. */
     public static String[] loadLoginCultures() throws SQLException {
@@ -134,8 +137,10 @@ public abstract class AppDbBase {
         if (accounts != null) {
             return;
         }
-        var info = connection;
-        if (info == null) {
+        DbConnectionInfo info;
+        if (connection != null) {
+            info = connection;
+        } else {
             if (serverType == null || Strings.isBlank(connectionString)) {
                 throw new IllegalArgumentException("Supply a database provider and connection string.");
             }
@@ -156,7 +161,7 @@ public abstract class AppDbBase {
             if (connection == null && connectionFile != null) {
                 saveConnection(info);
             }
-            onPrepared(prepared);
+            onPrepared((userName, fullName, password) -> createFirstAccount(info, prepared, userName, fullName, password));
             connection = info;
             accounts = prepared;
         } finally {
@@ -181,13 +186,6 @@ public abstract class AppDbBase {
     }
     /** Creates the initial administrator only while the user table is empty. */
     public synchronized AppUser createFirstAccount(String userName, String fullName, String password) throws SQLException {
-        if (accounts == null || accounts.hasUsers()) {
-            return null;
-        }
-        try (var transaction = new SqlStore(connection).beginTransactionContext()) {
-            var user = accounts.createFirstAdministrator(transaction, userName, fullName, password);
-            transaction.commit();
-            return user;
-        }
+        return accounts == null ? null : createFirstAccount(connection, accounts, userName, fullName, password);
     }
 }

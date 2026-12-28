@@ -13,6 +13,7 @@ import java.sql.SQLException;
 import org.springframework.core.env.Environment;
 import tripous.Strings;
 import tripous.data.AppUserAccounts;
+import tripous.samples.FirstAccountCreator;
 
 /** Optional unattended installation for sample hosts. */
 public final class FirstAccount {
@@ -36,8 +37,16 @@ public final class FirstAccount {
     }
     /** Leaves an existing installation untouched even when its administrator needs recovery. */
     public void bootstrap(AppUserAccounts accounts) throws SQLException {
-        if (hasCredentials() && !accounts.hasUsers()) {
-            accounts.createFirstAdministrator(configuration.getRequiredProperty(prefix + "user-name"),
+        bootstrap((userName, fullName, password) -> {
+            if (!accounts.hasUsers()) {
+                accounts.createFirstAdministrator(userName, fullName, password);
+            }
+        });
+    }
+    /** Forwards complete credentials to the application's own installation routine. */
+    public void bootstrap(FirstAccountCreator createAccount) throws SQLException {
+        if (hasCredentials()) {
+            createAccount.create(configuration.getRequiredProperty(prefix + "user-name"),
                     configuration.getRequiredProperty(prefix + "full-name"),
                     configuration.getRequiredProperty(prefix + "password"));
         }

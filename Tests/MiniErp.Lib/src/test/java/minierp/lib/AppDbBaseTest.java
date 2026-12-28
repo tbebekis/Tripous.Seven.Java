@@ -19,6 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tripous.data.*;
+import tripous.samples.FirstAccountCreator;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -113,14 +114,12 @@ class AppDbBaseTest {
         SchemaTest.install(info, false);
         rejectDraft();
         var host = new Host(true) {
-            /** Supplies configured credentials only to an empty account table. */
+            /** Supplies configured credentials before the service is published. */
             @Override
-            protected void onPrepared(AppUserAccounts accounts) throws SQLException {
+            protected void onPrepared(FirstAccountCreator createAccount) throws SQLException {
                 assertNull(getReadyConnection());
                 assertNull(getAccounts());
-                if (!accounts.hasUsers()) {
-                    accounts.createFirstAdministrator("owner", "Owner", password);
-                }
+                createAccount.create("owner", "Owner", password);
             }
         };
         var error = assertThrows(SQLException.class, () -> host.initializeConnection(info));
@@ -143,8 +142,15 @@ class AppDbBaseTest {
         host.createDatabase(null, null);
         assertNotNull(host.createFirstAccount("owner", "Owner", password));
         assertTrue(host.getAccounts().hasUsers());
-        var reopened = new Host(true);
+        var reopened = new Host(true) {
+            /** A configured account must never replace an existing administrator. */
+            @Override
+            protected void onPrepared(FirstAccountCreator createAccount) throws SQLException {
+                createAccount.create("again", "Another user", password);
+            }
+        };
         reopened.initializeConnection(info);
+        assertNotNull(reopened.getAccounts().authenticate("owner", password));
         assertNull(reopened.createFirstAccount("again", "Another user", password));
         assertTrue(SampleData.isPending(info));
         assertEquals(0, store.integerResult("select count(*) from Product", -1));
