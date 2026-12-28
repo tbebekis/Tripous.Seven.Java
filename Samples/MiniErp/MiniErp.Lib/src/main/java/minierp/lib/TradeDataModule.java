@@ -12,16 +12,20 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 import minierp.common.*;
 import tripous.Strings;
+import tripous.Sys;
 import tripous.TripousRuntimeException;
 import tripous.data.*;
 
@@ -591,6 +595,167 @@ public abstract class TradeDataModule extends DocumentDataModule {
         }
     }
 
+    //  ● Financial movements
+    /** Locks the partner and updates the balance in the document currency. */
+    private void postFinanceMovement(SqlTransactionContext transaction, String code, int direction) throws SQLException {
+        var row = currentRow();
+        var value = roundAmount(amount(row, "TotalAmount"));
+        if (value.signum() <= 0 || (direction != -1 && direction != 1)) {
+            throw new IllegalStateException("The financial movement requires a positive amount and a valid direction.");
+        }
+        var personId = row.get("PersonId");
+        if (lockRow(transaction, "Person", personId) == null) {
+            throw new IllegalStateException("A business partner is required for the financial movement.");
+        }
+        String movementId = UUID.randomUUID().toString();
+        var date = LocalDate.now();
+        var currencyId = row.get("CurrencyId");
+        store().execSql(transaction, """
+                insert into FinanceMovement
+                    (Id, TradeTypeId, DocumentTypeId, DocumentCode, PersonId, CurrencyId, ExchangeRate,
+                     MovementDate, DocumentDate, Direction, Amount, SourceModule, SourceTable, SourceId,
+                     Remarks, CreatedAt, CreatedBy)
+                values
+                    (:Id, :TradeTypeId, :DocumentTypeId, :Code, :PersonId, :CurrencyId, :Rate,
+                     :Date, :DocumentDate, :Direction, :Amount, :Module, 'Trade', :SourceId,
+                     :Remarks, :Now, :User)
+                """, new SqlParams().add("Id", movementId).add("TradeTypeId", tradeType())
+                .add("DocumentTypeId", row.get("DocumentTypeId")).add("Code", code).add("PersonId", personId)
+                .add("CurrencyId", currencyId).add("Rate", row.get("ExchangeRate")).add("Date", date)
+                .add("DocumentDate", row.get("TradeDate")).add("Direction", direction).add("Amount", value)
+                .add("Module", moduleDef().name()).add("SourceId", id()).add("Remarks", "Generated from " + code)
+                .add("Now", LocalDateTime.now(ZoneOffset.UTC)).add("User", currentUserId()));
+
+        if (!row.isNull("CancelsTradeId")) {
+            linkFinanceCancellation(transaction, movementId);
+        }
+
+        var key = new SqlParams().add("Kind", tradeType()).add("CurrencyId", currencyId).add("PersonId", personId);
+        var balanceId = store().selectResult(transaction, """
+                select Id from FinanceBalance where TradeTypeId=:Kind and CurrencyId=:CurrencyId and PersonId=:PersonId
+                  and CashAccountId is null and CompanyBankAccountId is null
+                """, null, key);
+        var signed = value.multiply(BigDecimal.valueOf(direction));
+        var balance = balanceId == null ? null : lockRow(transaction, "FinanceBalance", balanceId);
+        if (balance == null) {
+            store().execSql(transaction, """
+                    insert into FinanceBalance (Id, TradeTypeId, CurrencyId, PersonId, Balance, LastMovementDate, LastMovementId)
+                    values (:Id, :Kind, :CurrencyId, :PersonId, :Balance, :Date, :MovementId)
+                    """, key.add("Id", UUID.randomUUID().toString()).add("Balance", signed)
+                    .add("Date", date).add("MovementId", movementId));
+        } else {
+            var previous = new BigDecimal(balance.get("Balance").toString());
+            store().execSql(transaction, """
+                    update FinanceBalance set Balance=:Balance, LastMovementDate=:Date, LastMovementId=:MovementId
+                    where Id=:Id
+                    """, new SqlParams().add("Id", balanceId).add("Balance", roundAmount(previous.add(signed)))
+                    .add("Date", date).add("MovementId", movementId));
+        }
+    }
+    /** Links both sides of the reversing partner movement. */
+    private void linkFinanceCancellation(SqlTransactionContext transaction, String movementId) throws SQLException {
+        var original = store().selectResult(transaction,
+                "select Id from FinanceMovement where SourceTable='Trade' and SourceId=:SourceId", null,
+                new SqlParams().add("SourceId", currentRow().get("CancelsTradeId")));
+        if (original == null) {
+            throw new IllegalStateException("The invoice financial movement is missing.");
+        }
+        store().execSql(transaction, "update FinanceMovement set CancelledMovementId=:Original where Id=:Id",
+                new SqlParams().add("Original", original).add("Id", movementId));
+        store().execSql(transaction, "update FinanceMovement set CancellationMovementId=:Cancellation where Id=:Id",
+                new SqlParams().add("Cancellation", movementId).add("Id", original));
+    }
+
+    //  ● Accounting
+    /** Creates a locked, balanced sales or purchase journal in the posting transaction. */
+    private void postJournalEntry(SqlTransactionContext transaction, String code, int direction) throws SQLException {
+        var row = currentRow();
+        var total = roundAmount(amount(row, "TotalAmount"));
+        var net = roundAmount(amount(row, "NetAmount"));
+        var tax = roundAmount(amount(row, "TaxAmount"));
+        if (total.signum() <= 0 || net.add(tax).compareTo(total) != 0 || (direction != -1 && direction != 1)) {
+            throw new IllegalStateException("The trade document does not balance for posting.");
+        }
+        String entryId = UUID.randomUUID().toString();
+        store().execSql(transaction, """
+                insert into JournalEntry
+                    (Id, Code, EntryDate, StatusId, TotalDebit, TotalCredit, SourceModule, SourceTable, SourceId,
+                     DocumentTypeId, DocumentCode, DocumentDate, TradeTypeId, Remarks, IsLocked, CreatedAt, CreatedBy,
+                     PostedAt, PostedBy)
+                values
+                    (:Id, :EntryCode, :EntryDate, :StatusId, :Amount, :Amount, :Module, 'Trade', :SourceId,
+                     :DocumentTypeId, :Code, :DocumentDate, :TradeTypeId, :Remarks, 1, :Now, :User, :Now, :User)
+                """, new SqlParams().add("Id", entryId).add("EntryCode", "JE-" + code).add("EntryDate", LocalDate.now())
+                .add("StatusId", TradeStatus.Posted.value()).add("Amount", total).add("Module", moduleDef().name())
+                .add("SourceId", id()).add("DocumentTypeId", row.get("DocumentTypeId")).add("Code", code)
+                .add("DocumentDate", row.get("TradeDate")).add("TradeTypeId", tradeType())
+                .add("Remarks", "Generated from " + code).add("Now", LocalDateTime.now(ZoneOffset.UTC))
+                .add("User", currentUserId()));
+        boolean purchase = tradeType() == TradeType.Purchases.value();
+        if (purchase && direction == -1) {
+            insertJournalLine(transaction, entryId, code, 10, "60-1000", net, BigDecimal.ZERO, "Purchase expense");
+            insertJournalLine(transaction, entryId, code, 20, "10-5000", tax, BigDecimal.ZERO, "VAT receivable");
+            insertJournalLine(transaction, entryId, code, 30, "20-1000", BigDecimal.ZERO, total, "Supplier payable");
+        } else if (purchase) {
+            insertJournalLine(transaction, entryId, code, 10, "20-1000", total, BigDecimal.ZERO, "Supplier payable reversal");
+            insertJournalLine(transaction, entryId, code, 20, "60-1000", BigDecimal.ZERO, net, "Purchase reversal");
+            insertJournalLine(transaction, entryId, code, 30, "10-5000", BigDecimal.ZERO, tax, "VAT receivable reversal");
+        } else if (direction == 1) {
+            insertJournalLine(transaction, entryId, code, 10, "10-3000", total, BigDecimal.ZERO, "Customer receivable");
+            insertJournalLine(transaction, entryId, code, 20, "70-1000", BigDecimal.ZERO, net, "Sales revenue");
+            insertJournalLine(transaction, entryId, code, 30, "20-2000", BigDecimal.ZERO, tax, "VAT payable");
+        } else {
+            insertJournalLine(transaction, entryId, code, 10, "70-1000", net, BigDecimal.ZERO, "Sales reversal");
+            insertJournalLine(transaction, entryId, code, 20, "20-2000", tax, BigDecimal.ZERO, "VAT payable reversal");
+            insertJournalLine(transaction, entryId, code, 30, "10-3000", BigDecimal.ZERO, total, "Customer receivable reversal");
+        }
+        if (!row.isNull("CancelsTradeId")) {
+            linkJournalCancellation(transaction, entryId);
+        }
+    }
+    /** Links the reversing journal and marks the original entry as cancelled. */
+    private void linkJournalCancellation(SqlTransactionContext transaction, String entryId) throws SQLException {
+        var original = store().selectResult(transaction,
+                "select Id from JournalEntry where SourceTable='Trade' and SourceId=:SourceId", null,
+                new SqlParams().add("SourceId", currentRow().get("CancelsTradeId")));
+        if (original == null) {
+            throw new IllegalStateException("The invoice journal entry is missing.");
+        }
+        store().execSql(transaction, "update JournalEntry set CancelledDocumentId=:Original where Id=:Id",
+                new SqlParams().add("Original", original).add("Id", entryId));
+        store().execSql(transaction, """
+                update JournalEntry
+                set StatusId=:Status, CancellationDocumentId=:Cancellation, IsCancelled=1, CancelledAt=:Now, CancelledBy=:User
+                where Id=:Id
+                """, new SqlParams().add("Status", TradeStatus.Cancelled.value()).add("Cancellation", entryId)
+                .add("Now", LocalDateTime.now(ZoneOffset.UTC)).add("User", currentUserId()).add("Id", original));
+    }
+    /** Posts a nonzero line to an active posting account. */
+    private void insertJournalLine(SqlTransactionContext transaction, String entryId, String code, int displayOrder,
+                                   String accountCode, BigDecimal debit, BigDecimal credit, String remarks)
+            throws SQLException {
+        if (debit.signum() == 0 && credit.signum() == 0) {
+            return;
+        }
+        var accountId = store().selectResult(transaction,
+                "select Id from Account where Code=:Code and IsPosting<>0 and IsActive<>0",
+                null, new SqlParams().add("Code", accountCode));
+        if (accountId == null) {
+            throw new IllegalStateException("Active posting account '" + accountCode + "' is required.");
+        }
+        store().execSql(transaction, """
+                insert into JournalEntryLine
+                    (Id, JournalEntryId, DisplayOrder, AccountId, DebitAmount, CreditAmount, CurrencyId, ExchangeRate,
+                     ReferenceNo, Remarks, SourceModule, SourceTable, SourceId)
+                values
+                    (:Id, :EntryId, :DisplayOrder, :AccountId, :Debit, :Credit, :CurrencyId, :Rate,
+                     :Code, :Remarks, :Module, 'Trade', :SourceId)
+                """, new SqlParams().add("Id", UUID.randomUUID().toString()).add("EntryId", entryId)
+                .add("DisplayOrder", displayOrder).add("AccountId", accountId).add("Debit", debit).add("Credit", credit)
+                .add("CurrencyId", currentRow().get("CurrencyId")).add("Rate", currentRow().get("ExchangeRate"))
+                .add("Code", code).add("Remarks", remarks).add("Module", moduleDef().name()).add("SourceId", id()));
+    }
+
     //  ● Construction
     /** Creates the base of a commercial document module. */
     protected TradeDataModule() {
@@ -760,13 +925,28 @@ public abstract class TradeDataModule extends DocumentDataModule {
         }
         recalculateAmounts(null, null, true);
     }
-    /** Prevents final numbering until commercial posting effects are available. */
+    /** Validates the saved commercial draft before final numbering. */
     @Override
     protected void checkCanPost() throws SQLException {
         super.checkCanPost();
         prepareCommercialLines(false);
         validateDocumentAddresses();
         validateTaxBusinessGroup();
-        throw new UnsupportedOperationException("Commercial document posting is not available yet.");
+        validateCurrency();
+        validateZeroUnitPrices();
+        if (tblLines.rowCount() == 0) {
+            throw new IllegalStateException("Add at least one line before posting.");
+        }
+    }
+    /** Applies the independent financial and accounting settings of the locked draft's type. */
+    @Override
+    protected void onDocumentPosted(SqlTransactionContext transaction, String code, DataRow documentType) throws SQLException {
+        super.onDocumentPosted(transaction, code, documentType);
+        if (Sys.toBoolean(documentType.get("AffectsFinancial"))) {
+            postFinanceMovement(transaction, code, ((Number) documentType.get("FinancialDirection")).intValue());
+        }
+        if (Sys.toBoolean(documentType.get("AffectsAccounting"))) {
+            postJournalEntry(transaction, code, ((Number) documentType.get("AccountingDirection")).intValue());
+        }
     }
 }

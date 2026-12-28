@@ -42,7 +42,7 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
     }
 
     /** Supplies the sales document type for the shared lifecycle tests. */
-    public static final class TestSalesOrder extends PricedTrade {
+    public static class TestSalesOrder extends PricedTrade {
         /** Returns the sales order type. */
         @Override
         protected String draftDocumentTypeId() throws SQLException {
@@ -66,7 +66,7 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
     }
 
     /** Supplies the purchase document type for the shared lifecycle tests. */
-    public static final class TestPurchaseInvoice extends PricedTrade {
+    public static class TestPurchaseInvoice extends PricedTrade {
         /** Returns the purchase invoice type. */
         @Override
         protected String draftDocumentTypeId() throws SQLException {
@@ -89,12 +89,44 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
         }
     }
 
+    /** Exercises the shared posting logic with the sales invoice type. */
+    public static final class TestSalesInvoice extends TestSalesOrder {
+        /** Returns the sales invoice identifier. */
+        @Override
+        protected String draftDocumentTypeId() throws SQLException {
+            return resolveDocumentTypeId("SAL-INV");
+        }
+    }
+
+    /** Supplies a reversing sales document for the posting tests. */
+    public static final class TestSalesCancellation extends TestSalesOrder {
+        /** Returns the cancellation type. */
+        @Override
+        protected String draftDocumentTypeId() throws SQLException {
+            return resolveDocumentTypeId("SAL-CANCEL");
+        }
+    }
+
+    /** Supplies a reversing purchase document for the posting tests. */
+    public static final class TestPurchaseCancellation extends TestPurchaseInvoice {
+        /** Returns the cancellation type. */
+        @Override
+        protected String draftDocumentTypeId() throws SQLException {
+            return resolveDocumentTypeId("PUR-CANCEL");
+        }
+    }
+
     //  ● Fixture
-    /** Registers one document from each family before resolving the item trees. */
+    /** Registers test documents from both families before resolving the item trees. */
     @Override
     void registerDescriptors() {
         super.registerDescriptors();
+        RegistryTrade.registerTradeDocument("PurchaseCancellation", "Purchase Cancellations",
+                TestPurchaseCancellation.class, "PUR-CANCEL", true);
+        RegistryTrade.registerTradeDocument("SalesCancellation", "Sales Cancellations",
+                TestSalesCancellation.class, "SAL-CANCEL", false);
         RegistryTrade.registerTradeDocument("SalesOrder", "Sales Orders", TestSalesOrder.class, "SAL-ORD", false);
+        RegistryTrade.registerTradeDocument("SalesInvoice", "Sales Invoices", TestSalesInvoice.class, "SAL-INV", false);
         RegistryTrade.registerTradeDocument("PurchaseInvoice", "Purchase Invoices", TestPurchaseInvoice.class, "PUR-INV", true);
     }
     /** Opens the requested document in the sample company. */
@@ -214,7 +246,9 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
             amount(module.currentRow(), "TaxAmount", "65.72");
             amount(module.currentRow(), "TotalAmount", "359.72");
             assertEquals(1, tblLines.rows().getFirst().get("DisplayOrder"));
-            assertThrows(UnsupportedOperationException.class, module::post);
+            assertFalse(module.post().isBlank());
+            assertEquals(0, store().integerResult("select count(*) from FinanceMovement", -1));
+            assertEquals(0, store().integerResult("select count(*) from JournalEntry", -1));
         }
     }
     /** Verifies draft numbering, cancellation of local edits and deletion before posting. */
@@ -785,6 +819,151 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
                 amount(line, "TaxAmount", "0");
                 amount(module.currentRow(), "TotalAmount", "1554");
             }
+        }
+    }
+
+    //  ● Posting
+    /** Reads the current purchase invoice series outside the posting transaction. */
+    private int nextInvoiceNumber() throws SQLException {
+        return store().integerResult("select NextNumber from " + DbConfig.sysNumberSeriesTableName()
+                + " where Code='PurchaseInvoice'", -1);
+    }
+    /** Checks the journal amounts, account order and original document references. */
+    private void checkJournal(Object id, String code, List<String> accounts, List<String> signed) throws SQLException {
+        var params = new SqlParams().add("Id", id);
+        var entry = store().selectResults("select * from JournalEntry where SourceTable='Trade' and SourceId=:Id", params);
+        assertEquals("JE-" + code, entry.get("Code"));
+        assertEquals(context.currentUser().id(), entry.get("PostedBy"));
+        assertEquals(TradeStatus.Posted.value(), ((Number) entry.get("StatusId")).intValue());
+        assertEquals(1, ((Number) entry.get("IsLocked")).intValue());
+        assertEquals(0, new BigDecimal(entry.get("TotalDebit").toString()).compareTo(new BigDecimal("1926.96")));
+        assertEquals(entry.get("TotalDebit"), entry.get("TotalCredit"));
+        try (var tbl = store().select("""
+                select A.Code, L.DebitAmount, L.CreditAmount, L.ReferenceNo
+                from JournalEntryLine L join Account A on A.Id=L.AccountId
+                where L.SourceTable='Trade' and L.SourceId=:Id order by L.DisplayOrder
+                """, params)) {
+            assertEquals(accounts.size(), tbl.rowCount());
+            for (int i = 0; i < tbl.rowCount(); i++) {
+                var row = tbl.rows().get(i);
+                assertEquals(accounts.get(i), row.get("Code"));
+                assertEquals(code, row.get("ReferenceNo"));
+                var debit = new BigDecimal(row.get("DebitAmount").toString());
+                var credit = new BigDecimal(row.get("CreditAmount").toString());
+                assertEquals(0, debit.subtract(credit).compareTo(new BigDecimal(signed.get(i))));
+            }
+        }
+    }
+    /** Exercises both directions for each family and the update of an existing partner balance. */
+    @Test
+    void partnerPosting() throws SQLException {
+        for (String family : List.of("Sales", "Purchase")) {
+            boolean sales = family.equals("Sales");
+            Object original = null;
+            for (boolean reverse : List.of(false, true)) {
+                String name = family + (reverse ? "Cancellation" : "Invoice");
+                try (var module = open(name)) {
+                    var id = savedLine(module);
+                    int direction = sales != reverse ? 1 : -1;
+                    if (reverse) {
+                        module.currentRow().set("CancelsTradeId", original);
+                        module.commit(true);
+                    } else {
+                        original = id;
+                    }
+                    var code = module.post();
+                    assertEquals(DataMode.None, module.state());
+                    var movement = store().selectResults("""
+                            select M.*, B.Balance from FinanceMovement M join FinanceBalance B
+                                on B.LastMovementId=M.Id and B.PersonId=M.PersonId and B.CurrencyId=M.CurrencyId
+                                and B.TradeTypeId=M.TradeTypeId
+                            where M.SourceTable='Trade' and M.SourceId=:Id
+                            """, new SqlParams().add("Id", id));
+                    assertEquals(code, movement.get("DocumentCode"));
+                    assertEquals(name, movement.get("SourceModule"));
+                    assertEquals(direction, ((Number) movement.get("Direction")).intValue());
+                    assertEquals(0, new BigDecimal("1926.96").compareTo(new BigDecimal(movement.get("Amount").toString())));
+                    var expected = new BigDecimal(reverse ? "0" : sales ? "1926.96" : "-1926.96");
+                    assertEquals(0, expected.compareTo(new BigDecimal(movement.get("Balance").toString())));
+                    var partner = sales ? "10-3000" : "20-1000";
+                    var net = sales ? "70-1000" : "60-1000";
+                    var tax = sales ? "20-2000" : "10-5000";
+                    if (direction > 0) {
+                        checkJournal(id, code, List.of(partner, net, tax), List.of("1926.96", "-1554", "-372.96"));
+                    } else {
+                        checkJournal(id, code, List.of(net, tax, partner), List.of("1554", "372.96", "-1926.96"));
+                    }
+                }
+            }
+        }
+        assertEquals(2, store().integerResult("select count(*) from FinanceBalance", -1));
+        assertEquals(2, store().integerResult("""
+                select count(*) from FinanceMovement M join FinanceMovement R
+                on M.CancellationMovementId=R.Id and R.CancelledMovementId=M.Id
+                """, -1));
+        assertEquals(2, store().integerResult("""
+                select count(*) from JournalEntry J join JournalEntry R
+                on J.CancellationDocumentId=R.Id and R.CancelledDocumentId=J.Id
+                where J.IsCancelled=1 and J.CancelledAt is not null and J.CancelledBy is not null
+                """, -1));
+    }
+    /** Failure on the final journal line must undo numbering, locking, balances and partial writes. */
+    @Test
+    void postingRollback() throws SQLException {
+        try (var module = open("PurchaseInvoice")) {
+            var id = savedLine(module);
+            var draftCode = module.currentRow().get("Code");
+            int next = nextInvoiceNumber();
+            assertTrue(next > 0);
+            store().execSql("update Account set IsPosting=0 where Code='20-1000'");
+            assertTrue(assertThrows(IllegalStateException.class, module::post).getMessage().contains("20-1000"));
+            assertEquals(next, nextInvoiceNumber());
+            for (String table : List.of("FinanceMovement", "FinanceBalance", "JournalEntry", "JournalEntryLine")) {
+                assertEquals(0, store().integerResult("select count(*) from " + table, -1), table);
+            }
+            assertTrue(module.edit(id));
+            assertEquals(TradeStatus.Draft, module.status());
+            assertEquals(draftCode, module.currentRow().get("Code"));
+            assertTrue(module.currentRow().isNull("PostedAt"));
+            store().execSql("update Account set IsPosting=1 where Code='20-1000'");
+            module.post();
+            assertEquals(next + 1, nextInvoiceNumber());
+        }
+    }
+    /** The type enables each effect separately and zero tax needs no posting account. */
+    @Test
+    void postingFlags() throws SQLException {
+        try (var module = open("PurchaseInvoice")) {
+            store().execSql("update DocumentType set AffectsAccounting=0 where Code='PUR-INV'");
+            savedLine(module);
+            module.post();
+            assertEquals(1, store().integerResult("select count(*) from FinanceMovement", -1));
+            assertEquals(0, store().integerResult("select count(*) from JournalEntry", -1));
+            store().execSql("update DocumentType set AffectsAccounting=-1, AffectsFinancial=0 where Code='PUR-INV'");
+            store().execSql("update TaxRule set IsExempt=1");
+            store().execSql("update Account set IsActive=0 where Code='10-5000'");
+            savedLine(module);
+            module.post();
+            assertEquals(1, store().integerResult("select count(*) from FinanceMovement", -1));
+            assertEquals(1, store().integerResult("select count(*) from JournalEntry", -1));
+            assertEquals(2, store().integerResult("select count(*) from JournalEntryLine", -1));
+        }
+    }
+    /** Rejects empty and zero-valued invoice drafts before any permanent allocation. */
+    @Test
+    void postingChecks() throws SQLException {
+        try (var module = open("PurchaseInvoice")) {
+            int next = nextInvoiceNumber();
+            module.insert();
+            module.currentRow().set("PersonId", store().stringResult("select Id from Person where Code='SUP-HELIOS'"));
+            module.commit(true);
+            assertEquals("Add at least one line before posting.",
+                    assertThrows(IllegalStateException.class, module::post).getMessage());
+            savedLine(module);
+            module.currentRow().set("DiscountPercent", new BigDecimal("100"));
+            module.commit(true);
+            assertTrue(assertThrows(IllegalStateException.class, module::post).getMessage().contains("positive amount"));
+            assertEquals(next, nextInvoiceNumber());
         }
     }
 }
