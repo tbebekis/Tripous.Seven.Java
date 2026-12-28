@@ -44,6 +44,7 @@ public class RegistryVersion2 extends RegistryVersion {
         RegistryDocumentType.registerDocumentType();
         RegistryAccount.registerAccount();
         RegistryAsset.registerAsset();
+        RegistryJournalEntry.registerJournalEntry();
         RegistryFinanceInquiries.registerFinanceBalance();
         RegistryFinanceInquiries.registerFinanceMovement();
         RegistryStockInquiries.registerStockBalance();
