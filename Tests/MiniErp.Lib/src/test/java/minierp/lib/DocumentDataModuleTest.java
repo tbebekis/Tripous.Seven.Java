@@ -66,7 +66,7 @@ class DocumentDataModuleTest extends RegistryVersion2Fixture {
     void registerDescriptors() {
         super.registerDescriptors();
         var def = DataRegistry.addModule("TestOrder", "Test orders", null, "select Id, Code from Trade");
-        def.setCodeProvider("DRAFT-SalesOrder");
+        def.setCodeProvider(SalesOrderDataModule.draftSeriesCode);
         var tbl = def.table();
         tbl.setName("Trade");
         tbl.setKeyField("Id");
@@ -93,7 +93,7 @@ class DocumentDataModuleTest extends RegistryVersion2Fixture {
     private Object saveDraft(Order order) throws SQLException {
         order.insert();
         assertEquals(TradeStatus.Draft, order.status());
-        assertEquals(SchemaVersion2.salesOrderTypeId, order.currentRow().get("DocumentTypeId"));
+        assertEquals(SalesOrderDataModule.documentTypeId, order.currentRow().get("DocumentTypeId"));
         assertThrows(IllegalStateException.class, order::post);
         order.currentRow().set("PersonId", store().stringResult("select Id from Person"));
         order.currentRow().set("CurrencyId", store().stringResult("select Id from Currency"));

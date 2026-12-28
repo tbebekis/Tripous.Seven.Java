@@ -18,10 +18,6 @@ import tripous.samples.SessionSchema;
 
 /** Adds document workflows, session storage and commercial unit defaults. */
 public class SchemaVersion2 extends SchemaVersionDef {
-    // These identifiers belong to SalesOrderDataModule once it is available.
-    static final String salesOrderTypeId = "44dc0c77-aea4-4559-b1c2-315399dcb4ca";
-    private static final String salesOrderDraftSeriesId = "b47ee15c-c4bf-4c62-9db0-00e7474c5f6c";
-    private static final String salesOrderFinalSeriesId = "8eec502d-4c8f-463c-b1eb-1b9cbb02edc5";
     private final SqlProvider provider;
 
     //  ● Commercial units
@@ -722,7 +718,8 @@ public class SchemaVersion2 extends SchemaVersionDef {
         addSeries(version, table, UUID.randomUUID(), "DRAFT-SalesCreditNote", "DRAFT-SalesCreditNote", "DRAFT-SCN-{YYYY}-{XXXXXX}", 1);
         addSeries(version, table, UUID.randomUUID(), "DRAFT-SalesDeliveryNote", "DRAFT-SalesDeliveryNote", "DRAFT-SDN-{YYYY}-{XXXXXX}", 1);
         addSeries(version, table, UUID.randomUUID(), "DRAFT-SalesInvoice", "DRAFT-SalesInvoice", "DRAFT-SINV-{YYYY}-{XXXXXX}", 1);
-        addSeries(version, table, salesOrderDraftSeriesId, "DRAFT-SalesOrder", "DRAFT-SalesOrder", "DRAFT-SO-{YYYY}-{XXXXXX}", 1);
+        addSeries(version, table, SalesOrderDataModule.draftSeriesId, SalesOrderDataModule.draftSeriesCode,
+                SalesOrderDataModule.draftSeriesCode, "DRAFT-SO-{YYYY}-{XXXXXX}", 1);
         addSeries(version, table, UUID.randomUUID(), "DRAFT-SalesReturn", "DRAFT-SalesReturn", "DRAFT-SRET-{YYYY}-{XXXXXX}", 1);
         addSeries(version, table, UUID.randomUUID(), "DRAFT-StockCount", "DRAFT-StockCount", "DRAFT-SC-{YYYY}-{XXXXXX}", 1);
         addSeries(version, table, UUID.randomUUID(), "DRAFT-StockTrade", "DRAFT-StockTrade", "DRAFT-STK-{YYYY}-{XXXXXX}", 1);
@@ -739,7 +736,7 @@ public class SchemaVersion2 extends SchemaVersionDef {
         addSeries(version, table, UUID.randomUUID(), "SalesCreditNote", "SalesCreditNote", "SCN-{YYYY}-{XXXXXX}", 1);
         addSeries(version, table, UUID.randomUUID(), "SalesDeliveryNote", "SalesDeliveryNote", "SDN-{YYYY}-{XXXXXX}", 1);
         addSeries(version, table, UUID.randomUUID(), "SalesInvoice", "SalesInvoice", "SINV-{YYYY}-{XXXXXX}", 1);
-        addSeries(version, table, salesOrderFinalSeriesId, "SalesOrder", "SalesOrder", "SO-{YYYY}-{XXXXXX}", 1);
+        addSeries(version, table, SalesOrderDataModule.finalSeriesId, "SalesOrder", "SalesOrder", "SO-{YYYY}-{XXXXXX}", 1);
         addSeries(version, table, UUID.randomUUID(), "SalesReturn", "SalesReturn", "SRET-{YYYY}-{XXXXXX}", 1);
         addSeries(version, table, UUID.randomUUID(), "StockCount", "StockCount", "SC-{YYYY}-{XXXXXX}", 1);
         addSeries(version, table, UUID.randomUUID(), "StockTrade", "StockTrade", "STK-{YYYY}-{XXXXXX}", 1);
@@ -759,7 +756,7 @@ public class SchemaVersion2 extends SchemaVersionDef {
         version.statementsAfter().add("""
                 insert into DocumentType (Id, Code, Name, TradeTypeId, NumberSeriesId, ModuleName, IsSystem)
                 values ('%s', 'SAL-ORD', 'Sales Order', %s, '%s', 'SalesOrder', 1)
-                """.formatted(salesOrderTypeId, TradeType.Sales.value(), salesOrderFinalSeriesId));
+                """.formatted(SalesOrderDataModule.documentTypeId, TradeType.Sales.value(), SalesOrderDataModule.finalSeriesId));
         version.statementsAfter().add("""
                 insert into DocumentType (Id, Code, Name, TradeTypeId, NumberSeriesId, ModuleName, IsSystem, AffectsStock, StockDirection)
                 select '4e2ebfb2-8446-428e-8820-b90f2ccb99f9', 'SAL-DN', 'Sales Delivery Note', %s, Id, 'SalesDeliveryNote', 1, 1, -1

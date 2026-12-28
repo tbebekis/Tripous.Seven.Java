@@ -113,7 +113,7 @@ class RegistryDocumentTypeTest extends RegistryVersion2Fixture {
             row.set("NumberSeriesId", store().stringResult("select NumberSeriesId from DocumentType where Code='SAL-ORD'"));
             row.set("ModuleName", source.findItem("TestOrder").value());
             row.set("IsCancellation", 1);
-            row.set("CancellationTargetId", SchemaVersion2.salesOrderTypeId);
+            row.set("CancellationTargetId", SalesOrderDataModule.documentTypeId);
             row.set("AffectsStock", 1);
             row.set("StockDirection", -1);
             row.set("PrintTemplate", "TestTemplate");
@@ -122,7 +122,7 @@ class RegistryDocumentTypeTest extends RegistryVersion2Fixture {
             var saved = module.currentRow();
             assertEquals("TestOrder", saved.get("ModuleName"));
             assertTrue(Sys.toBoolean(saved.get("IsCancellation")));
-            assertEquals(SchemaVersion2.salesOrderTypeId, saved.get("CancellationTargetId"));
+            assertEquals(SalesOrderDataModule.documentTypeId, saved.get("CancellationTargetId"));
             assertTrue(Sys.toBoolean(saved.get("AffectsStock")));
             assertEquals(-1, saved.get("StockDirection"));
             assertEquals("TestTemplate", saved.get("PrintTemplate"));

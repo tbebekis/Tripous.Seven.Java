@@ -22,7 +22,7 @@ import tripous.data.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Exercises shared commercial descriptors without registering unfinished production documents. */
+/** Exercises shared commercial behavior with registered sales documents and test purchase modules. */
 class TradeDataModuleTest extends RegistryVersion2Fixture {
     /** Simulates the product selection callback of commercial families before their registration. */
     abstract static class PricedTrade extends TradeDataModule {
@@ -38,30 +38,6 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
                     line.set("UnitPrice", price);
                 }
             }
-        }
-    }
-
-    /** Supplies the sales document type for the shared lifecycle tests. */
-    public static class TestSalesOrder extends PricedTrade {
-        /** Returns the sales order type. */
-        @Override
-        protected String draftDocumentTypeId() throws SQLException {
-            return resolveDocumentTypeId("SAL-ORD");
-        }
-        /** Identifies sales documents. */
-        @Override
-        protected int tradeType() {
-            return TradeType.Sales.value();
-        }
-        /** Returns the required partner role. */
-        @Override
-        protected String partnerRole() {
-            return "CUS";
-        }
-        /** Returns the partner label for validation. */
-        @Override
-        protected String partnerTitle() {
-            return "customer";
         }
     }
 
@@ -101,38 +77,6 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
         }
     }
 
-    /** Exercises the shared posting logic with the sales invoice type. */
-    public static final class TestSalesInvoice extends TestSalesOrder {
-        /** Returns the sales invoice identifier. */
-        @Override
-        protected String draftDocumentTypeId() throws SQLException {
-            return resolveDocumentTypeId("SAL-INV");
-        }
-        /** Records the quantities invoiced from a delivery note. */
-        @Override
-        protected void onDocumentPosted(SqlTransactionContext transaction, String code, DataRow documentType) throws SQLException {
-            if (!currentRow().isNull("SourceId")) {
-                updateSourceQuantities(transaction, "SAL-DN", "InvoicedQuantity");
-            }
-            super.onDocumentPosted(transaction, code, documentType);
-        }
-    }
-
-    /** Supplies a reversing sales document for the posting tests. */
-    public static final class TestSalesCancellation extends TestSalesOrder {
-        /** Returns the cancellation type. */
-        @Override
-        protected String draftDocumentTypeId() throws SQLException {
-            return resolveDocumentTypeId("SAL-CANCEL");
-        }
-        /** Validates and reverses the invoice before posting the opposite entries. */
-        @Override
-        protected void onDocumentPosted(SqlTransactionContext transaction, String code, DataRow documentType) throws SQLException {
-            cancelSourceInvoice(transaction, documentType);
-            super.onDocumentPosted(transaction, code, documentType);
-        }
-    }
-
     /** Supplies a reversing purchase document for the posting tests. */
     public static final class TestPurchaseCancellation extends TestPurchase {
         /** Returns the cancellation type. */
@@ -145,27 +89,6 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
         protected void onDocumentPosted(SqlTransactionContext transaction, String code, DataRow documentType) throws SQLException {
             cancelSourceInvoice(transaction, documentType);
             super.onDocumentPosted(transaction, code, documentType);
-        }
-    }
-
-    /** Exercises the sales stock hook before the production family is registered. */
-    public static final class TestSalesDeliveryNote extends TestSalesOrder {
-        /** Resolves the installed delivery note type. */
-        @Override
-        protected String draftDocumentTypeId() throws SQLException {
-            return resolveDocumentTypeId("SAL-DN");
-        }
-        /** Enables warehouse validation for this family. */
-        @Override
-        boolean isStockDocument() {
-            return true;
-        }
-        /** Posts inventory after the shared posting effects. */
-        @Override
-        protected void onDocumentPosted(SqlTransactionContext transaction, String code, DataRow documentType) throws SQLException {
-            completeSourceOrder(transaction, "SAL-ORD");
-            super.onDocumentPosted(transaction, code, documentType);
-            postStockMovements(transaction, code, documentType);
         }
     }
 
@@ -191,20 +114,14 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
     }
 
     //  ● Fixture
-    /** Registers test documents from both families before resolving the item trees. */
+    /** Adds purchase test modules until the purchase hierarchy is registered. */
     @Override
     void registerDescriptors() {
         super.registerDescriptors();
         RegistryTrade.registerTradeDocument("PurchaseDeliveryNote", "Purchase Delivery Notes",
                 TestPurchaseDeliveryNote.class, "PUR-DN", true);
-        RegistryTrade.registerTradeDocument("SalesDeliveryNote", "Sales Delivery Notes",
-                TestSalesDeliveryNote.class, "SAL-DN", false);
         RegistryTrade.registerTradeDocument("PurchaseCancellation", "Purchase Cancellations",
                 TestPurchaseCancellation.class, "PUR-CANCEL", true);
-        RegistryTrade.registerTradeDocument("SalesCancellation", "Sales Cancellations",
-                TestSalesCancellation.class, "SAL-CANCEL", false);
-        RegistryTrade.registerTradeDocument("SalesOrder", "Sales Orders", TestSalesOrder.class, "SAL-ORD", false);
-        RegistryTrade.registerTradeDocument("SalesInvoice", "Sales Invoices", TestSalesInvoice.class, "SAL-INV", false);
         RegistryTrade.registerTradeDocument("PurchaseInvoice", "Purchase Invoices", TestPurchaseInvoice.class, "PUR-INV", true);
     }
     /** Opens the requested document in the sample company. */

@@ -41,6 +41,7 @@ public class RegistryVersion2 extends RegistryVersion {
     /** Registers the version-two modules in descriptor order. */
     @Override
     public void registerModules() {
+        RegistryTrade.registerSales();
         RegistryPayment.registerPayments();
         RegistryStockTrade.registerStockTrade();
         RegistryStockCount.registerStockCount();

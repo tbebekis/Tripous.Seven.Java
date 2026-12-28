@@ -168,7 +168,7 @@ public final class SampleData {
         String group = findId("TaxBusinessGroup", "Code", "REGISTERED");
         var net = BigDecimal.valueOf(294);
         String order = add("Trade", new SqlParams()
-                .add("DocumentTypeId", SchemaVersion2.salesOrderTypeId).add("Code", "DRAFT-SO-SAMPLE-001")
+                .add("DocumentTypeId", SalesOrderDataModule.documentTypeId).add("Code", "DRAFT-SO-SAMPLE-001")
                 .add("TradeTypeId", TradeType.Sales.value()).add("TradeStatusId", TradeStatus.Draft.value())
                 .add("TradeDate", date).add("PersonId", findId("Person", "Code", "CUST-ACME"))
                 .add("CurrencyId", findId("Currency", "Code", "EUR"))

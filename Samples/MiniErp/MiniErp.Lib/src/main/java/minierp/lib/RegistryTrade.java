@@ -428,6 +428,15 @@ final class RegistryTrade {
     }
 
     //  ● Registration
+    /** Registers sales documents in descriptor order. */
+    static void registerSales() {
+        registerTradeDocument("SalesOrder", "Sales Orders", SalesOrderDataModule.class, "SAL-ORD", false);
+        registerTradeDocument("SalesDeliveryNote", "Sales Delivery Notes", SalesDeliveryNoteDataModule.class, "SAL-DN", false);
+        registerTradeDocument("SalesInvoice", "Sales Invoices", SalesInvoiceDataModule.class, "SAL-INV", false);
+        registerTradeDocument("SalesCreditNote", "Sales Credit Notes", SalesCreditNoteDataModule.class, "SAL-CN", false);
+        registerTradeDocument("SalesCancellation", "Sales Cancellations", SalesCancellationDataModule.class, "SAL-CANCEL", false);
+        registerTradeDocument("SalesReturn", "Sales Returns", SalesReturnDataModule.class, "SAL-RET", false);
+    }
     /** Registers a commercial document with its own draft number series and list. */
     static void registerTradeDocument(String name, String title, Class<? extends TradeDataModule> moduleClass,
                                       String documentCode, boolean purchase) {
