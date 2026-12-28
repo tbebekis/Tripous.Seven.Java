@@ -8,6 +8,9 @@
 
 package minierp.lib;
 
+import org.junit.jupiter.api.AfterEach;
+import tripous.data.DataRegistry;
+
 /** Extends the populated SQLite fixture with version-two descriptors. */
 abstract class RegistryVersion2Fixture extends RegistryVersion1Fixture {
     //  ● Fixture
@@ -16,5 +19,11 @@ abstract class RegistryVersion2Fixture extends RegistryVersion1Fixture {
     void registerDescriptors() {
         super.registerDescriptors();
         registerVersion(new RegistryVersion2());
+        AppSettings.registerCommercialSettings();
+    }
+    /** Releases the settings registered after the modules. */
+    @AfterEach
+    void releaseSettings() {
+        DataRegistry.configProperties().clear();
     }
 }
