@@ -8,59 +8,18 @@
 
 package minierp.lib;
 
-import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.EnumSet;
 import java.util.List;
-import java.util.UUID;
 
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import tripous.Sys;
-import tripous.UserContext;
 import tripous.data.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Exercises version-one reference definitions through the public module API. */
-class RegistryReferenceTest {
-    private final DbConnectionInfo info = new DbConnectionInfo();
-    private UserContext context;
-
-    //  ● Fixture
-    /** Registers the first version against a populated private SQLite database. */
-    @BeforeEach
-    void prepare(@TempDir Path directory) throws SQLException {
-        info.setName("Ref" + UUID.randomUUID().toString().substring(0, 8));
-        info.setDbServerType(DbServerType.Sqlite);
-        info.setConnectionString("Database=" + directory.resolve("references.db"));
-        SchemaTest.install(info, false);
-        var user = new AppUserAccounts(info).createFirstAdministrator("tester", "First User", UUID.randomUUID() + "Aa1!");
-        context = new UserContext(user);
-        SampleData.load(info, user.id());
-        Db.connections().add(info);
-        var version = new RegistryVersion1();
-        version.registerCodeProviders();
-        version.registerLookups();
-        version.registerLookupSources();
-        version.registerLocators();
-        version.registerModules();
-        DataRegistry.locators().updateReferences();
-        DataRegistry.modules().forEach(module -> module.setConnectionName(info.name()));
-        DataRegistry.modules().updateReferences();
-    }
-    /** Removes the registrations made by this fixture. */
-    @AfterEach
-    void release() {
-        DataRegistry.modules().clear();
-        DataRegistry.locators().clear();
-        DataRegistry.lookups().clear();
-        DataRegistry.codeProviders().clear();
-        Db.connections().remove(info.name());
-    }
-
+class RegistryReferenceTest extends RegistryVersion1Fixture {
     //  ● Definitions
     /** Verifies the different projections and runs each reference list with all its filters. */
     @Test

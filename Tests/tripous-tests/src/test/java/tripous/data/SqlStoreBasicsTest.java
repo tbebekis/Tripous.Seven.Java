@@ -15,6 +15,7 @@ import tripous.TripousRuntimeException;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -80,6 +81,9 @@ class SqlStoreBasicsTest {
         assertEquals(LocalDateTime.of(2026, 12, 17, 0, 0), tbl.rows().get(0).get("DueDate"));
         assertEquals(LocalDateTime.of(2026, 12, 18, 15, 30, 45), tbl.rows().get(1).get("DueDate"));
         assertTrue(tbl.rows().get(2).isNull("DueDate"));
+        assertEquals(LocalDate.of(2026, 12, 17), store.convertColumnValue(tbl.rows().get(0).get("DueDate"), LocalDate.class));
+        assertThrows(IllegalArgumentException.class,
+                () -> store.convertColumnValue(tbl.rows().get(1).get("DueDate"), LocalDate.class));
         store.execSql("insert into Tasks values (4, '2026-02-30')");
         var failure = assertThrows(TripousRuntimeException.class, () -> store.selectTo(tbl, sql));
         assertInstanceOf(IllegalArgumentException.class, failure.getCause());

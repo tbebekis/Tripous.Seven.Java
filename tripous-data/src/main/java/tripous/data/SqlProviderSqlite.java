@@ -20,6 +20,7 @@ import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
@@ -391,6 +392,10 @@ public final class SqlProviderSqlite extends SqlProvider {
     /** Reads ISO calendar values stored as text, including SQLite's space separator. */
     @Override
     Object convertColumnValue(Object value, Class<?> type) {
+        // Detail queries infer DATETIME before importing into the declared calendar date column.
+        if (type == LocalDate.class && value instanceof LocalDateTime stamp && stamp.toLocalTime().equals(LocalTime.MIDNIGHT)) {
+            return stamp.toLocalDate();
+        }
         if (value instanceof String text) {
             if (type == LocalDate.class) {
                 return LocalDate.parse(text);

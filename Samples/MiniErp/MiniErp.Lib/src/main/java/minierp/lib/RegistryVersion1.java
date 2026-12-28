@@ -35,7 +35,12 @@ public class RegistryVersion1 extends RegistryVersion {
     @Override
     public void registerModules() {
         RegistryReferences.registerAssetReferences();
+        RegistryFixedAsset.registerFixedAsset();
         RegistryReferences.registerBusinessReferences();
+        RegistryStockReason.registerStockReason();
+        RegistryFinanceSetup.registerCashAccount();
+        RegistryFinanceSetup.registerFiscalYear();
+        RegistryPriceList.registerPriceList();
         RegistryReferences.registerProductDimension();
     }
 
