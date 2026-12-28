@@ -31,6 +31,16 @@ public class RegistryVersion2 extends RegistryVersion {
     public void registerLocators() {
         RegistryLocators.registerVersion2();
     }
+    /** Registers the version-two modules in descriptor order. */
+    @Override
+    public void registerModules() {
+        RegistryAccount.registerAccount();
+        RegistryFinanceInquiries.registerFinanceBalance();
+        RegistryFinanceInquiries.registerFinanceMovement();
+        RegistryStockInquiries.registerStockBalance();
+        RegistryStockInquiries.registerStockMovement();
+        RegistryStockInquiries.registerStockReservation();
+    }
 
     //  ● Version
     /** Returns the descriptor version number. */

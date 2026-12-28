@@ -24,7 +24,7 @@ abstract class RegistryVersion1Fixture {
     UserContext context;
 
     //  ● Fixture
-    /** Registers the first version against a populated private SQLite database. */
+    /** Registers descriptors against a populated private SQLite database. */
     @BeforeEach
     void prepare(@TempDir Path directory) throws SQLException {
         info.setName("V1" + UUID.randomUUID().toString().substring(0, 8));
@@ -35,15 +35,22 @@ abstract class RegistryVersion1Fixture {
         context = new UserContext(user);
         SampleData.load(info, user.id());
         Db.connections().add(info);
-        var version = new RegistryVersion1();
+        registerDescriptors();
+        DataRegistry.locators().updateReferences();
+        DataRegistry.modules().forEach(module -> module.setConnectionName(info.name()));
+        DataRegistry.modules().updateReferences();
+    }
+    /** Registers the descriptors needed by this fixture before resolving references. */
+    void registerDescriptors() {
+        registerVersion(new RegistryVersion1());
+    }
+    /** Runs the descriptor hooks in application order. */
+    void registerVersion(RegistryVersion version) {
         version.registerCodeProviders();
         version.registerLookups();
         version.registerLookupSources();
         version.registerLocators();
         version.registerModules();
-        DataRegistry.locators().updateReferences();
-        DataRegistry.modules().forEach(module -> module.setConnectionName(info.name()));
-        DataRegistry.modules().updateReferences();
     }
     /** Removes the registrations made by this fixture. */
     @AfterEach
