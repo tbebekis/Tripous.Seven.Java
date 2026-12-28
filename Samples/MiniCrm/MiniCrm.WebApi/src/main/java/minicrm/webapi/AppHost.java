@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.sql.SQLException;
 import java.util.Arrays;
+import java.util.List;
 
 import jakarta.servlet.Filter;
 import jakarta.servlet.ServletException;
@@ -69,6 +70,34 @@ public final class AppHost implements AutoCloseable {
         RemoteOperations.register(SaveResourceTranslationOperation.class);
         RemoteOperations.register(DeleteResourceTranslationOperation.class);
         registered = true;
+    }
+
+    //  ● Browser
+    /** Uses native launchers because Spring Boot normally runs with headless AWT. */
+    static List<String> browserCommand(String system, String address) {
+        if (system.startsWith("Windows"))
+            return List.of("rundll32.exe", "url.dll,FileProtocolHandler", address);
+        if (system.equals("Mac OS X"))
+            return List.of("open", address);
+        return List.of("xdg-open", address);
+    }
+    /** Opens the local home page without waiting for the browser to exit. */
+    private static void openBrowser(Environment environment) {
+        String warning = "Could not open the Mini CRM home page in the default browser.";
+        try {
+            int port = environment.getRequiredProperty("local.server.port", Integer.class);
+            String address = "https://localhost:" + port + "/";
+            var command = browserCommand(System.getProperty("os.name"), address);
+            var launcher = new ProcessBuilder(command)
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            launcher.onExit().thenAccept(process -> {
+                if (process.exitValue() != 0)
+                    Logger.warn(NAME, "Browser", warning + " Open " + address);
+            });
+        } catch (IOException | RuntimeException failure) {
+            Logger.warn(NAME, "Browser", warning);
+        }
     }
 
     //  ● Construction
@@ -171,10 +200,13 @@ public final class AppHost implements AutoCloseable {
     }
 
     //  ● Lifetime
-    /** Records readiness only after the web server starts. */
+    /** Opens the optional home page once the HTTPS server is ready. */
     @EventListener(ApplicationReadyEvent.class)
-    void ready() {
+    void ready(ApplicationReadyEvent event) {
         Logger.info(NAME, "Startup", "The HTTPS service is ready.");
+        var environment = event.getApplicationContext().getEnvironment();
+        if (environment.getProperty("minicrm.open-browser", Boolean.class, false))
+            openBrowser(environment);
         Logger.flush();
     }
     /** Drains pending log entries before detaching the file destination. */

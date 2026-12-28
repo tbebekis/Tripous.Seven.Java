@@ -14,6 +14,8 @@ mvn -pl :minicrm-webapi spring-boot:run -Dspring-boot.run.profiles=development
 
 In IntelliJ, reload Maven and select **Mini CRM Web API - Development**. The configuration builds the local dependencies before launching the server. Development binds to loopback at `https://localhost:8443/`. Stop the server before launching a second instance on the same port.
 
+After startup, the development profile opens the home page in the default browser on the server machine. Production leaves the browser closed. Override either default with `minicrm.open-browser=true` or `minicrm.open-browser=false` in Spring configuration. The URL uses localhost and the actual HTTPS port. If the launcher fails, the server logs a warning and keeps running.
+
 The script creates owner-only files in `~/.config/tripous/minicrm-java-tls/`.
 
 - `server.p12` and `server.properties` belong to the server. Keep both private.
