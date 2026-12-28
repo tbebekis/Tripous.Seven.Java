@@ -40,7 +40,10 @@ import static org.junit.jupiter.api.Assertions.*;
 class OperationalFormsTest extends FxTest {
     private static final List<Class<? extends DocumentDataForm>> types = List.of(StockCountForm.class,
             JournalEntryForm.class, StockTradeForm.class, CustomerReceiptForm.class, SupplierPaymentForm.class,
-            CustomerReceiptCancellationForm.class, SupplierPaymentCancellationForm.class);
+            CustomerReceiptCancellationForm.class, SupplierPaymentCancellationForm.class,
+            SalesOrderForm.class, SalesDeliveryNoteForm.class, SalesReturnForm.class, SalesInvoiceForm.class,
+            SalesCreditNoteForm.class, SalesCancellationForm.class, PurchaseOrderForm.class, PurchaseDeliveryNoteForm.class,
+            PurchaseReturnForm.class, PurchaseInvoiceForm.class, PurchaseCreditNoteForm.class, PurchaseCancellationForm.class);
     private final DbConnectionInfo info = new DbConnectionInfo();
     private final String previous = DbConfig.defaultConnectionName();
     private SqlStore store;
@@ -226,5 +229,84 @@ class OperationalFormsTest extends FxTest {
             assertFalse(command(form, create).isDisabled());
             return null;
         });
+    }
+
+    //  ● Sales and purchases
+    /** Saves a trade document for the sample customer or supplier. */
+    private Object tradeDraft(String name) throws SQLException {
+        document = (DocumentDataModule) DataRegistry.modules().get(name).create(context);
+        document.insert();
+        String partner = name.startsWith("Sales") ? "select PersonId from Trade where Code='DRAFT-SO-SAMPLE-001'"
+                : "select Id from Person where Code='SUP-HELIOS'";
+        document.currentRow().set("PersonId", store.stringResult(partner));
+        document.currentRow().set("WarehouseId", store.stringResult("select Id from Warehouse where Code='WH-000001'"));
+        var line = document.getTable("TradeLine").addNewRow();
+        line.set("ProductId", store.stringResult("select Id from Product where Code='000001'"));
+        line.set("Quantity", BigDecimal.ONE);
+        line.set("UnitPrice", BigDecimal.TEN);
+        return document.commit(true);
+    }
+    /** Opens and discards each draft so the same posted source remains available. */
+    @ParameterizedTest
+    @CsvSource({"Sales Order,Sales Delivery Note", "Purchase Order,Purchase Delivery Note",
+            "Sales Delivery Note,Sales Return|Sales Invoice", "Purchase Delivery Note,Purchase Return|Purchase Invoice",
+            "Sales Invoice,Customer Receipt|Sales Credit Note|Sales Cancellation",
+            "Purchase Invoice,Supplier Payment|Purchase Credit Note|Purchase Cancellation"})
+    void transformations(String title, String destinations) throws Exception {
+        String name = title.replace(" ", "");
+        Object id = tradeDraft(name);
+        var targets = destinations.split("[|]");
+        onFx(() -> {
+            open(name, id);
+            var items = ((ToolBar) form.getTop()).getItems();
+            var post = command(form, "Post " + title);
+            int index = items.indexOf(post);
+            for (String target : targets) {
+                var button = command(form, "Create " + target);
+                assertSame(button, items.get(++index));
+                assertTrue(button.isDisabled());
+            }
+            assertFalse(post.isDisabled());
+            post.fire();
+            return null;
+        });
+        answer("Yes");
+        answer("Close");
+        for (String target : targets) {
+            onFx(() -> {
+                assertEquals(TradeStatus.Posted, document.status());
+                var button = command(form, "Create " + target);
+                form.dataFormContext().setForceReadOnly(true);
+                form.updateUi();
+                assertTrue(button.isDisabled());
+                form.dataFormContext().setForceReadOnly(false);
+                form.updateUi();
+                assertFalse(button.isDisabled(), target);
+                button.fire();
+                return null;
+            });
+            answer("Yes");
+            awaitFx(() -> window(AppFormDialog.class) != null || window(MessageBox.class) != null, target);
+            onFx(() -> {
+                var dialog = window(AppFormDialog.class);
+                assertNotNull(dialog, target);
+                var draft = (DocumentDataForm) dialog.context().form();
+                String registryName = target.replace(" ", "");
+                assertEquals(registryName, draft.dataFormContext().registryName());
+                assertEquals(registryName + "Form", draft.getClass().getSimpleName());
+                assertEquals(DataFormState.Insert, draft.formState());
+                assertTrue(command(draft, "Post " + target).isDisabled());
+                if (target.equals("Customer Receipt") || target.equals("Supplier Payment")) {
+                    assertEquals(document.currentRow().get("Code"), draft.currentRow().get("ExternalRef"));
+                    assertEquals(1, draft.module().getTable("PaymentSettlement").rows().size());
+                } else {
+                    assertEquals(id, draft.currentRow().get("SourceId"));
+                    assertEquals(1, draft.module().getTable("TradeLine").rows().size());
+                }
+                draft.setModalResult(ModalResult.Cancel);
+                return null;
+            });
+            awaitFx(() -> form.canExecute(DataFormAction.Refresh) && id.equals(document.id()), "Source refresh");
+        }
     }
 }
