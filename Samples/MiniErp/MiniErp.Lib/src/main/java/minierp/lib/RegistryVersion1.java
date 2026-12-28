@@ -49,6 +49,9 @@ public class RegistryVersion1 extends RegistryVersion {
         RegistryProduct.registerProduct();
         RegistryTaxSetup.registerTaxOffice();
         RegistryTaxSetup.registerTaxBusinessGroup();
+        RegistryPerson.registerPerson();
+        RegistryCompany.registerCompany();
+        RegistryWarehouse.registerWarehouse();
         RegistryTaxSetup.registerTaxJurisdiction();
     }
 
