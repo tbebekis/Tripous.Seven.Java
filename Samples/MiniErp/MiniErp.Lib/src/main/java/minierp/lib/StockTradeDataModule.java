@@ -11,6 +11,9 @@ package minierp.lib;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.TreeMap;
 import java.util.function.Consumer;
 
 import minierp.common.StockTradeOperation;
@@ -263,9 +266,67 @@ public final class StockTradeDataModule extends DocumentDataModule {
             updatingLine = false;
         }
     }
-    /** Prevents final numbering until posting also writes the stock movements. */
+
+    //  ● Posting
+    /** Requires saved lines and prevents treating reversals as ordinary transactions. */
     @Override
-    protected void checkCanPost() {
-        throw new UnsupportedOperationException("Stock transaction posting requires stock movements.");
+    protected void checkCanPost() throws SQLException {
+        super.checkCanPost();
+        if (tblLines.rows().isEmpty()) {
+            throw new IllegalStateException("Add at least one stock transaction line.");
+        }
+        if (isCancellation()) {
+            throw new UnsupportedOperationException("Stock cancellations require validation of the original transaction.");
+        }
+    }
+    /** Locks warehouses in a consistent order before acquiring individual product balances. */
+    @Override
+    protected void onDocumentPosted(SqlTransactionContext transaction, String code, DataRow documentType) throws SQLException {
+        var lines = new ArrayList<>(tblLines.rows());
+        lines.sort(Comparator.comparing((DataRow line) -> (String) line.get("ProductId")).thenComparing(this::sourceWarehouse));
+        String destination = (String) currentRow().get("ToWarehouseId");
+        var warehouses = new TreeMap<String, DataRow>(String.CASE_INSENSITIVE_ORDER);
+        for (var line : lines) {
+            warehouses.put(sourceWarehouse(line), null);
+        }
+        if (destination != null) {
+            warehouses.put(destination, null);
+        }
+        for (var entry : warehouses.entrySet()) {
+            var warehouse = lockRow(transaction, "Warehouse", entry.getKey());
+            if (warehouse == null) {
+                throw new IllegalStateException("A stock transaction warehouse does not exist.");
+            }
+            entry.setValue(warehouse);
+        }
+
+        var operation = operation();
+        if (operation == StockTradeOperation.None) {
+            throw new IllegalStateException("Select a stock operation and warehouse.");
+        }
+        var date = (LocalDate) currentRow().get("DocumentDate");
+        var total = BigDecimal.ZERO;
+        for (var line : lines) {
+            String source = sourceWarehouse(line);
+            var product = line.get("ProductId");
+            var balance = lockStockBalance(transaction, product, source);
+            var quantity = (BigDecimal) line.get("PrimaryQuantity");
+            boolean receipt = operation == StockTradeOperation.Receipt;
+            var unitCost = receipt ? (BigDecimal) line.get("UnitCost")
+                    : balance == null ? BigDecimal.ZERO : new BigDecimal(balance.get("AverageUnitCost").toString());
+            var cost = roundStockAmount(quantity.multiply(unitCost));
+            applyStockMovement(transaction, code, line, warehouses.get(source), balance, receipt ? 1 : -1,
+                    quantity, unitCost, cost, date, true);
+            if (operation == StockTradeOperation.Transfer) {
+                var target = lockStockBalance(transaction, product, destination);
+                applyStockMovement(transaction, code, line, warehouses.get(destination), target, 1,
+                        quantity, unitCost, cost, date, true);
+            }
+            store().execSql(transaction, "update StockTradeLine set UnitCost=:UnitCost, CostAmount=:Cost where Id=:Id",
+                    new SqlParams().add("UnitCost", unitCost).add("Cost", cost).add("Id", line.get("Id")));
+            total = total.add(cost);
+        }
+        store().execSql(transaction, "update StockTrade set TotalCostAmount=:Total where Id=:Id",
+                new SqlParams().add("Total", roundStockAmount(total)).add("Id", id()));
     }
 }
