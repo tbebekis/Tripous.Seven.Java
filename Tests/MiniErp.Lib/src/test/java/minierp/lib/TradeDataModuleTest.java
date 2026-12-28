@@ -125,6 +125,12 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
         protected String draftDocumentTypeId() throws SQLException {
             return resolveDocumentTypeId("SAL-CANCEL");
         }
+        /** Validates and reverses the invoice before posting the opposite entries. */
+        @Override
+        protected void onDocumentPosted(SqlTransactionContext transaction, String code, DataRow documentType) throws SQLException {
+            cancelSourceInvoice(transaction, documentType);
+            super.onDocumentPosted(transaction, code, documentType);
+        }
     }
 
     /** Supplies a reversing purchase document for the posting tests. */
@@ -133,6 +139,12 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
         @Override
         protected String draftDocumentTypeId() throws SQLException {
             return resolveDocumentTypeId("PUR-CANCEL");
+        }
+        /** Validates and reverses the invoice before posting the opposite entries. */
+        @Override
+        protected void onDocumentPosted(SqlTransactionContext transaction, String code, DataRow documentType) throws SQLException {
+            cancelSourceInvoice(transaction, documentType);
+            super.onDocumentPosted(transaction, code, documentType);
         }
     }
 
@@ -920,6 +932,13 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
             }
         }
     }
+    /** Returns the linked cancellation of a previously posted test invoice. */
+    private TradeDataModule cancellation(String family, Object original) throws SQLException {
+        try (var invoice = open(family + "Invoice")) {
+            assertTrue(invoice.edit(original));
+            return invoice.createInvoiceCancellation(family + "Cancellation");
+        }
+    }
     /** Exercises both directions for each family and the update of an existing partner balance. */
     @Test
     void partnerPosting() throws SQLException {
@@ -928,13 +947,10 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
             Object original = null;
             for (boolean reverse : List.of(false, true)) {
                 String name = family + (reverse ? "Cancellation" : "Invoice");
-                try (var module = open(name)) {
-                    var id = savedLine(module);
+                try (var module = reverse ? cancellation(family, original) : open(name)) {
+                    var id = reverse ? module.commit(true) : savedLine(module);
                     int direction = sales != reverse ? 1 : -1;
-                    if (reverse) {
-                        module.currentRow().set("CancelsTradeId", original);
-                        module.commit(true);
-                    } else {
+                    if (!reverse) {
                         original = id;
                     }
                     var code = module.post();
@@ -1387,6 +1403,173 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
                 assertEquals(usd, payment.currentRow().get("CurrencyId"));
                 amount(payment.currentRow(), "ExchangeRate", "1.25");
                 assertEquals(0, store().integerResult("select count(*) from Payment", -1));
+            }
+        }
+    }
+
+    //  ● Invoice cancellation
+    /** Tests both creation and late posting after a partial or full payment in either family. */
+    @Test
+    void settledCancellation() throws SQLException {
+        for (String family : List.of("Sales", "Purchase")) {
+            boolean sale = family.equals("Sales");
+            String target = family + "Cancellation";
+            for (boolean partial : List.of(false, true)) {
+                try (var invoice = open(family + "Invoice")) {
+                    var id = savedLine(invoice);
+                    invoice.post();
+                    assertTrue(invoice.edit(id));
+                    try (var reversal = invoice.createInvoiceCancellation(target);
+                         var payment = invoice.createInvoicePayment(sale ? "CustomerReceipt" : "SupplierPayment")) {
+                        if (partial) {
+                            payment.getTable("PaymentSettlement").rows().getFirst().set("Amount", new BigDecimal("1000"));
+                        }
+                        var paymentId = payment.commit(true);
+                        var reversalId = reversal.commit(true);
+                        payment.post();
+                        assertFalse(invoice.canCancelInvoice());
+                        assertThrows(IllegalStateException.class, () -> invoice.createInvoiceCancellation(target));
+                        assertTrue(assertThrows(IllegalStateException.class, reversal::post).getMessage().contains("active payments"));
+                        assertTrue(invoice.edit(id));
+                        assertTrue(invoice.isPosted());
+                        assertTrue(invoice.currentRow().isNull("CancelledByTradeId"));
+                        assertTrue(reversal.edit(reversalId));
+                        assertEquals(TradeStatus.Draft, reversal.status());
+                        var partner = store().selectResults("select Balance from FinanceBalance where PersonId=:Id",
+                                new SqlParams().add("Id", invoice.currentRow().get("PersonId")));
+                        amount(partner, "Balance", partial ? (sale ? "926.96" : "-926.96") : "0");
+                        var bank = store().selectResults("select Balance from FinanceBalance where CompanyBankAccountId is not null");
+                        amount(bank, "Balance", partial ? (sale ? "1000" : "-1000") : (sale ? "1926.96" : "-1926.96"));
+                        assertTrue(payment.edit(paymentId));
+                        try (var undo = payment.createCancellation()) {
+                            undo.commit(true);
+                            undo.post();
+                        }
+                        assertTrue(invoice.canCancelInvoice());
+                        reversal.post();
+                        assertTrue(invoice.edit(id));
+                        assertEquals(TradeStatus.Cancelled, invoice.status());
+                        assertEquals(reversalId, invoice.currentRow().get("CancelledByTradeId"));
+                        assertFalse(invoice.canCancelInvoice());
+                        assertEquals(0, store().integerResult("select count(*) from FinanceBalance where Balance<>0", -1));
+                    }
+                }
+            }
+        }
+    }
+    /** An exact discount of one on a base of 1554 cannot be reconstructed from 0.0644 percent. */
+    @Test
+    void cancellationDiscounts() throws SQLException {
+        for (String family : List.of("Sales", "Purchase")) {
+            try (var invoice = open(family + "Invoice")) {
+                startDelivery(invoice, null);
+                var first = deliveryLine(invoice, "1", "1554");
+                deliveryLine(invoice, "1", "1");
+                first.set("DiscountAmount", BigDecimal.ONE);
+                invoice.currentRow().set("DiscountAmount", BigDecimal.ONE);
+                invoice.currentRow().set("ChargesAmount", BigDecimal.TEN);
+                var id = invoice.commit(true);
+                invoice.post();
+                assertTrue(invoice.edit(id));
+                amount(invoice.currentRow(), "DiscountAmount", "1");
+                amount(invoice.getTable("TradeLine").rows().getFirst(), "DiscountAmount", "1");
+                try (var reversal = invoice.createInvoiceCancellation(family + "Cancellation")) {
+                    var reversalId = reversal.commit(true);
+                    amount(reversal.currentRow(), "DiscountAmount", "1");
+                    amount(reversal.currentRow(), "ChargesAmount", "10");
+                    amount(reversal.getTable("TradeLine").rows().getFirst(), "DiscountAmount", "1");
+                    var params = new SqlParams().add("Invoice", id).add("Cancellation", reversalId);
+                    var lines = store().selectResult("""
+                            select count(*) from TradeLine C join TradeLine I on I.Id=C.SourceTradeLineId
+                            join TradeLineTax CT on CT.TradeLineId=C.Id
+                            join TradeLineTax IT on IT.TradeLineId=I.Id and IT.TaxRuleId=CT.TaxRuleId
+                            where I.TradeId=:Invoice and C.TradeId=:Cancellation and C.DiscountAmount=I.DiscountAmount
+                              and C.DocumentDiscountAmount=I.DocumentDiscountAmount and CT.TaxableAmount=IT.TaxableAmount
+                              and CT.TaxAmount=IT.TaxAmount and C.TotalAmount=I.TotalAmount
+                            """, 0, params);
+                    assertEquals(2, ((Number) lines).intValue());
+                    var summary = store().selectResult("""
+                            select count(*) from TradeTax C join TradeTax I on C.TaxRuleId=I.TaxRuleId
+                            where I.TradeId=:Invoice and C.TradeId=:Cancellation and C.TaxableAmount=I.TaxableAmount
+                              and C.TaxAmount=I.TaxAmount and C.TotalAmount=I.TotalAmount
+                            """, 0, params);
+                    assertEquals(1, ((Number) summary).intValue());
+                    reversal.post();
+                    assertTrue(invoice.edit(id));
+                    assertEquals(TradeStatus.Cancelled, invoice.status());
+                }
+            }
+        }
+    }
+    /** Rejects a changed snapshot or a late credit and restores delivery counters only on success. */
+    @Test
+    void releaseDelivery() throws SQLException {
+        try (var delivery = open("SalesDeliveryNote")) {
+            startDelivery(delivery, store().stringResult("select Id from Warehouse where Code='WH-000001'"));
+            deliveryLine(delivery, "3", "100");
+            var deliveryId = delivery.commit(true);
+            delivery.post();
+            assertTrue(delivery.edit(deliveryId));
+            try (var invoice = delivery.createTransformedDocument("SalesInvoice", "InvoicedQuantity")) {
+                var id = invoice.commit(true);
+                invoice.post();
+                assertTrue(invoice.edit(id));
+                try (var reversal = invoice.createInvoiceCancellation("SalesCancellation")) {
+                    var line = reversal.getTable("TradeLine").rows().getFirst();
+                    var warehouse = line.get("WarehouseId");
+                    line.set("WarehouseId", store().stringResult("select Id from Warehouse where Code='WH-000002'"));
+                    reversal.commit(true);
+                    assertTrue(assertThrows(IllegalStateException.class, reversal::post).getMessage().contains("WarehouseId"));
+                    reversal.getTable("TradeLine").rows().getFirst().set("WarehouseId", warehouse);
+                    reversal.commit(true);
+                    var params = new SqlParams().add("Id", id);
+                    store().execSql("update TradeLine set CreditedQuantity=1 where TradeId=:Id", params);
+                    assertTrue(assertThrows(IllegalStateException.class, reversal::post).getMessage().contains("credits"));
+                    assertTrue(invoice.edit(id));
+                    assertFalse(invoice.canCancelInvoice());
+                    store().execSql("update TradeLine set CreditedQuantity=0 where TradeId=:Id", params);
+                    store().execSql("update Account set IsActive=0 where Code='10-3000'");
+                    assertTrue(assertThrows(IllegalStateException.class, reversal::post).getMessage().contains("10-3000"));
+                    assertTrue(delivery.edit(deliveryId));
+                    amount(delivery.getTable("TradeLine").rows().getFirst(), "InvoicedQuantity", "3");
+                    assertTrue(invoice.edit(id));
+                    assertTrue(invoice.isPosted());
+                    store().execSql("update Account set IsActive=1 where Code='10-3000'");
+                    reversal.post();
+                    assertTrue(delivery.edit(deliveryId));
+                    amount(delivery.getTable("TradeLine").rows().getFirst(), "InvoicedQuantity", "0");
+                    assertTrue(delivery.canTransformQuantity("InvoicedQuantity"));
+                }
+            }
+        }
+    }
+    /** Rejects header changes, duplicate source lines and a second cancellation of the same invoice. */
+    @Test
+    void fullCancellationRequired() throws SQLException {
+        try (var invoice = open("PurchaseInvoice")) {
+            startDelivery(invoice, null);
+            deliveryLine(invoice, "1", "100");
+            deliveryLine(invoice, "1", "100");
+            var id = invoice.commit(true);
+            invoice.post();
+            assertTrue(invoice.edit(id));
+            try (var reversal = invoice.createInvoiceCancellation("PurchaseCancellation");
+                 var other = invoice.createInvoiceCancellation("PurchaseCancellation")) {
+                other.commit(true);
+                var city = reversal.currentRow().get("BillingCity");
+                reversal.currentRow().set("BillingCity", "Different city");
+                reversal.commit(true);
+                assertTrue(assertThrows(IllegalStateException.class, reversal::post).getMessage().contains("BillingCity"));
+                reversal.currentRow().set("BillingCity", city);
+                var tblLines = reversal.getTable("TradeLine");
+                var original = tblLines.rows().getLast().get("SourceTradeLineId");
+                tblLines.rows().getLast().set("SourceTradeLineId", tblLines.rows().getFirst().get("SourceTradeLineId"));
+                reversal.commit(true);
+                assertTrue(assertThrows(IllegalStateException.class, reversal::post).getMessage().contains("all invoice lines"));
+                tblLines.rows().getLast().set("SourceTradeLineId", original);
+                reversal.commit(true);
+                reversal.post();
+                assertTrue(assertThrows(IllegalStateException.class, other::post).getMessage().contains("uncancelled"));
             }
         }
     }

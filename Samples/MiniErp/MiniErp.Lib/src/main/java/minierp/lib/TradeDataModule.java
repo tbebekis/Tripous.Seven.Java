@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -574,11 +575,12 @@ public abstract class TradeDataModule extends DocumentDataModule {
         calculatingAmounts = true;
         try {
             var lines = tblLines.rows();
+            boolean discountEdited = "DiscountPercent".equals(changedField) || "DiscountAmount".equals(changedField);
             var subtotal = BigDecimal.ZERO;
             for (var line : lines) {
                 var quantity = amount(line, "Quantity");
                 var gross = roundAmount(quantity.multiply(amount(line, "UnitPrice")));
-                boolean useAmount = line == changedRow ? "DiscountAmount".equals(changedField)
+                boolean useAmount = line == changedRow && discountEdited ? "DiscountAmount".equals(changedField)
                         : sameAmount(line, "GrossAmount", gross) && !line.isNull("DiscountAmount");
                 var net = gross.subtract(calculateDiscount(line, gross, useAmount));
                 setAmount(line, "GrossAmount", gross);
@@ -588,7 +590,7 @@ public abstract class TradeDataModule extends DocumentDataModule {
                 subtotal = subtotal.add(net);
             }
             subtotal = roundAmount(subtotal);
-            boolean useAmount = header == changedRow ? "DiscountAmount".equals(changedField)
+            boolean useAmount = header == changedRow && discountEdited ? "DiscountAmount".equals(changedField)
                     : sameAmount(header, "LinesAmount", subtotal) && !header.isNull("DiscountAmount");
             var discount = calculateDiscount(header, subtotal, useAmount);
             allocateDocumentDiscount(lines, discount);
@@ -829,7 +831,7 @@ public abstract class TradeDataModule extends DocumentDataModule {
         target.set("Source__Code", source.get("Code"));
     }
     /** Creates linked lines in display order using only the available quantities. */
-    private void copySourceLines(MemTable tblTarget, String[] usedFields) {
+    private void copySourceLines(MemTable tblTarget, String[] usedFields, boolean fullCancellation) {
         var lines = new ArrayList<>(tblLines.rows());
         lines.sort(Comparator.comparingInt(row -> ((Number) row.get("DisplayOrder")).intValue()));
         for (var source : lines) {
@@ -846,6 +848,10 @@ public abstract class TradeDataModule extends DocumentDataModule {
             line.set("SourceTradeLine__UnitOfMeasureName", source.get("UnitOfMeasureName"));
             line.set("WarehouseId", warehouseId(source));
             line.set("Quantity", quantity);
+            if (fullCancellation) {
+                // A rounded percentage cannot always reproduce the original discount.
+                copyDocumentFields(source, line, "GrossAmount", "DiscountAmount");
+            }
             tblTarget.addRow(line);
         }
         if (tblTarget.rowCount() == 0) {
@@ -867,6 +873,77 @@ public abstract class TradeDataModule extends DocumentDataModule {
                   and M.PersonId=:PersonId and M.TradeTypeId=:TradeType and M.CancellationMovementId is null
                 """, new SqlParams().add("Id", id()).add("Status", TradeStatus.Posted.value())
                 .add("PersonId", currentRow().get("PersonId")).add("TradeType", tradeType()));
+    }
+
+    //  ● Cancellation checks
+    /** Reads decimal values from either a typed draft or a provider result. */
+    private static BigDecimal storedAmount(DataRow row, String field) {
+        return new BigDecimal(row.get(field).toString());
+    }
+    /** Uses the same posted, uncancelled settlements as the payment module. */
+    private boolean hasActiveSettlement(DataRow movement, SqlTransactionContext transaction) throws SQLException {
+        return movement != null && PaymentDataModule.getOpenAmount(store(), movement, transaction, null)
+                .compareTo(storedAmount(movement, "Amount")) < 0;
+    }
+    /** Requires matching text snapshots and exact numeric values independent of decimal scale. */
+    private static void checkValues(DataRow source, DataRow target, List<String> textFields, List<String> amountFields) {
+        for (String field : textFields) {
+            if (!Objects.toString(source.get(field), "").equalsIgnoreCase(Objects.toString(target.get(field), ""))) {
+                throw new IllegalStateException("The cancellation must preserve the invoice value for " + field + ".");
+            }
+        }
+        for (String field : amountFields) {
+            if (storedAmount(source, field).compareTo(storedAmount(target, field)) != 0) {
+                throw new IllegalStateException("The cancellation must preserve the invoice value for " + field + ".");
+            }
+        }
+    }
+    /** Checks every invoice line once and releases the aggregated quantity for each delivery line. */
+    private void releaseInvoicedQuantities(SqlTransactionContext transaction, DataRow invoice) throws SQLException {
+        var invoiceId = invoice.get("Id");
+        var count = (Number) store().selectResult(transaction, "select count(*) from TradeLine where TradeId=:Id",
+                0, new SqlParams().add("Id", invoiceId));
+        var lines = new TreeMap<String, DataRow>();
+        var keys = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+        for (var line : tblLines.rows()) {
+            String key = (String) line.get("SourceTradeLineId");
+            if (Strings.isBlank(key) || !keys.add(key)) {
+                throw new IllegalStateException("The cancellation must contain all invoice lines.");
+            }
+            lines.put(key, line);
+        }
+        if (lines.size() != count.intValue()) {
+            throw new IllegalStateException("The cancellation must contain all invoice lines.");
+        }
+        var quantities = new TreeMap<String, BigDecimal>(String.CASE_INSENSITIVE_ORDER);
+        for (var entry : lines.entrySet()) {
+            var line = entry.getValue();
+            var source = lockRow(transaction, "TradeLine", entry.getKey());
+            if (source == null || !Objects.equals(source.get("TradeId"), invoiceId)
+                    || storedAmount(source, "CreditedQuantity").signum() > 0) {
+                throw new IllegalStateException("The cancellation requires matching invoice lines without posted credits.");
+            }
+            String warehouse = (String) (source.isNull("WarehouseId") ? invoice.get("WarehouseId") : source.get("WarehouseId"));
+            String targetWarehouse = warehouseId(line);
+            if (warehouse == null ? targetWarehouse != null : !warehouse.equalsIgnoreCase(targetWarehouse)) {
+                throw new IllegalStateException("The cancellation must preserve the invoice value for WarehouseId.");
+            }
+            checkValues(source, line, List.of("ProductId", "TaxProductGroupId", "UnitOfMeasureId"),
+                    List.of("Quantity", "UnitRatio", "UnitPrice", "DiscountPercent", "DiscountAmount", "NetAmount",
+                            "DocumentDiscountAmount", "TaxAmount", "TotalAmount"));
+            if (source.get("SourceTradeLineId") instanceof String deliveryId) {
+                quantities.merge(deliveryId, storedAmount(source, "Quantity"), BigDecimal::add);
+            }
+        }
+        for (String key : quantities.keySet().stream().sorted().toList()) {
+            var delivery = lockRow(transaction, "TradeLine", key);
+            var quantity = quantities.get(key);
+            if (delivery == null || storedAmount(delivery, "InvoicedQuantity").compareTo(quantity) < 0) {
+                throw new IllegalStateException("The source delivery note invoiced quantity is inconsistent.");
+            }
+            store().execSql(transaction, "update TradeLine set InvoicedQuantity=:Quantity where Id=:Id",
+                    new SqlParams().add("Quantity", storedAmount(delivery, "InvoicedQuantity").subtract(quantity)).add("Id", key));
+        }
     }
 
     //  ● Construction
@@ -904,6 +981,11 @@ public abstract class TradeDataModule extends DocumentDataModule {
     /** Reloads the posted source and returns an unsaved draft owned by the caller. */
     protected final TradeDataModule createTransformedDocument(String targetModuleName, String... sourceQuantityFields)
             throws SQLException {
+        return createTransformedDocument(targetModuleName, false, sourceQuantityFields);
+    }
+    /** Preserves exact discounts when the entire invoice is reversed. */
+    private TradeDataModule createTransformedDocument(String targetModuleName, boolean fullCancellation,
+                                                       String... sourceQuantityFields) throws SQLException {
         if (status() != TradeStatus.Posted || hasChanges()) {
             throw new IllegalStateException("Select a saved, posted source document.");
         }
@@ -916,9 +998,15 @@ public abstract class TradeDataModule extends DocumentDataModule {
                 target.insert();
                 source.copySourceHeader(target.currentRow());
                 source.copySourceLines(target.tblLines, sourceQuantityFields.length == 0
-                        ? new String[]{"ExecutedQuantity"} : sourceQuantityFields);
-                target.currentRow().set("DiscountPercent", source.currentRow().get("DiscountPercent"));
-                target.recalculateAmounts(target.currentRow(), "DiscountPercent", false);
+                        ? new String[]{"ExecutedQuantity"} : sourceQuantityFields, fullCancellation);
+                String discountField = fullCancellation ? "DiscountAmount" : "DiscountPercent";
+                target.currentRow().set(discountField, source.currentRow().get(discountField));
+                target.recalculateAmounts(target.currentRow(), discountField, false);
+                if (fullCancellation) {
+                    target.currentRow().set("CancelsTradeId", source.id());
+                    target.currentRow().set("CancelsTrade__Code", source.currentRow().get("Code"));
+                    target.currentRow().set("ChargesAmount", source.currentRow().get("ChargesAmount"));
+                }
                 return target;
             } catch (SQLException | RuntimeException | Error error) {
                 try {
@@ -1032,6 +1120,56 @@ public abstract class TradeDataModule extends DocumentDataModule {
             }
             throw error;
         }
+    }
+
+    //  ● Invoice cancellation
+    /** Allows full reversal of a posted invoice without credits or active settlements. */
+    protected final boolean canCancelInvoice() throws SQLException {
+        return canSettleInvoice() && tblLines.rows().stream().noneMatch(line -> amount(line, "CreditedQuantity").signum() > 0)
+                && !hasActiveSettlement(getFinanceMovement(), null);
+    }
+    /** Creates an unsaved full reversal owned by the caller. */
+    protected final TradeDataModule createInvoiceCancellation(String targetModule) throws SQLException {
+        if (!canCancelInvoice()) {
+            throw new IllegalStateException("Only a posted invoice without credits or active settlements can be cancelled.");
+        }
+        return createTransformedDocument(targetModule, true, "CreditedQuantity");
+    }
+    /** Rechecks the locked invoice and reverses its status and delivery quantities in the posting transaction. */
+    protected final void cancelSourceInvoice(SqlTransactionContext transaction, DataRow documentType) throws SQLException {
+        var row = currentRow();
+        var sourceId = row.get("CancelsTradeId");
+        if (sourceId == null || !sourceId.equals(row.get("SourceId"))) {
+            throw new IllegalStateException("The invoice to cancel is required.");
+        }
+        var invoice = lockRow(transaction, "Trade", sourceId);
+        if (invoice == null || !Objects.equals(invoice.get("DocumentTypeId"), documentType.get("CancellationTargetId"))
+                || ((Number) invoice.get("TradeStatusId")).intValue() != TradeStatus.Posted.value()
+                || Sys.toBoolean(invoice.get("IsCancelled")) || !invoice.isNull("CancelledByTradeId")) {
+            throw new IllegalStateException("Only a posted, uncancelled invoice can be cancelled.");
+        }
+        checkValues(invoice, row, List.of("PersonId", "CurrencyId", "TaxBusinessGroupId", "OriginTaxJurisdictionId",
+                "DestinationTaxJurisdictionId", "BillingName", "BillingAddressLine1", "BillingAddressLine2", "BillingCity",
+                "BillingRegion", "BillingPostalCode", "BillingCountryId", "ShippingName", "ShippingAddressLine1",
+                "ShippingAddressLine2", "ShippingCity", "ShippingRegion", "ShippingPostalCode", "ShippingCountryId"),
+                List.of("ExchangeRate", "LinesAmount", "DiscountPercent", "DiscountAmount", "ChargesAmount",
+                        "NetAmount", "TaxAmount", "TotalAmount"));
+        // Follow the same partner and movement lock order as payment posting.
+        if (lockRow(transaction, "Person", invoice.get("PersonId")) == null) {
+            throw new IllegalStateException("The invoice partner does not exist.");
+        }
+        var movementId = store().selectResult(transaction,
+                "select Id from FinanceMovement where SourceTable='Trade' and SourceId=:Id", null,
+                new SqlParams().add("Id", sourceId));
+        if (movementId != null && hasActiveSettlement(lockRow(transaction, "FinanceMovement", movementId), transaction)) {
+            throw new IllegalStateException("Reverse the active payments against this invoice before cancelling it.");
+        }
+        releaseInvoicedQuantities(transaction, invoice);
+        store().execSql(transaction, """
+                update Trade set TradeStatusId=:Status, IsCancelled=1, CancelledByTradeId=:CancellationId,
+                    CancelledAt=:Now, CancelledBy=:User, ModifiedAt=:Now, ModifiedBy=:User where Id=:Id
+                """, new SqlParams().add("Id", sourceId).add("Status", TradeStatus.Cancelled.value())
+                .add("CancellationId", id()).add("Now", LocalDateTime.now(ZoneOffset.UTC)).add("User", currentUserId()));
     }
 
     //  ● Stock posting
