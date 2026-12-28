@@ -68,8 +68,8 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
     /** Applies per-family settings and requires both partner and currency before line entry. */
     @Test
     void defaults() throws SQLException {
-        Config.setValue("Sales.DefaultQuantity", "2.75", ConfigScope.System, context, store());
-        Config.setValue("Purchases.DefaultQuantity", "1,200.5", ConfigScope.System, context, store());
+        Config.setValue("Sales.DefaultQuantity", "2.75+", ConfigScope.System, context, store());
+        Config.setValue("Purchases.DefaultQuantity", "1,200.5" + "0".repeat(27) + "4", ConfigScope.System, context, store());
         for (String name : List.of("SalesOrder", "PurchaseInvoice")) {
             boolean sales = name.equals("SalesOrder");
             try (var module = open(name)) {

@@ -148,6 +148,28 @@ class CommercialSettingsTest extends RegistryVersion2Fixture {
             assertThrows(IllegalArgumentException.class, () -> save(ConfigScope.System, Map.of(priceSetting, invalid)));
         }
     }
+    /** A missing changes packet is an argument error even before checking scope access. */
+    @Test
+    void missingChanges() {
+        var error = assertThrows(IllegalArgumentException.class, () -> AppSettings.saveJson("null", context));
+        assertEquals("Settings changes are required.", error.getMessage());
+    }
+    /** Matches invariant decimal syntax, the 96-bit limit and rounding to the nearest even digit. */
+    @Test
+    void commercialQuantities() throws SQLException {
+        String maximum = "79228162514264337593543950335";
+        assertEquals(new BigDecimal(maximum), AppSettings.commercialQuantity(maximum + ".4"));
+        assertEquals(new BigDecimal("7922816251426433759354395034"), AppSettings.commercialQuantity("7922816251426433759354395033.55"));
+        assertEquals(new BigDecimal("1.1234567890123456789012345678"), AppSettings.commercialQuantity("1.12345678901234567890123456785"));
+        assertEquals(new BigDecimal("1E-28"), AppSettings.commercialQuantity("0." + "0".repeat(28) + "6"));
+        assertEquals(new BigDecimal("0.5"), AppSettings.commercialQuantity("\t+.5 "));
+        assertNull(AppSettings.commercialQuantity(null));
+        for (String invalid : List.of(maximum + ".5", "0." + "0".repeat(28) + "5", "1e2", "+1+", "1-", "1\u00a0", "+ 1", "1.2,3")) {
+            assertThrows(IllegalArgumentException.class, () -> save(ConfigScope.System, Map.of(quantity, invalid)), invalid);
+        }
+        save(ConfigScope.System, Map.of(quantity, "1,200.5 +"));
+        assertEquals("1,200.5 +", Config.getValue(quantity, context));
+    }
     /** Invalid settings reject the whole packet before the first write. */
     @Test
     void invalidChanges() throws SQLException {

@@ -11,6 +11,7 @@ package minierp.lib;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Modifier;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -18,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import minierp.common.IPriceResolver;
 import minierp.common.ITaxResolver;
@@ -36,6 +38,8 @@ public final class AppSettings {
     public static final String AllowZeroPurchaseUnitPrice = "Purchases.AllowZeroUnitPrice";
     public static final String DefaultFinancePaymentMethod = "Finance.DefaultPaymentMethod";
     public static final String DefaultFinanceBankAccount = "Finance.DefaultCompanyBankAccount";
+    private static final Pattern quantityPattern = Pattern.compile(
+            "\\s*+(\\+)?([0-9][0-9,]*+(?:\\.[0-9]*)?|\\.[0-9]+)\\s*+(\\+)?\\s*+\\x00*");
     private static final List<String> groups = List.of("Sales", "Purchases");
     private static final List<String> themes = List.of("Default", "Light", "Dark", "Slate", "Forest", "Coffee");
 
@@ -105,12 +109,26 @@ public final class AppSettings {
     }
     /** Parses a positive invariant quantity for both settings validation and new lines. */
     static BigDecimal commercialQuantity(String value) {
-        String text = Strings.trim(value);
-        if (!text.matches("[+-]?(?:[0-9][0-9,]*(?:[.][0-9]*)?|[.][0-9]+)")) {
+        if (value == null) {
             return null;
         }
-        var quantity = new BigDecimal(text.replace(",", ""));
-        return quantity.signum() > 0 ? quantity : null;
+        // Invariant NumberStyles.Number permits one sign at either end. Only positive values qualify.
+        var match = quantityPattern.matcher(value);
+        if (!match.matches() || (match.group(1) != null && match.group(3) != null)) {
+            return null;
+        }
+        var quantity = new BigDecimal(match.group(2).replace(",", ""));
+        // System.Decimal stores a 96-bit coefficient and a scale from 0 to 28.
+        int integerDigits = quantity.precision() - quantity.scale();
+        int scale = Math.min(quantity.scale(), Math.min(28, 29 - integerDigits));
+        for (; scale >= 0; scale--) {
+            // Always round the original value to avoid double rounding near the coefficient limit.
+            var rounded = quantity.setScale(scale, RoundingMode.HALF_EVEN);
+            if (rounded.unscaledValue().bitLength() <= 96) {
+                return rounded.signum() > 0 ? rounded : null;
+            }
+        }
+        return null;
     }
     /** Applies configured selections followed by the preferred sample codes and stable code order. */
     static void applyCommercialDefaults(String group, DataRow row, UserContext context, SqlStore store) throws SQLException {
@@ -338,7 +356,10 @@ public final class AppSettings {
     /** Validates the entire submitted set before the first write. */
     public static void saveJson(String text, UserContext context) throws SQLException {
         var changes = Json.deserialize(text, ConfigDialogChanges.class);
-        if (changes == null || changes.values() == null || !canEdit(changes.scope(), context)) {
+        if (changes == null) {
+            throw new IllegalArgumentException("Settings changes are required.");
+        }
+        if (changes.values() == null || !canEdit(changes.scope(), context)) {
             throw new SecurityException("Access denied to the selected settings scope.");
         }
         for (var entry : changes.values().entrySet()) {
