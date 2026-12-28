@@ -240,19 +240,26 @@ public class AppUserAccounts {
     //  ● Account creation
     /** Creates the initial God account only in an empty account table. */
     public AppUser createFirstAdministrator(String userName, String fullName, String password) throws SQLException {
+        try (var context = store.beginTransactionContext()) {
+            var user = createFirstAdministrator(context, userName, fullName, password);
+            context.commit();
+            return user;
+        }
+    }
+    /** Inserts the initial God account in the caller's transaction without completing it. */
+    public AppUser createFirstAdministrator(SqlTransactionContext context, String userName, String fullName, String password)
+            throws SQLException {
+        Objects.requireNonNull(context, "context");
         userName = checkedName(userName, "User name", 64);
         fullName = checkedName(fullName, "Full name", 96);
         requireText(password, "Password");
         var params = credentials(password);
         var user = AppUser.builder().id(firstAdministratorId).userName(userName).fullName(fullName)
                 .userLevel(UserLevel.God).cultureCode("en-US").isActive(true).lastLoginAt(Instant.now()).build();
-        try (var context = store.beginTransactionContext()) {
-            if (countUsers(context) != 0) {
-                throw new IllegalStateException("The first administrator requires an empty account table.");
-            }
-            insert(context, params, user.id(), userName, fullName, UserLevel.God, user.cultureCode(), user.lastLoginAt());
-            context.commit();
+        if (countUsers(context) != 0) {
+            throw new IllegalStateException("The first administrator requires an empty account table.");
         }
+        insert(context, params, user.id(), userName, fullName, UserLevel.God, user.cultureCode(), user.lastLoginAt());
         return user;
     }
     /** Creates an active standard user with the administrator's session language. */

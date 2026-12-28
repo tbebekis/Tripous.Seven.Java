@@ -18,6 +18,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -256,18 +257,28 @@ public final class SampleData {
             throw new IllegalArgumentException("A sample data user ID is required.");
         }
         var ini = new DbIni(connection);
-        int installed = ini.readInteger(versionEntry, 0);
+        var store = new SqlStore(connection);
+        store.execSql(transaction -> new SampleData(store, transaction).install(ini, userId));
+    }
+    /** Installs pending sample versions in an existing schema without completing the caller's transaction. */
+    public static void load(DbConnectionInfo connection, SqlTransactionContext transaction, String userId) throws SQLException {
+        Objects.requireNonNull(transaction, "transaction");
+        if (Strings.isBlank(userId)) {
+            throw new IllegalArgumentException("A sample data user ID is required.");
+        }
+        var store = new SqlStore(connection);
+        new SampleData(store, transaction).install(DbIni.forExistingTable(store), userId);
+    }
+    /** Reads and advances the version marker alongside the sample rows and audited draft. */
+    private void install(DbIni ini, String userId) throws SQLException {
+        int installed = ini.readInteger(transaction, versionEntry, 0);
         if (installed >= latestVersion) {
             return;
         }
-        var store = new SqlStore(connection);
-        store.execSql(transaction -> {
-            var installer = new SampleData(store, transaction);
-            installer.loadTinyErpData(installed, userId);
-            if (installed < 2) {
-                installer.loadDraftOrder(userId);
-            }
-            ini.writeInteger(transaction, versionEntry, latestVersion);
-        });
+        loadTinyErpData(installed, userId);
+        if (installed < 2) {
+            loadDraftOrder(userId);
+        }
+        ini.writeInteger(transaction, versionEntry, latestVersion);
     }
 }

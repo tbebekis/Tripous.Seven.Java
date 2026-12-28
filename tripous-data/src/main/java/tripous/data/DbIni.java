@@ -45,26 +45,52 @@ public class DbIni {
     }
 
     //  ● Construction
-    /** Captures the configured names and creates the settings table if missing. */
-    public DbIni(DbConnectionInfo connectionInfo) throws SQLException {
+    /** Captures the configured names without opening a second database connection. */
+    private DbIni(SqlStore store) {
         tableName = validateName(DbConfig.sysDbIniTableName());
         entryField = validateName(DbConfig.sysDbIniEntryField());
         valueField = validateName(DbConfig.sysDbIniValueField());
         blobField = validateName(DbConfig.sysDbIniBlobField());
-        store = new SqlStore(connectionInfo);
+        this.store = store;
+    }
+    /** Captures the configured names and creates the settings table if missing. */
+    public DbIni(DbConnectionInfo connectionInfo) throws SQLException {
+        this(new SqlStore(connectionInfo));
         ensureTableExists();
+    }
+    /** Uses an installed settings table without running schema checks inside a caller's transaction. */
+    public static DbIni forExistingTable(SqlStore store) {
+        return new DbIni(Objects.requireNonNull(store, "store"));
     }
 
     //  ● Reading
     /** Returns the stored text or the supplied default for a missing entry or SQL NULL. */
     public String readString(String entry, String defaultValue) throws SQLException {
+        return readValue(null, entry, defaultValue);
+    }
+    /** Reads the caller's uncommitted settings without completing the transaction. */
+    public String readString(SqlTransactionContext context, String entry, String defaultValue) throws SQLException {
+        return readValue(Objects.requireNonNull(context, "context"), entry, defaultValue);
+    }
+    /** Validates the key before opening a standalone connection or using the supplied transaction. */
+    private String readValue(SqlTransactionContext context, String entry, String defaultValue) throws SQLException {
         checkEntry(entry);
         String sql = "SELECT " + valueField + " FROM " + tableName + " WHERE " + entryField + " = :Entry";
-        return Objects.toString(store.selectResult(sql, null, new SqlParams().add("Entry", entry)), defaultValue);
+        var params = new SqlParams().add("Entry", entry);
+        Object value = context == null ? store.selectResult(sql, null, params) : store.selectResult(context, sql, null, params);
+        return Objects.toString(value, defaultValue);
     }
     /** Returns the default for missing, malformed or out-of-range signed integers. */
     public int readInteger(String entry, int defaultValue) throws SQLException {
-        String value = readString(entry, "").strip();
+        return parseInteger(readString(entry, ""), defaultValue);
+    }
+    /** Reads an integer in the caller's transaction with the same fallback as a standalone read. */
+    public int readInteger(SqlTransactionContext context, String entry, int defaultValue) throws SQLException {
+        return parseInteger(readString(context, entry, ""), defaultValue);
+    }
+    /** Parses a signed decimal integer without accepting partial values. */
+    private static int parseInteger(String text, int defaultValue) {
+        String value = text.strip();
         if (!integer.matcher(value).matches()) {
             return defaultValue;
         }
