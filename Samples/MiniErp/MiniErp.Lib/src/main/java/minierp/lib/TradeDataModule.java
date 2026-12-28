@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 import minierp.common.*;
 import tripous.Strings;
@@ -23,6 +24,10 @@ import tripous.data.*;
 
 /** Provides the shared draft lifecycle for sales and purchase documents. */
 public abstract class TradeDataModule extends DocumentDataModule {
+    private final Consumer<DataTableEvent> lineListener = this::linesChanged;
+    private MemTable tblLines;
+    private boolean calculatingAmounts;
+
     //  ● Commercial settings
     /** Selects the configuration group for this document family. */
     private String commercialSettingsGroup() {
@@ -372,6 +377,99 @@ public abstract class TradeDataModule extends DocumentDataModule {
         }
     }
 
+    //  ● Commercial amounts
+    /** Treats an incomplete numeric input as zero during editing. */
+    private static BigDecimal amount(DataRow row, String field) {
+        return row.get(field) instanceof BigDecimal value ? value : BigDecimal.ZERO;
+    }
+    /** Compares decimal values independently of their scale. */
+    private static boolean sameAmount(DataRow row, String field, BigDecimal value) {
+        return row.get(field) instanceof BigDecimal stored && stored.compareTo(value) == 0;
+    }
+    /** Avoids redundant changes and notifications for calculated fields. */
+    private static void setAmount(DataRow row, String field, BigDecimal value) {
+        if (!sameAmount(row, field, value)) {
+            row.set(field, value);
+        }
+    }
+    /** Uses the edited discount field, retaining an exact amount while its base is unchanged. */
+    private static BigDecimal calculateDiscount(DataRow row, BigDecimal base, boolean useAmount) {
+        var eligible = base.max(BigDecimal.ZERO);
+        BigDecimal percent;
+        BigDecimal discount;
+        if (useAmount) {
+            discount = amount(row, "DiscountAmount").max(BigDecimal.ZERO).min(eligible);
+            percent = eligible.signum() == 0 ? BigDecimal.ZERO
+                    : discount.movePointRight(2).divide(eligible, 4, RoundingMode.HALF_UP);
+        } else {
+            percent = amount(row, "DiscountPercent").max(BigDecimal.ZERO).min(BigDecimal.valueOf(100));
+            discount = roundAmount(eligible.multiply(percent).movePointLeft(2));
+        }
+        setAmount(row, "DiscountPercent", percent);
+        setAmount(row, "DiscountAmount", discount);
+        return discount;
+    }
+    /** Allocates only to positive lines and leaves the rounding remainder on the last eligible line. */
+    private static void allocateDocumentDiscount(List<DataRow> lines, BigDecimal discount) {
+        var base = BigDecimal.ZERO;
+        for (var line : lines) {
+            base = base.add(amount(line, "NetAmount").max(BigDecimal.ZERO));
+        }
+        var eligible = base;
+        var remaining = discount;
+        for (var line : lines) {
+            var net = amount(line, "NetAmount");
+            var share = BigDecimal.ZERO;
+            if (net.signum() > 0 && remaining.signum() > 0) {
+                share = net.compareTo(eligible) == 0 ? remaining
+                        : discount.multiply(net).divide(base, 4, RoundingMode.HALF_UP).min(remaining);
+                eligible = eligible.subtract(net);
+                remaining = remaining.subtract(share);
+            }
+            setAmount(line, "DocumentDiscountAmount", share);
+        }
+    }
+    /** Recalculates line values, document shares and the net amount including charges. */
+    final void recalculateAmounts(DataRow changedRow, String changedField) {
+        var header = currentRow();
+        if (calculatingAmounts || header == null) {
+            return;
+        }
+        calculatingAmounts = true;
+        try {
+            var lines = tblLines.rows();
+            var subtotal = BigDecimal.ZERO;
+            for (var line : lines) {
+                var quantity = amount(line, "Quantity");
+                var gross = roundAmount(quantity.multiply(amount(line, "UnitPrice")));
+                boolean useAmount = line == changedRow ? "DiscountAmount".equals(changedField)
+                        : sameAmount(line, "GrossAmount", gross) && !line.isNull("DiscountAmount");
+                var net = gross.subtract(calculateDiscount(line, gross, useAmount));
+                setAmount(line, "GrossAmount", gross);
+                setAmount(line, "NetAmount", net);
+                setAmount(line, "NetUnitPrice", quantity.signum() == 0 ? BigDecimal.ZERO
+                        : net.divide(quantity, 4, RoundingMode.HALF_UP));
+                subtotal = subtotal.add(net);
+            }
+            subtotal = roundAmount(subtotal);
+            boolean useAmount = header == changedRow ? "DiscountAmount".equals(changedField)
+                    : sameAmount(header, "LinesAmount", subtotal) && !header.isNull("DiscountAmount");
+            var discount = calculateDiscount(header, subtotal, useAmount);
+            allocateDocumentDiscount(lines, discount);
+            setAmount(header, "LinesAmount", subtotal);
+            setAmount(header, "NetAmount", roundAmount(subtotal.subtract(discount).add(amount(header, "ChargesAmount"))));
+        } finally {
+            calculatingAmounts = false;
+        }
+    }
+    /** Redistributes the discount after draft lines are removed. */
+    private void linesChanged(DataTableEvent args) {
+        if ((state() == DataMode.Insert || state() == DataMode.Edit)
+                && (args.kind() == DataTableEvent.Kind.RowRemoved || args.kind() == DataTableEvent.Kind.RowsCleared)) {
+            recalculateAmounts(null, null);
+        }
+    }
+
     //  ● Construction
     /** Creates the base of a commercial document module. */
     protected TradeDataModule() {
@@ -391,6 +489,27 @@ public abstract class TradeDataModule extends DocumentDataModule {
     }
 
     //  ● Draft lifecycle
+    /** Observes removals after the commercial tables are available. */
+    @Override
+    public void initialize(ModuleDef definition) throws SQLException {
+        super.initialize(definition);
+        tblLines = getTable("TradeLine");
+        tblLines.addTableListener(lineListener);
+    }
+    /** Releases the line listener before closing the module. */
+    @Override
+    public void close() {
+        if (tblLines != null) {
+            tblLines.removeTableListener(lineListener);
+            tblLines = null;
+        }
+        super.close();
+    }
+    /** Recalculates the restored JSON draft using the requested input field. */
+    @Override
+    protected void recalculateDraft(DataRow changedRow, String fieldName) throws SQLException {
+        recalculateAmounts(changedRow, fieldName);
+    }
     /** Applies the family defaults after the document type and draft status are assigned. */
     @Override
     protected void setDefaultValues() throws SQLException {
@@ -425,23 +544,25 @@ public abstract class TradeDataModule extends DocumentDataModule {
     protected void newRowAdded(MemTable tbl, DataTableEvent args) throws SQLException {
         super.newRowAdded(tbl, args);
         var line = args.row();
-        if ("TradeLine".equals(tbl.name()) && (state() == DataMode.Insert || state() == DataMode.Edit)
-                && !line.isNull("ProductId") && line.isNull("SourceTradeLineId")) {
-            refreshCommercialUnit(line, false);
-            line.set("TaxProductGroupId", store().selectResult("select TaxProductGroupId from Product where Id=:Id",
-                    null, new SqlParams().add("Id", line.get("ProductId"))));
+        if (tbl == tblLines && (state() == DataMode.Insert || state() == DataMode.Edit) && currentRow() != null) {
+            if (!line.isNull("ProductId") && line.isNull("SourceTradeLineId")) {
+                refreshCommercialUnit(line, false);
+                line.set("TaxProductGroupId", store().selectResult("select TaxProductGroupId from Product where Id=:Id",
+                        null, new SqlParams().add("Id", line.get("ProductId"))));
+            }
+            recalculateAmounts(null, null);
         }
     }
-    /** Refreshes product snapshots and invalidates jurisdictions after address changes. */
+    /** Refreshes commercial snapshots, jurisdictions and amounts after draft edits. */
     @Override
     protected void columnChanged(MemTable tbl, DataTableEvent args) throws SQLException {
         super.columnChanged(tbl, args);
         var row = args.row();
-        if ((state() != DataMode.Insert && state() != DataMode.Edit)
+        if (calculatingAmounts || (state() != DataMode.Insert && state() != DataMode.Edit)
                 || row == null || row.state() == DataRowState.Detached || row.state() == DataRowState.Deleted) {
             return;
         }
-        if (tbl == getTable("TradeLine")) {
+        if (tbl == tblLines) {
             if (args.columnChanges().stream().anyMatch(change -> change.column().name().equals("ProductId"))) {
                 refreshCommercialUnit(row, true);
                 if (row.isNull("ProductId")) {
@@ -455,21 +576,36 @@ public abstract class TradeDataModule extends DocumentDataModule {
                     .anyMatch(change -> change.column().name().equals("UnitOfMeasureId"))) {
                 refreshCommercialUnit(row, false);
             }
+        } else if (tbl != itemTable()) {
             return;
         }
-        if (tbl != itemTable()) {
-            return;
-        }
+        String input = null;
         for (var change : args.columnChanges()) {
             String field = change.column().name();
-            if (field.equals("PersonId")) {
-                setPartner(row);
-                row.set("DestinationTaxJurisdictionId", null);
-            } else if (field.equals("BranchId")) {
-                row.set("OriginTaxJurisdictionId", null);
-            } else if (field.startsWith("Billing") || field.startsWith("Shipping")) {
-                row.set("DestinationTaxJurisdictionId", null);
+            boolean address = field.startsWith("Billing") || field.startsWith("Shipping");
+            if (tbl == itemTable()) {
+                if (field.equals("PersonId")) {
+                    setPartner(row);
+                    row.set("DestinationTaxJurisdictionId", null);
+                } else if (field.equals("BranchId")) {
+                    row.set("OriginTaxJurisdictionId", null);
+                } else if (address) {
+                    row.set("DestinationTaxJurisdictionId", null);
+                }
             }
+            boolean affectsAmounts = switch (field) {
+                case "DiscountPercent", "DiscountAmount" -> true;
+                case "ProductId", "Quantity", "UnitPrice", "TaxProductGroupId" -> tbl == tblLines;
+                case "ChargesAmount", "TradeDate", "BranchId", "PersonId", "TaxBusinessGroupId",
+                        "OriginTaxJurisdictionId", "DestinationTaxJurisdictionId" -> tbl == itemTable();
+                default -> tbl == itemTable() && address;
+            };
+            if (affectsAmounts && (input == null || field.startsWith("Discount"))) {
+                input = field;
+            }
+        }
+        if (input != null) {
+            recalculateAmounts(row, input);
         }
     }
     /** Checks the document family, addresses, tax group, currency and zero-price policy. */
@@ -488,7 +624,7 @@ public abstract class TradeDataModule extends DocumentDataModule {
         prepareRestoredProductChanges();
         validateZeroUnitPrices();
     }
-    /** Assigns consecutive positions to the remaining draft lines. */
+    /** Numbers active draft lines and recalculates amounts before saving. */
     @Override
     protected void committing(boolean reselect) throws SQLException {
         checkPartner();
@@ -501,6 +637,7 @@ public abstract class TradeDataModule extends DocumentDataModule {
             }
             line.set("DisplayOrder", ++order);
         }
+        recalculateAmounts(null, null);
     }
     /** Prevents final numbering until commercial posting effects are available. */
     @Override

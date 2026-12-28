@@ -382,8 +382,8 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
         tblLines.addRow(line);
         assertEquals("Piece", line.get("UnitOfMeasureName"));
         line.set("UnitPrice", new BigDecimal("777"));
-        // Supply required totals until the commercial calculation step is in place.
-        for (String field : List.of("GrossAmount", "NetAmount", "NetUnitPrice", "TotalAmount", "TaxPercent", "TaxAmount")) {
+        // Supply tax fields and the tax-inclusive total until tax calculation is available.
+        for (String field : List.of("TotalAmount", "TaxPercent", "TaxAmount")) {
             line.set(field, BigDecimal.ZERO);
         }
         line.set("IsTaxExempt", 0);
@@ -542,6 +542,129 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
             amount(line, "UnitPrice", "123");
             target.commit(true);
             amount(target.getTable("TradeLine").rows().getFirst(), "UnitRatio", "12");
+        }
+    }
+
+    //  ● Commercial amounts
+    /** Attaches a prefilled line before product selection. */
+    private DataRow addLine(TradeDataModule module, String quantity, String price) {
+        var tblLines = module.getTable("TradeLine");
+        var line = tblLines.newRow();
+        line.set("Quantity", new BigDecimal(quantity));
+        line.set("UnitPrice", new BigDecimal(price));
+        tblLines.addRow(line);
+        return line;
+    }
+    /** Applies line discounts before the header discount and adds charges separately. */
+    @Test
+    void commercialAmounts() throws SQLException {
+        try (var module = open("SalesOrder")) {
+            module.insert();
+            var header = module.currentRow();
+            var first = addLine(module, "3", "20");
+            first.set("DiscountPercent", BigDecimal.TEN);
+            amount(first, "GrossAmount", "60");
+            amount(first, "DiscountAmount", "6");
+            amount(first, "NetAmount", "54");
+            amount(first, "NetUnitPrice", "18");
+            var second = addLine(module, "2", "25");
+            second.set("DiscountAmount", new BigDecimal("4"));
+            amount(second, "DiscountPercent", "8");
+            header.set("ChargesAmount", new BigDecimal("2.50"));
+            header.set("DiscountAmount", BigDecimal.TEN);
+            amount(header, "LinesAmount", "100");
+            amount(header, "DiscountPercent", "10");
+            amount(header, "NetAmount", "92.5");
+            amount(first, "DocumentDiscountAmount", "5.4");
+            amount(second, "DocumentDiscountAmount", "4.6");
+            amount(first, "NetAmount", "54");
+            second.set("Quantity", BigDecimal.ONE);
+            amount(second, "DiscountAmount", "2");
+            amount(header, "DiscountAmount", "7.7");
+            amount(header, "NetAmount", "71.8");
+        }
+    }
+    /** Covers midpoint rounding, zero quantities and the bounds of both discount inputs. */
+    @Test
+    void discountLimits() throws SQLException {
+        try (var module = open("PurchaseInvoice")) {
+            module.insert();
+            var header = module.currentRow();
+            var line = addLine(module, "0.5", "2.0001");
+            amount(line, "GrossAmount", "1.0001");
+            line.set("DiscountPercent", new BigDecimal("50"));
+            amount(line, "DiscountAmount", "0.5001");
+            amount(line, "NetUnitPrice", "1");
+            line.set("DiscountPercent", new BigDecimal("110"));
+            amount(line, "DiscountPercent", "100");
+            amount(line, "NetAmount", "0");
+            line.set("DiscountAmount", BigDecimal.ONE.negate());
+            amount(line, "DiscountPercent", "0");
+            header.set("DiscountAmount", BigDecimal.TEN);
+            amount(header, "DiscountAmount", "1.0001");
+            amount(header, "NetAmount", "0");
+            header.set("DiscountPercent", BigDecimal.ONE.negate());
+            amount(header, "DiscountPercent", "0");
+            amount(line, "DocumentDiscountAmount", "0");
+            line.set("Quantity", BigDecimal.ZERO);
+            line.set("DiscountAmount", BigDecimal.ONE);
+            amount(line, "NetUnitPrice", "0");
+            amount(line, "DiscountPercent", "0");
+            amount(line, "DiscountAmount", "0");
+        }
+    }
+    /** Assigns residual fractions to the last positive line and redistributes on removal. */
+    @Test
+    void allocationRemainder() throws SQLException {
+        try (var module = open("SalesOrder")) {
+            module.insert();
+            var header = module.currentRow();
+            var first = addLine(module, "1", "1");
+            var second = addLine(module, "1", "1");
+            var last = addLine(module, "1", "1");
+            var credit = addLine(module, "-0.5", "1.0001");
+            amount(credit, "GrossAmount", "-0.5001");
+            header.set("DiscountAmount", BigDecimal.ONE);
+            amount(first, "DocumentDiscountAmount", "0.3333");
+            amount(second, "DocumentDiscountAmount", "0.3333");
+            amount(last, "DocumentDiscountAmount", "0.3334");
+            amount(credit, "DocumentDiscountAmount", "0");
+            var tblLines = module.getTable("TradeLine");
+            header.set("DiscountPercent", BigDecimal.TEN);
+            assertTrue(tblLines.deleteRow(last));
+            amount(header, "LinesAmount", "1.4999");
+            amount(first, "DocumentDiscountAmount", "0.075");
+            amount(second, "DocumentDiscountAmount", "0.075");
+            tblLines.clearRows();
+            amount(header, "LinesAmount", "0");
+            amount(header, "DiscountAmount", "0");
+            amount(header, "NetAmount", "0");
+        }
+    }
+    /** A rounded percentage must not replace the exact discount during JSON calculation and save. */
+    @Test
+    void exactDiscounts() throws SQLException {
+        try (var module = open("SalesOrder"); var preview = open("SalesOrder"); var server = open("SalesOrder")) {
+            var id = savedLine(module);
+            var tblLines = module.getTable("TradeLine");
+            var line = tblLines.rows().getFirst();
+            var packet = module.jsonInitialize();
+            var incoming = packet.tables().stream().filter(tbl -> tbl.name().equals("TradeLine")).findFirst().orElseThrow()
+                    .rows().getFirst();
+            incoming.data()[tblLines.indexOfColumn("DiscountAmount")] = BigDecimal.ONE;
+            incoming.setState(DataRowState.Modified.value());
+            preview.jsonCalculate(Json.deserialize(Json.serialize(packet), JsonDataModule.class),
+                    "TradeLine", "DiscountAmount", line.get("Id").toString());
+            amount(preview.getTable("TradeLine").rows().getFirst(), "DiscountPercent", "0.0644");
+            preview.currentRow().set("DiscountAmount", BigDecimal.TWO);
+            amount(preview.currentRow(), "LinesAmount", "1553");
+            server.jsonCommit(Json.deserialize(Json.serialize(new JsonDataModule(preview)), JsonDataModule.class));
+            assertTrue(module.edit(id));
+            line = tblLines.rows().getFirst();
+            amount(line, "DiscountAmount", "1");
+            amount(line, "NetUnitPrice", "776.5");
+            amount(line, "DocumentDiscountAmount", "2");
+            amount(module.currentRow(), "NetAmount", "1551");
         }
     }
 }
