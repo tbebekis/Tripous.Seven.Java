@@ -103,6 +103,15 @@ public final class AppSettings {
         }
         return false;
     }
+    /** Parses a positive invariant quantity for both settings validation and new lines. */
+    static BigDecimal commercialQuantity(String value) {
+        String text = Strings.trim(value);
+        if (!text.matches("[+-]?(?:[0-9][0-9,]*(?:[.][0-9]*)?|[.][0-9]+)")) {
+            return null;
+        }
+        var quantity = new BigDecimal(text.replace(",", ""));
+        return quantity.signum() > 0 ? quantity : null;
+    }
     /** Applies configured selections followed by the preferred sample codes and stable code order. */
     static void applyCommercialDefaults(String group, DataRow row, UserContext context, SqlStore store) throws SQLException {
         for (var field : Selector.values()) {
@@ -230,9 +239,7 @@ public final class AppSettings {
             }
         }
         if ("Sales.DefaultQuantity".equals(def.name()) || "Purchases.DefaultQuantity".equals(def.name())) {
-            String quantity = Strings.trim(value);
-            if (Strings.isBlank(quantity) || !quantity.matches("[+-]?(?:[0-9][0-9,]*(?:[.][0-9]*)?|[.][0-9]+)")
-                    || new BigDecimal(quantity.replace(",", "")).signum() <= 0) {
+            if (commercialQuantity(value) == null) {
                 throw new IllegalArgumentException("Invalid value for '" + def.titleKey() + "'.");
             }
         }
