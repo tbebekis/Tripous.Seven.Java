@@ -8,6 +8,7 @@
 
 package minierp.lib;
 
+import tripous.TypeStore;
 import tripous.data.Db;
 import tripous.data.Schema;
 import tripous.data.Schemas;
@@ -24,6 +25,7 @@ public final class Registry {
     //  ● Registration
     /** Registers both versions in dependency order for the selected provider. */
     public static Schema registerSchemas(String connectionName) {
+        TypeStore.register(TaxJurisdictionType.class);
         var schema = Schemas.findOrAdd(SchemaDomain, connectionName);
         var provider = Db.getConnectionInfo(connectionName).getSqlProvider();
         new SchemaVersion1().register(schema);

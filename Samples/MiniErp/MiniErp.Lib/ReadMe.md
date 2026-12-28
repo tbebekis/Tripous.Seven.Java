@@ -18,6 +18,12 @@ Version 2 moves sales and purchase defaults from `ProductUnitOfMeasure` to `Prod
 
 Firebird needs the new columns committed before the update can reference them. Use a 32 KiB page size for UTF-8 databases, as the Java provider does when creating a database.
 
+## Tax resolution
+
+Use `new TaxResolver(store).resolve(args)` for a single trade line. Pass an existing transaction to `new TaxResolver(store, transaction)` to include uncommitted changes. The caller retains responsibility for commit and rollback.
+
+An active explicit jurisdiction takes precedence over an address match. Rules can match an ancestor of either jurisdiction. The resolver prefers explicit destinations first and then explicit origins. It applies the remaining rules in ascending priority and ID order. A tax-on-tax rule includes all preceding rounded taxes in its base. Amounts and the effective percentage use four decimal places with midpoint ties rounded away from zero.
+
 ## Tests
 
 Run `mvn -pl :minierp-lib -am verify` from the repository root with JDK 25. The tests install and upgrade disposable SQLite databases and inspect the migration SQL for all six providers.

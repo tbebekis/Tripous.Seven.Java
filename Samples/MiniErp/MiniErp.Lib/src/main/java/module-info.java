@@ -9,7 +9,7 @@
 /** Mini ERP data and business services. */
 module minierp.lib {
     requires transitive tripous.data;
-    requires minierp.common;
+    requires transitive minierp.common;
     requires samples.shared;
     exports minierp.lib;
 }
