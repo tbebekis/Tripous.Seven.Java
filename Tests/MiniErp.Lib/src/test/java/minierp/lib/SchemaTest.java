@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import tripous.TypeStore;
 import tripous.data.*;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -120,6 +121,11 @@ class SchemaTest {
         var info = connection();
         install(info, false);
         var store = new SqlStore(info);
+        for (var type : List.of(AddressType.class, ProductAttributeType.class, ProductType.class,
+                ProjectStatus.class, TaxJurisdictionType.class, WarehouseType.class)) {
+            assertSame(type, TypeStore.find(type.getName()));
+            assertSame(type, TypeStore.find(type.getSimpleName().toLowerCase(Locale.ROOT)));
+        }
         for (String field : List.of("AppUserId", "ExpiresAt", "RevokedAt")) {
             assertEquals(field, store.stringResult("select name from pragma_index_info('IX_AppUserSession_" + field + "')"));
         }
