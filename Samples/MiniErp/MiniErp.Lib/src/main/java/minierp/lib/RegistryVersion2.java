@@ -42,6 +42,7 @@ public class RegistryVersion2 extends RegistryVersion {
     @Override
     public void registerModules() {
         RegistryPayment.registerPayments();
+        RegistryStockTrade.registerStockTrade();
         RegistryDocumentType.registerDocumentType();
         RegistryAccount.registerAccount();
         RegistryAsset.registerAsset();
