@@ -8,11 +8,15 @@
 
 package minierp.lib;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.NoSuchElementException;
 import java.util.Objects;
+import java.util.UUID;
 
 import minierp.common.TradeStatus;
 import tripous.ExecTime;
@@ -44,6 +48,91 @@ public abstract class DocumentDataModule extends DataModule {
         var provider = new CodeProviderDef();
         provider.setName(series);
         return getNextCodeLocked(transaction, provider);
+    }
+
+    //  ● Draft reconstruction
+    /** Finds the unique live row targeted by a field change in the restored packet. */
+    private DataRow changedDraftRow(MemTable tbl, String rowKey) {
+        if (Strings.isBlank(rowKey)) {
+            if (tbl == itemTable()) {
+                return currentRow();
+            }
+            throw new IllegalArgumentException("A detail row key is required.");
+        }
+        DataRow result = null;
+        for (var row : tbl.rows()) {
+            if (row.state() != DataRowState.Deleted && rowKey.equalsIgnoreCase(Objects.toString(row.get(tbl.keyField()), ""))) {
+                if (result != null) {
+                    throw new IllegalStateException("Duplicate row key '" + rowKey + "' in '" + tbl.name() + "'.");
+                }
+                result = row;
+            }
+        }
+        if (result == null) {
+            throw new NoSuchElementException("Row '" + rowKey + "' was not found in '" + tbl.name() + "'.");
+        }
+        return result;
+    }
+
+    //  ● Inventory persistence
+    /** Writes the movement and its resulting balance in the caller's posting transaction. */
+    private void writeStockMovement(SqlTransactionContext transaction, String code, DataRow line, DataRow warehouse,
+                                    DataRow balance, int direction, BigDecimal documentQuantity, BigDecimal primaryQuantity,
+                                    Object unitName, BigDecimal unitRatio, BigDecimal unitCost, BigDecimal cost,
+                                    LocalDate documentDate, LocalDate date, boolean rejectNegativeValue) throws SQLException {
+        var productId = line.get("ProductId");
+        var warehouseId = warehouse.get("Id");
+        var currentQuantity = balance == null ? BigDecimal.ZERO : new BigDecimal(balance.get("PrimaryQuantity").toString());
+        var currentCost = balance == null ? BigDecimal.ZERO : new BigDecimal(balance.get("TotalCostAmount").toString());
+        var sign = BigDecimal.valueOf(direction);
+        var quantity = roundStockAmount(currentQuantity.add(primaryQuantity.multiply(sign)));
+        if (quantity.signum() < 0 && !Sys.toBoolean(warehouse.get("AllowNegativeStock"))) {
+            throw new IllegalStateException("Stock quantity cannot become negative.");
+        }
+        var totalCost = roundStockAmount(currentCost.add(cost.multiply(sign)));
+        if (rejectNegativeValue && quantity.signum() >= 0 && totalCost.signum() < 0) {
+            throw new IllegalStateException("Stock value cannot become negative.");
+        }
+        if (quantity.signum() == 0) {
+            totalCost = BigDecimal.ZERO;
+        }
+        String movementId = UUID.randomUUID().toString();
+        store().execSql(transaction, """
+                insert into StockMovement
+                    (Id, TradeTypeId, ProductId, WarehouseId, MovementDate, Direction, Quantity, PrimaryQuantity,
+                     UnitOfMeasureId, UnitOfMeasureName, UnitRatio, UnitCost, CostAmount, SourceModule, SourceTable, SourceId,
+                     DocumentTypeId, DocumentCode, DocumentDate, CreatedAt, CreatedBy)
+                values
+                    (:Id, :TradeTypeId, :ProductId, :WarehouseId, :MovementDate, :Direction, :Quantity, :PrimaryQuantity,
+                     :UnitId, :UnitName, :Ratio, :UnitCost, :Cost, :SourceModule, :SourceTable, :SourceId,
+                     :DocumentTypeId, :DocumentCode, :DocumentDate, :CreatedAt, :CreatedBy)
+                """, new SqlParams().add("Id", movementId).add("TradeTypeId", currentRow().get("TradeTypeId"))
+                .add("ProductId", productId).add("WarehouseId", warehouseId).add("MovementDate", date)
+                .add("Direction", direction).add("Quantity", documentQuantity).add("PrimaryQuantity", primaryQuantity)
+                .add("UnitId", line.get("UnitOfMeasureId")).add("UnitName", unitName).add("Ratio", unitRatio)
+                .add("UnitCost", unitCost).add("Cost", cost).add("SourceModule", moduleDef().name())
+                .add("SourceTable", line.table().name()).add("SourceId", line.get("Id"))
+                .add("DocumentTypeId", currentRow().get("DocumentTypeId")).add("DocumentCode", code)
+                .add("DocumentDate", documentDate).add("CreatedAt", LocalDateTime.now(ZoneOffset.UTC))
+                .add("CreatedBy", currentUserId()));
+
+        var average = quantity.signum() == 0 ? BigDecimal.ZERO : totalCost.divide(quantity, 4, RoundingMode.HALF_UP);
+        var values = new SqlParams().add("Quantity", quantity).add("TotalCost", totalCost)
+                .add("AverageCost", average).add("Date", date).add("MovementId", movementId);
+        if (balance == null) {
+            store().execSql(transaction, """
+                    insert into StockBalance
+                        (Id, ProductId, WarehouseId, PrimaryQuantity, TotalCostAmount, AverageUnitCost, LastMovementDate, LastMovementId)
+                    values (:Id, :ProductId, :WarehouseId, :Quantity, :TotalCost, :AverageCost, :Date, :MovementId)
+                    """, values.add("Id", UUID.randomUUID().toString()).add("ProductId", productId).add("WarehouseId", warehouseId));
+        } else {
+            store().execSql(transaction, """
+                    update StockBalance
+                    set PrimaryQuantity=:Quantity, TotalCostAmount=:TotalCost, AverageUnitCost=:AverageCost,
+                        LastMovementDate=:Date, LastMovementId=:MovementId
+                    where Id=:Id
+                    """, values.add("Id", balance.get("Id")));
+        }
     }
 
     //  ● Construction
@@ -228,5 +317,76 @@ public abstract class DocumentDataModule extends DataModule {
         tableSet.processEmpty();
         setState(DataMode.None);
         return code;
+    }
+
+    //  ● Draft calculation
+    /** Performs document-specific calculations after replaying an optional field change. */
+    protected void recalculateDraft(DataRow changedRow, String fieldName) throws SQLException {
+    }
+    /** Restores and recalculates a working draft on a fresh module without saving it. */
+    public final JsonDataModule jsonCalculate(JsonDataModule draft, String tableName, String fieldName, String rowKey)
+            throws SQLException {
+        validateJsonItemTree(draft);
+        if (state() != DataMode.None || (draft.state() != DataMode.Insert.value() && draft.state() != DataMode.Edit.value())) {
+            throw new IllegalArgumentException("A working draft for this document module is required.");
+        }
+        restoreJsonItemTree(draft);
+        if (itemTable().rowCount() != 1 || currentRow() == null || status() != TradeStatus.Draft
+                || !Objects.equals(currentRow().get("DocumentTypeId"), draftDocumentTypeId())) {
+            throw new IllegalStateException("Only a draft of this document type can be recalculated.");
+        }
+        DataRow changedRow = null;
+        if (!Strings.isBlank(tableName) || !Strings.isBlank(fieldName) || !Strings.isBlank(rowKey)) {
+            if (Strings.isBlank(tableName) || Strings.isBlank(fieldName)) {
+                throw new IllegalArgumentException("A table and field are required for a draft change.");
+            }
+            var tbl = getTable(tableName);
+            var col = tbl.findColumn(fieldName);
+            if (col == null) {
+                throw new IllegalArgumentException("Field '" + fieldName + "' was not found in '" + tableName + "'.");
+            }
+            fieldName = col.name();
+            changedRow = changedDraftRow(tbl, rowKey);
+            columnChanged(tbl, new DataTableEvent(tbl, DataTableEvent.Kind.ColumnChanged, changedRow, col,
+                    null, changedRow.get(col)));
+        }
+        recalculateDraft(changedRow, fieldName);
+        return new JsonDataModule(this);
+    }
+
+    //  ● Inventory
+    /** Rounds stock quantities and costs to four places, with ties away from zero. */
+    protected static BigDecimal roundStockAmount(BigDecimal value) {
+        return value.setScale(4, RoundingMode.HALF_UP);
+    }
+    /** Locks the product balance after the caller has locked the warehouse. */
+    protected final DataRow lockStockBalance(SqlTransactionContext transaction, Object productId, Object warehouseId)
+            throws SQLException {
+        var key = new SqlParams().add("ProductId", productId).add("WarehouseId", warehouseId);
+        var id = store().selectResult(transaction,
+                "select Id from StockBalance where ProductId=:ProductId and WarehouseId=:WarehouseId", null, key);
+        return id == null ? null : lockRow(transaction, "StockBalance", id);
+    }
+    /** Applies a document movement using the default stock value policy. */
+    protected final void applyStockMovement(SqlTransactionContext transaction, String code, DataRow line,
+            DataRow warehouse, DataRow balance, int direction, BigDecimal primaryQuantity, BigDecimal unitCost,
+            BigDecimal cost, LocalDate documentDate) throws SQLException {
+        applyStockMovement(transaction, code, line, warehouse, balance, direction, primaryQuantity, unitCost,
+                cost, documentDate, false);
+    }
+    /** Applies a document movement in the line unit and updates the primary-unit balance. */
+    protected final void applyStockMovement(SqlTransactionContext transaction, String code, DataRow line,
+            DataRow warehouse, DataRow balance, int direction, BigDecimal primaryQuantity, BigDecimal unitCost,
+            BigDecimal cost, LocalDate documentDate, boolean rejectNegativeValue) throws SQLException {
+        writeStockMovement(transaction, code, line, warehouse, balance, direction, (BigDecimal) line.get("Quantity"),
+                primaryQuantity, line.get("UnitOfMeasureName"), (BigDecimal) line.get("UnitRatio"), unitCost, cost,
+                documentDate, LocalDate.now(), rejectNegativeValue);
+    }
+    /** Applies a count adjustment in the primary unit using the count date for both dates. */
+    protected final void applyStockCountMovement(SqlTransactionContext transaction, String code, DataRow line,
+            DataRow warehouse, DataRow balance, int direction, BigDecimal quantity, Object unitName,
+            BigDecimal unitCost, BigDecimal cost, LocalDate countDate) throws SQLException {
+        writeStockMovement(transaction, code, line, warehouse, balance, direction, quantity, quantity, unitName,
+                BigDecimal.ONE, unitCost, cost, countDate, countDate, false);
     }
 }
