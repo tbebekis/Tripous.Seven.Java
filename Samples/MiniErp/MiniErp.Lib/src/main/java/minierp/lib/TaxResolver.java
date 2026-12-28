@@ -194,8 +194,8 @@ public class TaxResolver implements ITaxResolver {
         component.setTaxRuleId(text(rule, "Id"));
         component.setTaxRateId(text(rule, "TaxRateId"));
         component.setTaxJurisdictionId(componentJurisdiction(rule, result));
-        component.setTaxClauseId(text(rule, "TaxClauseId"));
-        component.setTaxClauseText(text(rule, "ClauseText"));
+        component.setTaxClauseId((String) rule.get("TaxClauseId"));
+        component.setTaxClauseText((String) rule.get("ClauseText"));
         component.setSequenceNo(result.components().size() + 1);
         component.setTaxCalculationType(type);
         component.setTaxRatePercent(rate);

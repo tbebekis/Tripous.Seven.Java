@@ -209,6 +209,10 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
             module.commit(true);
             assertFalse(module.hasChanges());
             assertEquals(original, tblLines.rows().getFirst().get("Quantity"));
+            assertEquals(2, module.getTable("TradeTax").rowCount());
+            assertEquals(2, module.getTable("TradeLineTax").rowCount());
+            amount(module.currentRow(), "TaxAmount", "65.72");
+            amount(module.currentRow(), "TotalAmount", "359.72");
             assertEquals(1, tblLines.rows().getFirst().get("DisplayOrder"));
             assertThrows(UnsupportedOperationException.class, module::post);
         }
@@ -382,12 +386,6 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
         tblLines.addRow(line);
         assertEquals("Piece", line.get("UnitOfMeasureName"));
         line.set("UnitPrice", new BigDecimal("777"));
-        // Supply tax fields and the tax-inclusive total until tax calculation is available.
-        for (String field : List.of("TotalAmount", "TaxPercent", "TaxAmount")) {
-            line.set(field, BigDecimal.ZERO);
-        }
-        line.set("IsTaxExempt", 0);
-        line.set("IsReverseCharge", 0);
         return module.commit(true);
     }
     /** Changes a saved packet directly without firing any local edit callbacks. */
@@ -665,6 +663,128 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
             amount(line, "NetUnitPrice", "776.5");
             amount(line, "DocumentDiscountAmount", "2");
             amount(module.currentRow(), "NetAmount", "1551");
+        }
+    }
+
+    //  ● Tax snapshots
+    /** Calculates discounted bases, keeps each component on its line and combines matching rules. */
+    @Test
+    void taxBreakdown() throws SQLException {
+        try (var module = open("SalesOrder")) {
+            module.insert();
+            var header = module.currentRow();
+            header.set("PersonId", customer());
+            var product = store().stringResult("select Id from Product where Code='000003'");
+            var first = addLine(module, "1", "100");
+            first.set("ProductId", product);
+            first.set("UnitPrice", new BigDecimal("100"));
+            first.set("DiscountAmount", BigDecimal.TEN);
+            var second = addLine(module, "1", "10");
+            second.set("ProductId", product);
+            second.set("UnitPrice", BigDecimal.TEN);
+            header.set("DiscountPercent", BigDecimal.TEN);
+            header.set("ChargesAmount", BigDecimal.TWO);
+            var tblComponents = module.getTable("TradeLineTax");
+            var tblTax = module.getTable("TradeTax");
+            assertEquals(0, tblComponents.rowCount());
+            assertEquals(0, tblTax.rowCount());
+            amount(first, "TaxPercent", "24");
+            amount(first, "TaxAmount", "19.44");
+            amount(first, "TotalAmount", "100.44");
+            amount(second, "TotalAmount", "11.16");
+            amount(header, "NetAmount", "92");
+            amount(header, "TaxAmount", "21.6");
+            amount(header, "TotalAmount", "113.6");
+            module.commit(true);
+            assertEquals(2, tblComponents.rowCount());
+            assertEquals(1, tblTax.rowCount());
+            var summary = tblTax.rows().getFirst();
+            amount(summary, "TaxableAmount", "90");
+            amount(summary, "TaxAmount", "21.6");
+            amount(summary, "TotalAmount", "111.6");
+            assertNotNull(module.currentRow().get("OriginTaxJurisdictionId"));
+            assertNotNull(module.currentRow().get("DestinationTaxJurisdictionId"));
+            for (var line : module.getTable("TradeLine").rows()) {
+                var components = tblComponents.getChildRows(line);
+                assertEquals(1, components.size());
+                var component = components.getFirst();
+                assertEquals(summary.get("TaxRuleId"), component.get("TaxRuleId"));
+                assertTrue(component.isNull("TaxClauseId"));
+                assertTrue(component.isNull("TaxClauseText"));
+                amount(component, "TaxableAmount", line.get("DisplayOrder").equals(1) ? "81" : "9");
+                amount(component, "TaxRatePercent", "24");
+            }
+            module.currentRow().set("DiscountPercent", new BigDecimal("100"));
+            amount(module.currentRow(), "TotalAmount", "2");
+            assertEquals(2, tblComponents.rowCount());
+            module.commit(true);
+            assertEquals(0, tblComponents.rowCount());
+            assertEquals(0, tblTax.rowCount());
+        }
+    }
+    /** Preview updates live totals and leaves saved snapshots intact until JSON commit. */
+    @Test
+    void remoteTaxBreakdown() throws SQLException {
+        try (var module = open("PurchaseInvoice"); var preview = open("PurchaseInvoice"); var server = open("PurchaseInvoice")) {
+            var id = savedLine(module);
+            var tblLines = module.getTable("TradeLine");
+            var packet = module.jsonInitialize();
+            var incoming = packet.tables().stream().filter(tbl -> tbl.name().equals("TradeLine")).findFirst().orElseThrow()
+                    .rows().getFirst();
+            incoming.data()[tblLines.indexOfColumn("UnitPrice")] = BigDecimal.TEN;
+            incoming.setState(DataRowState.Modified.value());
+            var calculated = preview.jsonCalculate(Json.deserialize(Json.serialize(packet), JsonDataModule.class),
+                    "TradeLine", "UnitPrice", tblLines.rows().getFirst().get("Id").toString());
+            amount(preview.currentRow(), "TotalAmount", "24.8");
+            amount(preview.getTable("TradeTax").rows().getFirst(), "TaxableAmount", "1554");
+            server.jsonCommit(Json.deserialize(Json.serialize(calculated), JsonDataModule.class));
+            assertTrue(module.edit(id));
+            amount(module.currentRow(), "TotalAmount", "24.8");
+            amount(module.getTable("TradeTax").rows().getFirst(), "TaxAmount", "4.8");
+            amount(module.getTable("TradeLineTax").rows().getFirst(), "TaxableAmount", "20");
+        }
+    }
+    /** Preserves previous snapshots on invalid rules and requires a product group even at zero. */
+    @Test
+    void taxValidation() throws SQLException {
+        try (var module = open("SalesOrder")) {
+            savedLine(module);
+            var line = module.getTable("TradeLine").rows().getFirst();
+            var snapshot = module.getTable("TradeLineTax").rows().getFirst();
+            store().execSql("update TaxRule set IsActive=0");
+            line.set("Quantity", BigDecimal.ONE);
+            amount(line, "TaxAmount", "0");
+            assertEquals("Line 1: No applicable tax rule was found.",
+                    assertThrows(IllegalStateException.class, () -> module.commit(true)).getMessage());
+            assertSame(snapshot, module.getTable("TradeLineTax").rows().getFirst());
+            store().execSql("update TaxJurisdiction set IsActive=0");
+            assertEquals("Line 1: Origin and destination tax jurisdictions are required.",
+                    assertThrows(IllegalStateException.class, () -> module.commit(true)).getMessage());
+            line.set("DiscountPercent", new BigDecimal("100"));
+            line.set("TaxProductGroupId", null);
+            assertEquals("Line 1: Tax product group is required.",
+                    assertThrows(IllegalStateException.class, () -> module.commit(true)).getMessage());
+        }
+    }
+    /** Copies the selected clause and integer flags even when the rule charges no tax. */
+    @Test
+    void taxClauses() throws SQLException {
+        try (var module = open("SalesOrder")) {
+            savedLine(module);
+            for (String flag : List.of("IsReverseCharge", "IsExempt")) {
+                store().execSql("update TaxRule set IsReverseCharge=0, IsExempt=0");
+                store().execSql("update TaxRule set " + flag + "=-1, TaxClauseId=(select Id from TaxClause where Code='EXEMPT')");
+                module.currentRow().set("ExternalRef", flag);
+                module.commit(true);
+                var component = module.getTable("TradeLineTax").rows().getFirst();
+                assertEquals(1, component.get(flag));
+                assertNotNull(component.get("TaxClauseId"));
+                assertEquals("Transaction exempt from indirect tax.", component.get("TaxClauseText"));
+                var line = module.getTable("TradeLine").rows().getFirst();
+                assertEquals(1, line.get(flag.equals("IsExempt") ? "IsTaxExempt" : flag));
+                amount(line, "TaxAmount", "0");
+                amount(module.currentRow(), "TotalAmount", "1554");
+            }
         }
     }
 }

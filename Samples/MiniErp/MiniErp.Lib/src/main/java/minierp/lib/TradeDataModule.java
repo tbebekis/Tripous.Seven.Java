@@ -14,12 +14,15 @@ import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Consumer;
 
 import minierp.common.*;
 import tripous.Strings;
+import tripous.TripousRuntimeException;
 import tripous.data.*;
 
 /** Provides the shared draft lifecycle for sales and purchase documents. */
@@ -377,6 +380,116 @@ public abstract class TradeDataModule extends DocumentDataModule {
         }
     }
 
+    //  ● Commercial taxes
+    /** Requires a product classification even for a fully discounted line. */
+    private static void validateTax(DataRow line, TaxResolveArgs args, TaxResult result) {
+        String label = "Line " + line.get("DisplayOrder") + ": ";
+        if (Strings.isBlank(args.taxProductGroupId())) {
+            throw new IllegalStateException(label + "Tax product group is required.");
+        }
+        if (args.taxableAmount().signum() == 0) {
+            return;
+        }
+        if (Strings.isBlank(result.originTaxJurisdictionId()) || Strings.isBlank(result.destinationTaxJurisdictionId())) {
+            throw new IllegalStateException(label + "Origin and destination tax jurisdictions are required.");
+        }
+        if (result.components().isEmpty()) {
+            throw new IllegalStateException(label + "No applicable tax rule was found.");
+        }
+    }
+    /** Stores a component against its actual owner independently of the selected line. */
+    private static void addTaxComponent(MemTable tbl, DataRow line, TaxComponent component) {
+        var row = tbl.newRow();
+        row.set("Id", MemTable.genId());
+        row.set("TradeLineId", line.get("Id"));
+        row.set("TaxRuleId", component.taxRuleId());
+        row.set("TaxRateId", component.taxRateId());
+        row.set("TaxJurisdictionId", component.taxJurisdictionId());
+        row.set("TaxClauseId", Strings.isBlank(component.taxClauseId()) ? null : component.taxClauseId());
+        row.set("SequenceNo", component.sequenceNo());
+        row.set("TaxCalculationTypeId", component.taxCalculationType().value());
+        row.set("TaxRatePercent", component.taxRatePercent());
+        row.set("TaxableAmount", component.taxableAmount());
+        row.set("TaxAmount", component.taxAmount());
+        row.set("IsExempt", component.isExempt() ? 1 : 0);
+        row.set("IsReverseCharge", component.isReverseCharge() ? 1 : 0);
+        row.set("TaxClauseText", component.taxClauseText());
+        tbl.addRow(row);
+    }
+    /** Replaces the document summary in first-rule order. */
+    private void saveTaxSummary(Iterable<List<TaxComponent>> groups) {
+        var tblTax = getTable("TradeTax");
+        tblTax.clearRows();
+        for (var group : groups) {
+            var first = group.getFirst();
+            var taxable = roundAmount(group.stream().map(TaxComponent::taxableAmount).reduce(BigDecimal.ZERO, BigDecimal::add));
+            var tax = roundAmount(group.stream().map(TaxComponent::taxAmount).reduce(BigDecimal.ZERO, BigDecimal::add));
+            var row = tblTax.newRow();
+            row.set("TradeId", currentRow().get("Id"));
+            row.set("TaxRuleId", first.taxRuleId());
+            row.set("TaxRateId", first.taxRateId());
+            row.set("TaxRatePercent", first.taxRatePercent());
+            row.set("TaxableAmount", taxable);
+            row.set("TaxAmount", tax);
+            row.set("TotalAmount", taxable.add(tax));
+            tblTax.addRow(row);
+        }
+    }
+    /** Rebuilds both snapshot tables only after all commercial lines have passed validation. */
+    private void saveTaxBreakdown(LinkedHashMap<DataRow, TaxResult> results) {
+        var tblLineTax = getTable("TradeLineTax");
+        var groups = new LinkedHashMap<String, List<TaxComponent>>();
+        // Suppress automatic inheritance of the selected master's key while adding explicit line keys.
+        tblLineTax.beginDataLoad();
+        try {
+            tblLineTax.clearRows();
+            for (var entry : results.entrySet()) {
+                for (var component : entry.getValue().components()) {
+                    addTaxComponent(tblLineTax, entry.getKey(), component);
+                    groups.computeIfAbsent(component.taxRuleId().toUpperCase(Locale.ROOT), key -> new ArrayList<>()).add(component);
+                }
+            }
+        } finally {
+            tblLineTax.endDataLoad();
+        }
+        for (var result : results.values()) {
+            if (!Strings.isBlank(result.originTaxJurisdictionId()) && !Strings.isBlank(result.destinationTaxJurisdictionId())) {
+                currentRow().set("OriginTaxJurisdictionId", result.originTaxJurisdictionId());
+                currentRow().set("DestinationTaxJurisdictionId", result.destinationTaxJurisdictionId());
+                break;
+            }
+        }
+        saveTaxSummary(groups.values());
+    }
+    /** Calculates taxes after both discounts without rebuilding snapshots during preview. */
+    private BigDecimal calculateTaxes(List<DataRow> lines, boolean saveTaxes) throws SQLException {
+        var args = createTaxContext();
+        var resolver = createTaxResolver();
+        var results = new LinkedHashMap<DataRow, TaxResult>();
+        var total = BigDecimal.ZERO;
+        for (var line : lines) {
+            args.setTradeLineId((String) line.get("Id"));
+            args.setProductId((String) line.get("ProductId"));
+            args.setTaxProductGroupId((String) line.get("TaxProductGroupId"));
+            args.setTaxableAmount(roundAmount(amount(line, "NetAmount").subtract(amount(line, "DocumentDiscountAmount"))));
+            var result = resolver.resolve(args);
+            if (saveTaxes) {
+                validateTax(line, args, result);
+                results.put(line, result);
+            }
+            setAmount(line, "TaxPercent", result.taxPercent());
+            setAmount(line, "TaxAmount", result.taxAmount());
+            setAmount(line, "TotalAmount", roundAmount(args.taxableAmount().add(result.taxAmount())));
+            line.set("IsTaxExempt", result.isExempt() ? 1 : 0);
+            line.set("IsReverseCharge", result.isReverseCharge() ? 1 : 0);
+            total = total.add(result.taxAmount());
+        }
+        if (saveTaxes) {
+            saveTaxBreakdown(results);
+        }
+        return roundAmount(total);
+    }
+
     //  ● Commercial amounts
     /** Treats an incomplete numeric input as zero during editing. */
     private static BigDecimal amount(DataRow row, String field) {
@@ -430,7 +543,7 @@ public abstract class TradeDataModule extends DocumentDataModule {
         }
     }
     /** Recalculates line values, document shares and the net amount including charges. */
-    final void recalculateAmounts(DataRow changedRow, String changedField) {
+    final void recalculateAmounts(DataRow changedRow, String changedField, boolean saveTaxes) throws SQLException {
         var header = currentRow();
         if (calculatingAmounts || header == null) {
             return;
@@ -457,7 +570,11 @@ public abstract class TradeDataModule extends DocumentDataModule {
             var discount = calculateDiscount(header, subtotal, useAmount);
             allocateDocumentDiscount(lines, discount);
             setAmount(header, "LinesAmount", subtotal);
-            setAmount(header, "NetAmount", roundAmount(subtotal.subtract(discount).add(amount(header, "ChargesAmount"))));
+            var net = roundAmount(subtotal.subtract(discount).add(amount(header, "ChargesAmount")));
+            setAmount(header, "NetAmount", net);
+            var tax = calculateTaxes(lines, saveTaxes);
+            setAmount(header, "TaxAmount", tax);
+            setAmount(header, "TotalAmount", roundAmount(net.add(tax)));
         } finally {
             calculatingAmounts = false;
         }
@@ -466,7 +583,11 @@ public abstract class TradeDataModule extends DocumentDataModule {
     private void linesChanged(DataTableEvent args) {
         if ((state() == DataMode.Insert || state() == DataMode.Edit)
                 && (args.kind() == DataTableEvent.Kind.RowRemoved || args.kind() == DataTableEvent.Kind.RowsCleared)) {
-            recalculateAmounts(null, null);
+            try {
+                recalculateAmounts(null, null, false);
+            } catch (SQLException failure) {
+                throw new TripousRuntimeException(failure);
+            }
         }
     }
 
@@ -508,7 +629,7 @@ public abstract class TradeDataModule extends DocumentDataModule {
     /** Recalculates the restored JSON draft using the requested input field. */
     @Override
     protected void recalculateDraft(DataRow changedRow, String fieldName) throws SQLException {
-        recalculateAmounts(changedRow, fieldName);
+        recalculateAmounts(changedRow, fieldName, false);
     }
     /** Applies the family defaults after the document type and draft status are assigned. */
     @Override
@@ -550,7 +671,7 @@ public abstract class TradeDataModule extends DocumentDataModule {
                 line.set("TaxProductGroupId", store().selectResult("select TaxProductGroupId from Product where Id=:Id",
                         null, new SqlParams().add("Id", line.get("ProductId"))));
             }
-            recalculateAmounts(null, null);
+            recalculateAmounts(null, null, false);
         }
     }
     /** Refreshes commercial snapshots, jurisdictions and amounts after draft edits. */
@@ -605,7 +726,7 @@ public abstract class TradeDataModule extends DocumentDataModule {
             }
         }
         if (input != null) {
-            recalculateAmounts(row, input);
+            recalculateAmounts(row, input, false);
         }
     }
     /** Checks the document family, addresses, tax group, currency and zero-price policy. */
@@ -637,7 +758,7 @@ public abstract class TradeDataModule extends DocumentDataModule {
             }
             line.set("DisplayOrder", ++order);
         }
-        recalculateAmounts(null, null);
+        recalculateAmounts(null, null, true);
     }
     /** Prevents final numbering until commercial posting effects are available. */
     @Override
