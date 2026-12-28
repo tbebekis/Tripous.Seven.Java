@@ -1650,11 +1650,11 @@ retrying a group reported as `TransactionOutcomeUnknown`.
 ## Batch operations through DataModule
 
 `module.commitBatch(args)` delegates transaction grouping to the table set.
-For each requested post, the module calls `endEdit()`, `setAuditValues()`
-and `checkCanCommit(false)` in that order. Skipped iterations bypass these
-steps. The module keeps `isCommitting()` true throughout the run. Transaction
-hooks remain active. The single-item `committing` and `committed` hooks
-do not run. Use the returned `BatchCommitResult` for progress and failures.
+Each requested post runs `endEdit()`, `setAuditValues()`, `checkCanCommit(false)`
+and `committing(false)` in that order. Skipped iterations bypass these steps.
+The module keeps `isCommitting()` true throughout the run. Transaction hooks
+remain active. The single-item `committed()` hook does not run. Use the
+returned `BatchCommitResult` for progress and failures.
 
 Use `module.batchInsert(tblSource)` to import rows from outside the item
 tree. Each insert clears the tree, so the module rejects its own item

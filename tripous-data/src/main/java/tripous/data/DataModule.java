@@ -868,7 +868,7 @@ public class DataModule implements IDataModule, AutoCloseable {
     /** Completes pending edits before audit assignment and validation. Local rows apply edits immediately. */
     protected void endEdit() throws SQLException {
     }
-    /** Runs after validation and before the table set opens its transaction. */
+    /** Runs after validation and before writing a single item or each accepted batch item. */
     protected void committing(boolean reselect) throws SQLException {
     }
     /** Runs after a successful save and any requested reload, outside the transaction. */
@@ -1293,7 +1293,8 @@ public class DataModule implements IDataModule, AutoCloseable {
     //  ● Batch operations
     /**
      * Posts callback-prepared items in transaction groups. Each requested post completes edits,
-     * assigns audit values and runs validation. The result reports only confirmed progress.
+     * assigns audit values, then calls checkCanCommit(false) and committing(false).
+     * The result reports only confirmed progress.
      */
     public BatchCommitResult commitBatch(BatchCommitArgs args) {
         Objects.requireNonNull(args, "args");
@@ -1304,6 +1305,7 @@ public class DataModule implements IDataModule, AutoCloseable {
                 endEdit();
                 setAuditValues();
                 checkCanCommit(false);
+                committing(false);
             }
             return post;
         }, (current, id) -> {

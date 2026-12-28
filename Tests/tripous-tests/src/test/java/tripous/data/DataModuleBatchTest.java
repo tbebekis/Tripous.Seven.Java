@@ -111,10 +111,13 @@ class DataModuleBatchTest {
                     calls.add("commit");
                 }
             }
-            /** A batch bypasses the single-item before hook. */
+            /** Prepares the final stored value after validation. */
             @Override
             protected void committing(boolean reselect) {
-                fail("Unexpected single-item committing hook");
+                assertFalse(reselect);
+                assertTrue(isCommitting());
+                calls.add("committing");
+                currentRow().set("Caption", "Prepared");
             }
             /** A batch bypasses the single-item after hook. */
             @Override
@@ -144,8 +147,9 @@ class DataModuleBatchTest {
             var result = module.commitBatch(args);
             assertEquals(new BatchCommitResult(BatchCommitStatus.Success, 2, 2, null), result);
             callbacks.forEach(callback -> assertSame(args, callback));
-            assertEquals(List.of("before0/0", "end", "audit", "check", "after0/1", "before1/1", "after1/1",
-                    "before2/1", "end", "audit", "check", "commit", "after2/2"), calls);
+            assertEquals(List.of("before0/0", "end", "audit", "check", "committing", "after0/1", "before1/1", "after1/1",
+                    "before2/1", "end", "audit", "check", "committing", "commit", "after2/2"), calls);
+            assertEquals(2, count(items + " where Caption = 'Prepared'"));
             assertEquals(2, args.counter());
             assertEquals(2, args.postCounter());
             assertFalse(module.isCommitting());
@@ -221,6 +225,60 @@ class DataModuleBatchTest {
             assertFalse(module.isCommitting());
             assertEquals(0, count(items));
             assertEquals("Blocked", module.currentRow().get("Caption"));
+        }
+    }
+    /** A preparation failure rolls back only the open group and keeps confirmed progress. */
+    @Test
+    void rollsBackGroupOnCommittingFailure() throws SQLException {
+        createLocalTable();
+        var error = new SQLException("Invalid item");
+        try (var module = new DataModule() {
+            //  ● Batch hooks
+            /** Rejects the second item of the second group. */
+            @Override
+            protected void committing(boolean reselect) throws SQLException {
+                if ("Item3".equals(currentRow().get("Caption"))) {
+                    throw error;
+                }
+            }
+        }) {
+            module.initialize(definition);
+            var args = new BatchCommitArgs(a -> {
+                module.insert();
+                module.currentRow().set("Caption", "Item" + a.counter());
+                return true;
+            }, (a, id) -> a.counter() < 3, 2);
+            var result = module.commitBatch(args);
+            assertEquals(new BatchCommitResult(BatchCommitStatus.Failed, 2, 1, error), result);
+            assertEquals(3, args.counter());
+            assertEquals(3, args.postCounter());
+            assertFalse(module.isCommitting());
+            assertEquals(2, count(items));
+            assertEquals(2, count(items + " where Caption in ('Item0', 'Item1')"));
+        }
+    }
+    /** Imports prepare the destination rows without changing the source. */
+    @Test
+    void preparesImportedItems() throws SQLException {
+        createLocalTable();
+        try (var module = new DataModule() {
+            //  ● Batch hooks
+            /** Computes a stored value for each imported row. */
+            @Override
+            protected void committing(boolean reselect) {
+                assertFalse(reselect);
+                currentRow().set("Caption", "Saved " + currentRow().get("Caption"));
+            }
+        }; var tblSource = new DataTable()) {
+            module.initialize(definition);
+            tblSource.addColumn(new DataColumn<>("Caption", String.class));
+            tblSource.addRow("A");
+            tblSource.addRow("B");
+            tblSource.acceptChanges();
+            assertEquals(new BatchCommitResult(BatchCommitStatus.Success, 2, 1, null), module.batchInsert(tblSource));
+            assertEquals(2, count(items + " where Caption in ('Saved A', 'Saved B')"));
+            assertEquals(List.of("A", "B"), tblSource.rows().stream().map(row -> row.get("Caption")).toList());
+            assertTrue(tblSource.rows().stream().allMatch(row -> row.state() == DataRowState.Unchanged));
         }
     }
     /** The continuation callback can fail after a full group has already committed. */
