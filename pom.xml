@@ -28,6 +28,7 @@
         <module>Samples/MiniCrm/MiniCrm.WebApi</module>
         <module>Samples/MiniErp/MiniErp.Common</module>
         <module>Samples/MiniErp/MiniErp.Lib</module>
+        <module>Samples/MiniErp/MiniErp.Desktop</module>
         <module>Demos/tripous-desktop-demo</module>
         <module>Tests/tripous-tests</module>
     </modules>

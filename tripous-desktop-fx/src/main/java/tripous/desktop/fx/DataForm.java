@@ -338,7 +338,7 @@ public class DataForm extends AppForm {
         node.setManaged(visible);
     }
     /** Includes editor drafts that have not yet reached the work tables. */
-    private boolean hasItemChanges() {
+    protected boolean hasItemChanges() {
         return hasChanges() || itemPage.hasPendingEdits();
     }
     /** Restores text that a focus-loss converter may replace while a question is open. */
