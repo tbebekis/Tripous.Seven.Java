@@ -14,8 +14,6 @@ import tripous.data.*;
 
 /** Creates the original master tables and reference data. */
 public class SchemaVersion1 extends SchemaVersionDef {
-    private final SqlProvider provider;
-
     //  ● Tables
     /** Adds a table in dependency order. */
     private static void addTable(SchemaVersion version, String name, String sql) {
@@ -25,7 +23,7 @@ public class SchemaVersion1 extends SchemaVersionDef {
         version.tables().add(tbl);
     }
     /** Registers the tables before their seed rows. */
-    private void registerTables(SchemaVersion version) {
+    private static void registerTables(SchemaVersion version) {
         addTable(version, "CustomerCategory", """
                 CREATE TABLE CustomerCategory (
                     Id  @NVARCHAR(40)  @NOT_NULL primary key,
@@ -148,13 +146,13 @@ public class SchemaVersion1 extends SchemaVersionDef {
                     Code @NVARCHAR(40) @NOT_NULL,
                     Name @NVARCHAR(96) @NOT_NULL,
                     TaxTypeId int default 1 @NOT_NULL,
-                    %s @DECIMAL_(9,4) @NOT_NULL,
+                    TaxPercent @DECIMAL_(9,4) @NOT_NULL,
                     IsActive @BOOL default 1 @NOT_NULL,
                     Remarks @NBLOB_TEXT @NULL,
                     CONSTRAINT UQ_TaxRate_Name UNIQUE (Name),
                     CONSTRAINT UQ_TaxRate_Code UNIQUE (Code)
                     )
-                """.formatted(provider instanceof SqlProviderMsSql ? provider.quoteName("Percent") : "Percent"));
+                """);
         addTable(version, "PaymentTerm", """
                 CREATE TABLE PaymentTerm (
                     Id @NVARCHAR(40) @NOT_NULL primary key,
@@ -647,14 +645,13 @@ public class SchemaVersion1 extends SchemaVersionDef {
                 (
                     Id                  @NVARCHAR(40) @NOT_NULL primary key,
                     FixedAssetId        @NVARCHAR(40) @NOT_NULL,
-                    %s                  @DATE @NOT_NULL,
+                    MaintenanceDate     @DATE @NOT_NULL,
                     Description         @NVARCHAR(255) @NOT_NULL,
                     Cost                @DECIMAL_(18, 4) @NULL,
                     Notes               @NBLOB_TEXT @NULL,
                     FOREIGN KEY (FixedAssetId) REFERENCES FixedAsset(Id)
                 )
-                """.formatted(provider instanceof SqlProviderFirebird || provider instanceof SqlProviderOracle
-                        ? provider.quoteName("DATE") : "Date"));
+                """);
         addTable(version, "AssetDocument", """
                 CREATE TABLE AssetDocument
                 (
@@ -988,13 +985,12 @@ public class SchemaVersion1 extends SchemaVersionDef {
     }
 
     //  ● Construction
-    /** Preserves the original descriptor for callers that use the default dialect. */
+    /** Creates the provider-independent initial schema. */
     public SchemaVersion1() {
-        this(null);
     }
-    /** Quotes reserved column names for the target provider. */
+    /** Retains compatibility with callers that supplied a provider for identifier quoting. */
     public SchemaVersion1(SqlProvider provider) {
-        this.provider = provider;
+        this();
     }
 
     //  ● Registration

@@ -26,7 +26,7 @@ public final class Registry {
     public static Schema registerSchemas(String connectionName) {
         var schema = Schemas.findOrAdd(SchemaDomain, connectionName);
         var provider = Db.getConnectionInfo(connectionName).getSqlProvider();
-        new SchemaVersion1(provider).register(schema);
+        new SchemaVersion1().register(schema);
         new SchemaVersion2(provider).register(schema);
         return schema;
     }

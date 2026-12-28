@@ -77,7 +77,7 @@ class SchemaTest {
             SystemSchema.register(name).execute();
             if (upgrade) {
                 var original = Schemas.findOrAdd(Registry.SchemaDomain, name);
-                new SchemaVersion1(info.getSqlProvider()).register(original);
+                new SchemaVersion1().register(original);
                 original.execute();
                 assertFalse(store.tableExists("Trade"));
                 assertFalse(store.tableExists("AppUserSession"));
@@ -130,6 +130,32 @@ class SchemaTest {
     void upgradeDatabase() throws SQLException {
         install(connection(), true);
     }
+    /** Reads and writes both portable identifiers without provider-specific quoting. */
+    @Test
+    void portableColumnNames() throws SQLException {
+        var info = connection();
+        install(info, false);
+        var store = new SqlStore(info);
+        store.execSql("insert into AssetCategory (Id, Name) values ('cat', 'Hardware')");
+        store.execSql("insert into AssetLocation (Id, Name) values ('loc', 'Office')");
+        store.execSql("""
+                insert into FixedAsset (Id, Code, Name, AssetCategoryId, AssetLocationId)
+                values ('asset', 'PC', 'Computer', 'cat', 'loc')
+                """);
+        store.execSql("""
+                insert into AssetMaintenance (Id, FixedAssetId, MaintenanceDate, Description)
+                values ('service', 'asset', '2026-12-28', 'Inspection')
+                """);
+        store.execSql("insert into TaxRate (Id, Code, Name, TaxPercent) values ('rate', 'VAT', 'Standard', 24)");
+        assertEquals(1, store.integerResult("select count(*) from AssetMaintenance where MaintenanceDate = '2026-12-28'", -1));
+        assertEquals(24, store.integerResult("select TaxPercent from TaxRate where Id = 'rate'", -1));
+        try (var tbl = store.select("select * from AssetMaintenance")) {
+            assertNull(tbl.findColumn("Date"));
+        }
+        try (var tbl = store.select("select * from TaxRate")) {
+            assertNull(tbl.findColumn("Percent"));
+        }
+    }
     /** Checks identifier folding and SQL Server default constraints for every dialect. */
     @ParameterizedTest
     @EnumSource(DbServerType.class)
@@ -138,14 +164,10 @@ class SchemaTest {
         var provider = SqlProviders.getSqlProvider(type);
         new SchemaVersion1(provider).register(schema);
         var tables = schema.find(1).tables();
-        if (type == DbServerType.Oracle || type == DbServerType.Firebird) {
-            assertTrue(tables.stream().anyMatch(tbl -> tbl.name().equals("AssetMaintenance")
-                    && tbl.sqlText().contains(provider.quoteName("DATE"))));
-        }
-        if (type == DbServerType.MsSql) {
-            assertTrue(tables.stream().anyMatch(tbl -> tbl.name().equals("TaxRate")
-                    && tbl.sqlText().contains(provider.quoteName("Percent"))));
-        }
+        assertTrue(tables.stream().anyMatch(tbl -> tbl.name().equals("AssetMaintenance")
+                && tbl.sqlText().contains("MaintenanceDate ")));
+        assertTrue(tables.stream().anyMatch(tbl -> tbl.name().equals("TaxRate")
+                && tbl.sqlText().contains("TaxPercent @DECIMAL_(9,4) @NOT_NULL")));
         new SchemaVersion2(provider).register(schema);
         var sql = new java.util.ArrayList<>(schema.find(2).statements());
         assertEquals(type == DbServerType.Firebird ? 2 : 0, sql.size());
