@@ -13,9 +13,13 @@ import java.nio.file.Path;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
 
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.TableView;
 import javafx.scene.control.ToolBar;
 import javafx.stage.Window;
 import minierp.common.StockTradeOperation;
@@ -38,7 +42,7 @@ import tripous.tests.fx.FxTest;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Exercises posting and cancellation through the registered local Mini ERP forms. */
+/** Exercises registered local Mini ERP forms against a private sample company. */
 class OperationalFormsTest extends FxTest {
     private final DbConnectionInfo info = new DbConnectionInfo();
     private final String previous = DbConfig.defaultConnectionName();
@@ -184,6 +188,42 @@ class OperationalFormsTest extends FxTest {
         assertEquals("Sales Orders", forms.get("SalesOrder").titleKey());
         assertThrows(IllegalStateException.class, DesktopFormRegistry::registerForms);
         assertEquals(previousForms.size() + 72, forms.size());
+    }
+
+    //  ● Queries
+    /** Loads all four registered queries through the workspace form using real SQLite results. */
+    @Test
+    void selectViews() throws Exception {
+        assertEquals(4, DataRegistry.selectViews().size());
+        for (var definition : DataRegistry.selectViews()) {
+            var view = definition.create(context);
+            var source = new SelectViewForm.Source(definition, values -> CompletableFuture.supplyAsync(() -> {
+                try {
+                    return view.executeFiltered(values);
+                } catch (SQLException failure) {
+                    throw new CompletionException(failure);
+                }
+            }));
+            var query = onFx(SelectViewForm::new);
+            try {
+                var stage = onFx(() -> {
+                    new Scene(query, 1000, 650);
+                    return query.setup(FormContext.create(SelectViewForm.class, FormDisplayMode.TabItem, null, source));
+                });
+                stage.toCompletableFuture().get(10, TimeUnit.SECONDS);
+                onFx(() -> {
+                    query.applyCss();
+                    query.layout();
+                    var grid = (TableView<?>) query.lookup("#gridResults");
+                    assertFalse(grid.getColumns().isEmpty(), definition.name());
+                    assertFalse(grid.isEditable());
+                    assertEquals(definition.select().filterDefs().size(), query.lookupAll(".sql-filter").size());
+                    return null;
+                });
+            } finally {
+                onFx(query::closeForm);
+            }
+        }
     }
 
     //  ● Policies
