@@ -12,14 +12,19 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.Comparator;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 import minierp.common.TradeStatus;
 import minierp.common.TradeType;
+import tripous.Sys;
 import tripous.data.*;
 
-/** Maintains receipt and payment drafts and their invoice settlements. */
+/** Maintains payment drafts, settles invoices and posts financial movements and journals. */
 public final class PaymentDataModule extends DocumentDataModule {
     private final Consumer<DataTableEvent> settlementListener = this::settlementsChanged;
     private MemTable tblSettlements;
@@ -110,6 +115,111 @@ public final class PaymentDataModule extends DocumentDataModule {
         if (value.signum() <= 0 || value.compareTo(getOpenAmount(store(), movement, transaction, id())) > 0) {
             throw new IllegalStateException("The settlement amount must be positive and within the invoice open amount.");
         }
+    }
+
+    //  ● Financial movements
+    /** Records a movement and updates the locked owner's balance in the same currency. */
+    private String postMovement(SqlTransactionContext transaction, String code, String ownerField, Object ownerId,
+                                TradeType kind, int direction) throws SQLException {
+        DataTableDef.validateIdentifier(ownerField);
+        var row = currentRow();
+        String movementId = UUID.randomUUID().toString();
+        var date = LocalDate.now();
+        var value = roundAmount(amount(row));
+        var currencyId = row.get("CurrencyId");
+        store().execSql(transaction, """
+                insert into FinanceMovement
+                    (Id, TradeTypeId, DocumentTypeId, DocumentCode, %s, CurrencyId, ExchangeRate,
+                     MovementDate, DocumentDate, Direction, Amount, SourceModule, SourceTable, SourceId,
+                     Remarks, CreatedAt, CreatedBy)
+                values
+                    (:Id, :TradeTypeId, :DocumentTypeId, :Code, :OwnerId, :CurrencyId, :Rate,
+                     :Date, :DocumentDate, :Direction, :Amount, :Module, 'Payment', :SourceId,
+                     :Remarks, :Now, :User)
+                """.formatted(ownerField), new SqlParams().add("Id", movementId).add("TradeTypeId", kind.value())
+                .add("DocumentTypeId", row.get("DocumentTypeId")).add("Code", code).add("OwnerId", ownerId)
+                .add("CurrencyId", currencyId).add("Rate", row.get("ExchangeRate")).add("Date", date)
+                .add("DocumentDate", row.get("PaymentDate")).add("Direction", direction).add("Amount", value)
+                .add("Module", moduleDef().name()).add("SourceId", id()).add("Remarks", "Generated from " + code)
+                .add("Now", LocalDateTime.now(ZoneOffset.UTC)).add("User", currentUserId()));
+
+        var key = new SqlParams().add("Kind", kind.value()).add("CurrencyId", currencyId).add("OwnerId", ownerId);
+        var balanceId = store().selectResult(transaction, """
+                select Id from FinanceBalance where TradeTypeId=:Kind and CurrencyId=:CurrencyId and %s=:OwnerId
+                """.formatted(ownerField), null, key);
+        var signed = value.multiply(BigDecimal.valueOf(direction));
+        var balance = balanceId == null ? null : lockRow(transaction, "FinanceBalance", balanceId);
+        if (balance == null) {
+            store().execSql(transaction, """
+                    insert into FinanceBalance (Id, TradeTypeId, CurrencyId, %s, Balance, LastMovementDate, LastMovementId)
+                    values (:Id, :Kind, :CurrencyId, :OwnerId, :Balance, :Date, :MovementId)
+                    """.formatted(ownerField), key.add("Id", UUID.randomUUID().toString()).add("Balance", signed)
+                    .add("Date", date).add("MovementId", movementId));
+        } else {
+            var previous = new BigDecimal(balance.get("Balance").toString());
+            store().execSql(transaction, """
+                    update FinanceBalance set Balance=:Balance, LastMovementDate=:Date, LastMovementId=:MovementId
+                    where Id=:Id
+                    """, new SqlParams().add("Id", balanceId).add("Balance", roundAmount(previous.add(signed)))
+                    .add("Date", date).add("MovementId", movementId));
+        }
+        return movementId;
+    }
+
+    //  ● Accounting
+    /** Creates the locked payment journal with a debit and credit in the payment currency. */
+    private String postJournal(SqlTransactionContext transaction, String code, String cashBankAccountCode, int direction)
+            throws SQLException {
+        String entryId = UUID.randomUUID().toString();
+        var row = currentRow();
+        var value = amount(row);
+        store().execSql(transaction, """
+                insert into JournalEntry
+                    (Id, Code, EntryDate, StatusId, TotalDebit, TotalCredit, SourceModule, SourceTable, SourceId,
+                     DocumentTypeId, DocumentCode, DocumentDate, TradeTypeId, Remarks, IsLocked, CreatedAt, CreatedBy,
+                     PostedAt, PostedBy)
+                values
+                    (:Id, :EntryCode, :EntryDate, :StatusId, :Amount, :Amount, :Module, 'Payment', :SourceId,
+                     :DocumentTypeId, :Code, :DocumentDate, :TradeTypeId, :Remarks, 1, :Now, :User, :Now, :User)
+                """, new SqlParams().add("Id", entryId).add("EntryCode", "JE-" + code).add("EntryDate", LocalDate.now())
+                .add("StatusId", TradeStatus.Posted.value()).add("Amount", value).add("Module", moduleDef().name())
+                .add("SourceId", id()).add("DocumentTypeId", row.get("DocumentTypeId")).add("Code", code)
+                .add("DocumentDate", row.get("PaymentDate")).add("TradeTypeId", TradeType.Financial.value())
+                .add("Remarks", "Generated from " + code).add("Now", LocalDateTime.now(ZoneOffset.UTC))
+                .add("User", currentUserId()));
+        String partnerAccount = isSupplierPayment() ? "20-1000" : "10-3000";
+        if (direction == 1) {
+            insertJournalLine(transaction, entryId, code, 10, cashBankAccountCode, value, BigDecimal.ZERO, "Payment received");
+            insertJournalLine(transaction, entryId, code, 20, partnerAccount, BigDecimal.ZERO, value,
+                    "Customer receivable settlement");
+        } else {
+            insertJournalLine(transaction, entryId, code, 10, partnerAccount, value, BigDecimal.ZERO,
+                    "Supplier payable settlement");
+            insertJournalLine(transaction, entryId, code, 20, cashBankAccountCode, BigDecimal.ZERO, value, "Payment sent");
+        }
+        return entryId;
+    }
+    /** Requires an active posting account before inserting a payment journal line. */
+    private void insertJournalLine(SqlTransactionContext transaction, String entryId, String code, int displayOrder,
+                                   String accountCode, BigDecimal debit, BigDecimal credit, String remarks)
+            throws SQLException {
+        var accountId = store().selectResult(transaction,
+                "select Id from Account where Code=:Code and IsPosting<>0 and IsActive<>0",
+                null, new SqlParams().add("Code", accountCode));
+        if (accountId == null) {
+            throw new IllegalStateException("Active posting account '" + accountCode + "' is required.");
+        }
+        store().execSql(transaction, """
+                insert into JournalEntryLine
+                    (Id, JournalEntryId, DisplayOrder, AccountId, DebitAmount, CreditAmount, CurrencyId, ExchangeRate,
+                     ReferenceNo, Remarks, SourceModule, SourceTable, SourceId)
+                values
+                    (:Id, :EntryId, :DisplayOrder, :AccountId, :Debit, :Credit, :CurrencyId, :Rate,
+                     :Code, :Remarks, :Module, 'Payment', :SourceId)
+                """, new SqlParams().add("Id", UUID.randomUUID().toString()).add("EntryId", entryId)
+                .add("DisplayOrder", displayOrder).add("AccountId", accountId).add("Debit", debit).add("Credit", credit)
+                .add("CurrencyId", currentRow().get("CurrencyId")).add("Rate", currentRow().get("ExchangeRate"))
+                .add("Code", code).add("Remarks", remarks).add("Module", moduleDef().name()).add("SourceId", id()));
     }
 
     //  ● Construction
@@ -258,9 +368,50 @@ public final class PaymentDataModule extends DocumentDataModule {
             line.set("DisplayOrder", ++order);
         }
     }
-    /** Prevents posting a payment without its finance movements and journal. */
+
+    //  ● Posting
+    /** Prevents posting a cancellation without reversing the original payment. */
     @Override
-    protected void checkCanPost() {
-        throw new UnsupportedOperationException("Payment posting requires finance and journal entries.");
+    protected void checkCanPost() throws SQLException {
+        super.checkCanPost();
+        if (isCancellation()) {
+            throw new UnsupportedOperationException("Payment cancellation requires source payment reversal.");
+        }
+    }
+    /** Rechecks the payment under lock and posts all effects in the document transaction. */
+    @Override
+    protected void onDocumentPosted(SqlTransactionContext transaction, String code, DataRow documentType)
+            throws SQLException {
+        checkHeader();
+        int direction = settlementDirection();
+        if (!Sys.toBoolean(documentType.get("AffectsFinancial")) || !Sys.toBoolean(documentType.get("AffectsAccounting"))
+                || Sys.toBoolean(documentType.get("IsCancellation"))
+                || ((Number) documentType.get("FinancialDirection")).intValue() != direction
+                || ((Number) documentType.get("AccountingDirection")).intValue() != direction) {
+            throw new IllegalStateException("The payment type has incompatible finance or accounting effects.");
+        }
+        var row = currentRow();
+        var personId = row.get("PersonId");
+        if (lockRow(transaction, "Person", personId) == null) {
+            throw new IllegalStateException("The payment partner does not exist.");
+        }
+        var lines = tblSettlements.rows().stream()
+                .sorted(Comparator.comparing(line -> (String) line.get("FinanceMovementId"))).toList();
+        for (var line : lines) {
+            var movement = lockRow(transaction, "FinanceMovement", line.get("FinanceMovementId"));
+            checkSettlement(line, movement, transaction);
+        }
+        boolean cash = !row.isNull("CashAccountId");
+        String accountTable = cash ? "CashAccount" : "CompanyBankAccount";
+        String accountField = accountTable + "Id";
+        var accountId = row.get(accountField);
+        var account = lockRow(transaction, accountTable, accountId);
+        if (account == null || !Sys.toBoolean(account.get("IsActive"))
+                || !Objects.equals(account.get("CurrencyId"), row.get("CurrencyId"))) {
+            throw new IllegalStateException("Select an active receiving account in the receipt currency.");
+        }
+        postMovement(transaction, code, "PersonId", personId, partnerTradeType(), -direction);
+        postMovement(transaction, code, accountField, accountId, TradeType.Financial, direction);
+        postJournal(transaction, code, cash ? "10-1000" : "10-2000", direction);
     }
 }

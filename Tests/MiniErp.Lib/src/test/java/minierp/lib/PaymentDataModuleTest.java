@@ -21,7 +21,7 @@ import tripous.data.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Exercises receipt and supplier payment drafts against the populated SQLite schema. */
+/** Exercises receipt and supplier payment drafts and posting against the populated SQLite schema. */
 class PaymentDataModuleTest extends RegistryVersion2Fixture {
     private String partner;
     private String euro;
@@ -66,7 +66,7 @@ class PaymentDataModuleTest extends RegistryVersion2Fixture {
     }
     /** Compares a decimal without depending on the provider scale. */
     private void checkAmount(DataRow row, String name, String expected) {
-        assertEquals(0, new BigDecimal(expected).compareTo((BigDecimal) row.get(name)), name);
+        assertEquals(0, new BigDecimal(expected).compareTo(new BigDecimal(row.get(name).toString())), name);
     }
 
     //  ● Registration and defaults
@@ -130,7 +130,7 @@ class PaymentDataModuleTest extends RegistryVersion2Fixture {
             module.currentRow().set("CashAccountId", store().stringResult("select Id from CashAccount"));
             module.commit(true);
             checkAmount(module.currentRow(), "UnappliedAmount", "90");
-            assertThrows(UnsupportedOperationException.class, module::post);
+            assertTrue(module.post().startsWith("CREC-"));
         }
     }
 
@@ -274,5 +274,166 @@ class PaymentDataModuleTest extends RegistryVersion2Fixture {
         }
         store().execSql("update Payment set IsCancelled=-1 where StatusId=2");
         assertEquals(new BigDecimal("100.0000"), PaymentDataModule.getOpenAmount(store(), movement));
+    }
+
+    //  ● Posting
+    /** Reads the next receipt number separately from the posting transaction. */
+    private int nextReceiptNumber() throws SQLException {
+        return store().integerResult("select NextNumber from " + DbConfig.sysNumberSeriesTableName()
+                + " where Code='CustomerReceipt'", -1);
+    }
+    /** Verifies that both the movement and the balance point to the same payment and owner. */
+    private void checkMovement(String code, String ownerField, Object owner, TradeType type, int direction,
+                               String expectedBalance) throws SQLException {
+        var row = store().selectResults("""
+                select M.Amount, M.Direction, M.ExchangeRate, M.CreatedBy, M.MovementDate,
+                       B.Balance, B.LastMovementDate
+                from FinanceMovement M
+                join FinanceBalance B on B.LastMovementId=M.Id and B.CurrencyId=M.CurrencyId
+                    and B.TradeTypeId=M.TradeTypeId and B.%1$s=M.%1$s
+                join Payment P on P.Id=M.SourceId and P.Code=M.DocumentCode and P.PaymentDate=M.DocumentDate
+                where M.SourceTable='Payment' and M.DocumentCode=:Code and M.%1$s=:Owner
+                    and M.CurrencyId=:Currency and M.TradeTypeId=:Kind
+                """.formatted(ownerField), new SqlParams().add("Code", code).add("Owner", owner)
+                .add("Currency", euro).add("Kind", type.value()));
+        assertNotNull(row);
+        assertEquals(direction, ((Number) row.get("Direction")).intValue());
+        assertEquals(context.currentUser().id(), row.get("CreatedBy"));
+        assertEquals(row.get("MovementDate"), row.get("LastMovementDate"));
+        checkAmount(row, "Amount", "25.125");
+        checkAmount(row, "ExchangeRate", "1.2");
+        checkAmount(row, "Balance", expectedBalance);
+    }
+    /** Opens the generated journal and checks both sides in display order. */
+    private void checkJournal(String code, Object paymentId, String debit, String credit) throws SQLException {
+        var entryId = store().selectResult("select Id from JournalEntry where SourceTable='Payment' and SourceId=:Id",
+                null, new SqlParams().add("Id", paymentId));
+        try (var journal = (JournalEntryDataModule) DataRegistry.modules().get("JournalEntry").create(context)) {
+            assertTrue(journal.edit(entryId));
+            assertTrue(journal.isPosted());
+            var row = journal.currentRow();
+            assertEquals("JE-" + code, row.get("Code"));
+            assertEquals(context.currentUser().id(), row.get("PostedBy"));
+            assertEquals(row.get("CreatedAt"), row.get("PostedAt"));
+            checkAmount(row, "TotalDebit", "25.125");
+            checkAmount(row, "TotalCredit", "25.125");
+        }
+        try (var tbl = store().select("""
+                select L.*, A.Code as AccountCode from JournalEntryLine L join Account A on A.Id=L.AccountId
+                where L.JournalEntryId=:Id order by L.DisplayOrder
+                """, new SqlParams().add("Id", entryId))) {
+            assertEquals(2, tbl.rowCount());
+            var first = tbl.rows().getFirst();
+            var second = tbl.rows().getLast();
+            assertEquals(debit, first.get("AccountCode"));
+            assertEquals(credit, second.get("AccountCode"));
+            checkAmount(first, "DebitAmount", "25.125");
+            checkAmount(first, "CreditAmount", "0");
+            checkAmount(second, "DebitAmount", "0");
+            checkAmount(second, "CreditAmount", "25.125");
+            for (var line : tbl.rows()) {
+                assertEquals(code, line.get("ReferenceNo"));
+                assertEquals(paymentId, line.get("SourceId"));
+                assertEquals(euro, line.get("CurrencyId"));
+                checkAmount(line, "ExchangeRate", "1.2");
+            }
+        }
+    }
+    /** Receipts increase the bank balance, payments decrease cash and both update existing balances. */
+    @Test
+    void postsMovementsAndJournals() throws SQLException {
+        invoice("sale", 1, 1);
+        invoice("purchase", 2, -1);
+        var cash = store().stringResult("select Id from CashAccount order by Code");
+        for (boolean receipt : List.of(true, false)) {
+            String name = receipt ? "CustomerReceipt" : "SupplierPayment";
+            String movement = receipt ? "sale" : "purchase";
+            try (var module = payment(name)) {
+                for (String balance : List.of("25.125", "50.25")) {
+                    draft(module);
+                    if (!receipt) {
+                        module.currentRow().set("CompanyBankAccountId", null);
+                        module.currentRow().set("CashAccountId", cash);
+                    }
+                    module.currentRow().set("ExchangeRate", new BigDecimal("1.2"));
+                    settle(module, movement, "25.125");
+                    var id = module.commit(true);
+                    var code = module.post();
+                    assertTrue(code.startsWith(receipt ? "CREC-" : "SPAY-"));
+                    assertEquals(DataMode.None, module.state());
+                    assertTrue(module.edit(id));
+                    assertTrue(module.isPosted());
+                    assertThrows(IllegalStateException.class, module::post);
+                    checkMovement(code, "PersonId", partner, receipt ? TradeType.Sales : TradeType.Purchases,
+                            receipt ? -1 : 1, receipt ? "-" + balance : balance);
+                    checkMovement(code, receipt ? "CompanyBankAccountId" : "CashAccountId", receipt ? bank : cash,
+                            TradeType.Financial, receipt ? 1 : -1, receipt ? balance : "-" + balance);
+                    checkJournal(code, id, receipt ? "10-2000" : "20-1000", receipt ? "10-3000" : "10-1000");
+                }
+            }
+        }
+        assertEquals(4, store().integerResult("select count(*) from FinanceBalance", -1));
+        assertEquals(8, store().integerResult("select count(*) from FinanceMovement where SourceTable='Payment'", -1));
+        assertEquals(4, store().integerResult("select count(*) from JournalEntry", -1));
+    }
+    /** Two drafts can share an invoice, but the second post must use the remaining amount. */
+    @Test
+    void rechecksOpenAmount() throws SQLException {
+        invoice("sale", 1, 1);
+        try (var first = payment("CustomerReceipt"); var second = payment("CustomerReceipt")) {
+            for (var module : List.of(first, second)) {
+                draft(module);
+                settle(module, "sale", "60");
+                module.commit(true);
+            }
+            first.post();
+            int next = nextReceiptNumber();
+            assertTrue(assertThrows(IllegalStateException.class, second::post).getMessage().contains("open amount"));
+            assertEquals(next, nextReceiptNumber());
+            assertEquals(1, store().integerResult("select count(*) from JournalEntry", -1));
+            second.getTable("PaymentSettlement").rows().getFirst().set("Amount", new BigDecimal("40"));
+            second.commit(true);
+            second.post();
+            var movement = store().selectResults("select * from FinanceMovement where Id='sale'");
+            assertEquals(new BigDecimal("0.0000"), PaymentDataModule.getOpenAmount(store(), movement));
+        }
+    }
+    /** Rechecks document effects, account activity and currency after the draft has been saved. */
+    @Test
+    void rechecksPostingSettings() throws SQLException {
+        try (var module = payment("CustomerReceipt")) {
+            draft(module);
+            module.commit(true);
+            store().execSql("update DocumentType set AccountingDirection=-1 where Code='CUS-REC'");
+            assertTrue(assertThrows(IllegalStateException.class, module::post).getMessage().contains("incompatible"));
+            store().execSql("update DocumentType set AccountingDirection=1 where Code='CUS-REC'");
+            store().execSql("update CompanyBankAccount set IsActive=0");
+            assertTrue(assertThrows(IllegalStateException.class, module::post).getMessage().contains("account"));
+            store().execSql("update CompanyBankAccount set IsActive=1, CurrencyId=(select Id from Currency where Code='USD')");
+            assertTrue(assertThrows(IllegalStateException.class, module::post).getMessage().contains("currency"));
+            assertEquals(0, store().integerResult("select count(*) from FinanceMovement", -1));
+        }
+    }
+    /** A failure on the second journal line rolls back the number, status, movements and balances. */
+    @Test
+    void rollsBackIncompleteJournal() throws SQLException {
+        try (var module = payment("CustomerReceipt")) {
+            draft(module);
+            var id = module.commit(true);
+            var draftCode = module.currentRow().get("Code");
+            int next = nextReceiptNumber();
+            store().execSql("update Account set IsPosting=0 where Code='10-3000'");
+            assertTrue(assertThrows(IllegalStateException.class, module::post).getMessage().contains("10-3000"));
+            assertEquals(next, nextReceiptNumber());
+            for (String table : List.of("FinanceMovement", "FinanceBalance", "JournalEntry", "JournalEntryLine")) {
+                assertEquals(0, store().integerResult("select count(*) from " + table, -1), table);
+            }
+            assertTrue(module.edit(id));
+            assertEquals(draftCode, module.currentRow().get("Code"));
+            assertNull(module.currentRow().get("PostedAt"));
+            store().execSql("update Account set IsPosting=1 where Code='10-3000'");
+            module.post();
+            assertEquals(next + 1, nextReceiptNumber());
+        }
     }
 }
