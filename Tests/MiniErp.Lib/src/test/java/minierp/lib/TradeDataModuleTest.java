@@ -24,8 +24,25 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Exercises shared commercial descriptors without registering unfinished production documents. */
 class TradeDataModuleTest extends RegistryVersion2Fixture {
+    /** Simulates the product selection callback of commercial families before their registration. */
+    abstract static class PricedTrade extends TradeDataModule {
+        /** Calls the shared resolver after the product snapshot has been refreshed. */
+        @Override
+        protected void columnChanged(MemTable tbl, DataTableEvent args) throws SQLException {
+            super.columnChanged(tbl, args);
+            if ("TradeLine".equals(tbl.name()) && !isCommitting() && args.column() != null
+                    && "ProductId".equals(args.column().name())) {
+                var line = args.row();
+                var price = resolveCommercialPrice(line, line.get("UnitOfMeasureId"));
+                if (price != null) {
+                    line.set("UnitPrice", price);
+                }
+            }
+        }
+    }
+
     /** Supplies the sales document type for the shared lifecycle tests. */
-    public static final class TestSalesOrder extends TradeDataModule {
+    public static final class TestSalesOrder extends PricedTrade {
         /** Returns the sales order type. */
         @Override
         protected String draftDocumentTypeId() throws SQLException {
@@ -49,7 +66,7 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
     }
 
     /** Supplies the purchase document type for the shared lifecycle tests. */
-    public static final class TestPurchaseInvoice extends TradeDataModule {
+    public static final class TestPurchaseInvoice extends PricedTrade {
         /** Returns the purchase invoice type. */
         @Override
         protected String draftDocumentTypeId() throws SQLException {
@@ -328,6 +345,203 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
             server.jsonCommit(Json.deserialize(Json.serialize(new JsonDataModule(calculator)), JsonDataModule.class));
             assertEquals("Customer site", server.currentRow().get("BillingCity"));
             assertEquals("20 Iera Odos", server.currentRow().get("ShippingAddressLine1"));
+        }
+    }
+
+    //  ● Commercial units and pricing
+    /** Makes the sample box the default for both families and gives it a tax-inclusive price. */
+    private String prepareBox() throws SQLException {
+        var box = store().selectResults("""
+                select U.UnitId, P.Id from Product P join ProductUnitOfMeasure U on U.ProductId=P.Id
+                where P.Code='000001' and U.Ratio=12
+                """);
+        var params = new SqlParams().add("Unit", box.get("UnitId")).add("Product", box.get("Id"));
+        store().execSql("""
+                update Product set SalesUnitOfMeasureId=:Unit, PurchaseUnitOfMeasureId=:Unit where Id=:Product
+                """, params);
+        store().execSql("update ProductSupplier set LastCost=2 where ProductId=:Id", new SqlParams().add("Id", box.get("Id")));
+        store().execSql("""
+                insert into PriceList (Id, ProductId, PriceListTypeId, UnitOfMeasureId, MinQuantity, UnitPrice, IsActive)
+                select 'case-price', :Product, Id, :Unit, 1, 124, 1 from PriceListType where Code='RETAIL'
+                """, params);
+        return (String) box.get("UnitId");
+    }
+    /** Starts with a saved two-piece line at a manually entered price. */
+    private Object savedLine(TradeDataModule module) throws SQLException {
+        module.insert();
+        var row = module.currentRow();
+        boolean sales = module.tradeType() == TradeType.Sales.value();
+        row.set("PersonId", sales ? customer() : store().stringResult("select Id from Person where Code='SUP-HELIOS'"));
+        if (sales) {
+            row.set("PriceListTypeId", store().stringResult("select Id from PriceListType where Code='RETAIL'"));
+        }
+        var tblLines = module.getTable("TradeLine");
+        var line = tblLines.newRow();
+        line.set("ProductId", store().stringResult("select Id from Product where Code='000003'"));
+        line.set("Quantity", BigDecimal.TWO);
+        tblLines.addRow(line);
+        assertEquals("Piece", line.get("UnitOfMeasureName"));
+        line.set("UnitPrice", new BigDecimal("777"));
+        // Supply required totals until the commercial calculation step is in place.
+        for (String field : List.of("GrossAmount", "NetAmount", "NetUnitPrice", "TotalAmount", "TaxPercent", "TaxAmount")) {
+            line.set(field, BigDecimal.ZERO);
+        }
+        line.set("IsTaxExempt", 0);
+        line.set("IsReverseCharge", 0);
+        return module.commit(true);
+    }
+    /** Changes a saved packet directly without firing any local edit callbacks. */
+    private JsonDataModule changeProduct(TradeDataModule module, String product) {
+        var packet = module.jsonInitialize();
+        var line = packet.tables().stream().filter(tbl -> tbl.name().equals("TradeLine")).findFirst().orElseThrow().rows().getFirst();
+        line.data()[module.getTable("TradeLine").indexOfColumn("ProductId")] = product;
+        line.setState(DataRowState.Modified.value());
+        return Json.deserialize(Json.serialize(packet), JsonDataModule.class);
+    }
+    /** Checks the unit, quantity and price both during editing and after the database round trip. */
+    private void checkProduct(TradeDataModule module, boolean machine, boolean sales) {
+        var line = module.getTable("TradeLine").rows().getFirst();
+        assertEquals(machine ? "Coffee Machine" : "Espresso Beans", line.get("ProductName"));
+        assertEquals(machine ? "Box" : "Kilogram", line.get("UnitOfMeasureName"));
+        amount(line, "UnitRatio", machine ? "12" : "1");
+        amount(line, "PrimaryUnitQuantity", machine ? "24" : "2");
+        amount(line, "UnitPrice", machine ? (sales ? "100" : "24") : (sales ? "16.3717" : "11.2"));
+    }
+    /** CS-0147 covers local edits, calculated packets and direct JSON commits for both families. */
+    @Test
+    void productChanges() throws SQLException {
+        prepareBox();
+        String machine = store().stringResult("select Id from Product where Code='000001'");
+        String beans = store().stringResult("select Id from Product where Code='000002'");
+        for (String name : List.of("SalesOrder", "PurchaseInvoice")) {
+            boolean sales = name.equals("SalesOrder");
+            for (String path : List.of("local", "calculate", "commit")) {
+                try (var module = open(name)) {
+                    var id = savedLine(module);
+                    for (String product : List.of(machine, beans)) {
+                        var line = module.getTable("TradeLine").rows().getFirst();
+                        if (path.equals("local")) {
+                            line.set("ProductId", product);
+                            checkProduct(module, product.equals(machine), sales);
+                            module.commit(true);
+                        } else {
+                            var packet = changeProduct(module, product);
+                            try (var server = open(name); var preview = open(name)) {
+                                if (path.equals("calculate")) {
+                                    packet = preview.jsonCalculate(packet, "TradeLine", "ProductId", line.get("Id").toString());
+                                    checkProduct(preview, product.equals(machine), sales);
+                                }
+                                server.jsonCommit(Json.deserialize(Json.serialize(packet), JsonDataModule.class));
+                            }
+                            assertTrue(module.edit(id));
+                        }
+                        checkProduct(module, product.equals(machine), sales);
+                    }
+                }
+            }
+        }
+    }
+    /** Direct commits preserve a changed price and unit, even when the new product has another default. */
+    @Test
+    void explicitPacketValues() throws SQLException {
+        var box = prepareBox();
+        try (var client = open("PurchaseInvoice"); var server = open("PurchaseInvoice")) {
+            savedLine(client);
+            var tblLines = client.getTable("TradeLine");
+            var line = tblLines.rows().getFirst();
+            line.set("ProductId", store().stringResult("select Id from Product where Code='000002'"));
+            client.commit(true);
+            var packet = changeProduct(client, store().stringResult("select Id from Product where Code='000001'"));
+            var data = packet.tables().stream().filter(tbl -> tbl.name().equals("TradeLine")).findFirst().orElseThrow()
+                    .rows().getFirst().data();
+            var piece = store().stringResult("select PrimaryUnitOfMeasureId from Product where Code='000001'");
+            data[tblLines.indexOfColumn("UnitOfMeasureId")] = piece;
+            data[tblLines.indexOfColumn("UnitPrice")] = new BigDecimal("98.75");
+            server.jsonCommit(packet);
+            var saved = server.getTable("TradeLine").rows().getFirst();
+            assertEquals(piece, saved.get("UnitOfMeasureId"));
+            assertEquals("Piece", saved.get("UnitOfMeasureName"));
+            amount(saved, "UnitPrice", "98.75");
+            amount(saved, "UnitRatio", "1");
+            saved.set("UnitOfMeasureId", box);
+            assertEquals("Box", saved.get("UnitOfMeasureName"));
+            amount(saved, "UnitRatio", "12");
+            amount(saved, "PrimaryUnitQuantity", "24");
+        }
+    }
+    /** Missing prices clear the previous product's price. An inactive default falls back to the primary unit. */
+    @Test
+    void missingPrice() throws SQLException {
+        prepareBox();
+        try (var module = open("SalesOrder")) {
+            savedLine(module);
+            store().execSql("update ProductUnitOfMeasure set IsActive=0 where Ratio=12");
+            store().execSql("update PriceList set IsActive=0");
+            var line = module.getTable("TradeLine").rows().getFirst();
+            line.set("ProductId", store().stringResult("select Id from Product where Code='000001'"));
+            assertEquals("Piece", line.get("UnitOfMeasureName"));
+            amount(line, "UnitPrice", "0");
+            assertThrows(IllegalStateException.class, () -> module.commit(true));
+            line.set("ProductId", null);
+            for (String field : List.of("ProductCode", "ProductName", "TaxProductGroupId", "UnitOfMeasureId", "UnitOfMeasureName")) {
+                assertTrue(line.isNull(field), field);
+            }
+            amount(line, "PrimaryUnitQuantity", "0");
+        }
+    }
+    /** Validates the conversion and line inputs, retaining customized names on save. */
+    @Test
+    void unitValidation() throws SQLException {
+        var box = prepareBox();
+        try (var module = open("PurchaseInvoice")) {
+            savedLine(module);
+            var line = module.getTable("TradeLine").rows().getFirst();
+            line.set("ProductId", store().stringResult("select Id from Product where Code='000002'"));
+            var unit = line.get("UnitOfMeasureId");
+            line.set("UnitOfMeasureId", box);
+            assertThrows(IllegalStateException.class, () -> module.commit(true));
+            line.set("UnitOfMeasureId", unit);
+            line.set("Quantity", BigDecimal.ZERO);
+            assertThrows(IllegalStateException.class, () -> module.commit(true));
+            line.set("Quantity", new BigDecimal("1.23445"));
+            line.set("UnitPrice", BigDecimal.ONE.negate());
+            assertThrows(IllegalStateException.class, () -> module.commit(true));
+            line.set("UnitPrice", BigDecimal.TEN);
+            line.set("ProductName", "Custom label");
+            module.commit(true);
+            line = module.getTable("TradeLine").rows().getFirst();
+            amount(line, "PrimaryUnitQuantity", "1.2345");
+            assertEquals("Custom label", line.get("ProductName"));
+            assertEquals("000002", line.get("ProductCode"));
+        }
+    }
+    /** Transformed lines can restore a missing source snapshot even after the conversion changes. */
+    @Test
+    void sourceSnapshot() throws SQLException {
+        var box = prepareBox();
+        try (var source = open("SalesOrder"); var target = open("SalesOrder")) {
+            savedLine(source);
+            var product = store().stringResult("select Id from Product where Code='000001'");
+            source.getTable("TradeLine").rows().getFirst().set("ProductId", product);
+            source.commit(true);
+            var sourceLine = source.getTable("TradeLine").rows().getFirst();
+            savedLine(target);
+            var line = target.getTable("TradeLine").rows().getFirst();
+            line.set("SourceTradeLineId", sourceLine.get("Id"));
+            line.set("ProductId", product);
+            line.set("UnitOfMeasureId", null);
+            line.set("UnitPrice", new BigDecimal("123"));
+            assertNull(target.resolveCommercialPrice(line, box));
+            store().execSql("update ProductUnitOfMeasure set Ratio=6 where Ratio=12");
+            target.commit(true);
+            line = target.getTable("TradeLine").rows().getFirst();
+            assertEquals(box, line.get("UnitOfMeasureId"));
+            assertEquals("Box", line.get("UnitOfMeasureName"));
+            amount(line, "UnitRatio", "12");
+            amount(line, "PrimaryUnitQuantity", "24");
+            amount(line, "UnitPrice", "123");
+            target.commit(true);
+            amount(target.getTable("TradeLine").rows().getFirst(), "UnitRatio", "12");
         }
     }
 }
