@@ -26,6 +26,11 @@ public class RegistryVersion2 extends RegistryVersion {
     public void registerLookups() {
         RegistryLookups.registerVersion2();
     }
+    /** Registers the locators for version 2. */
+    @Override
+    public void registerLocators() {
+        RegistryLocators.registerVersion2();
+    }
 
     //  ● Version
     /** Returns the descriptor version number. */
