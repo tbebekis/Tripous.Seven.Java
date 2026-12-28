@@ -31,6 +31,13 @@ public class RegistryVersion1 extends RegistryVersion {
     public void registerLocators() {
         RegistryLocators.registerVersion1();
     }
+    /** Registers the initial Mini ERP modules in descriptor order. */
+    @Override
+    public void registerModules() {
+        RegistryReferences.registerAssetReferences();
+        RegistryReferences.registerBusinessReferences();
+        RegistryReferences.registerProductDimension();
+    }
 
     //  ● Version
     /** Returns the descriptor version number. */
