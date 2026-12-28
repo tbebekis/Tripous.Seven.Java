@@ -43,6 +43,7 @@ public class RegistryVersion2 extends RegistryVersion {
     public void registerModules() {
         RegistryPayment.registerPayments();
         RegistryStockTrade.registerStockTrade();
+        RegistryStockCount.registerStockCount();
         RegistryDocumentType.registerDocumentType();
         RegistryAccount.registerAccount();
         RegistryAsset.registerAsset();
