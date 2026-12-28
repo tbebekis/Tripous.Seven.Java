@@ -21,10 +21,12 @@ import javafx.stage.Window;
 import minierp.common.StockTradeOperation;
 import minierp.common.TradeStatus;
 import minierp.lib.DocumentDataModule;
+import minierp.lib.MiniErpForms;
 import minierp.lib.Registry;
 import minierp.lib.SampleData;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -38,21 +40,16 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Exercises posting and cancellation through the registered local Mini ERP forms. */
 class OperationalFormsTest extends FxTest {
-    private static final List<Class<? extends DocumentDataForm>> types = List.of(StockCountForm.class,
-            JournalEntryForm.class, StockTradeForm.class, CustomerReceiptForm.class, SupplierPaymentForm.class,
-            CustomerReceiptCancellationForm.class, SupplierPaymentCancellationForm.class,
-            SalesOrderForm.class, SalesDeliveryNoteForm.class, SalesReturnForm.class, SalesInvoiceForm.class,
-            SalesCreditNoteForm.class, SalesCancellationForm.class, PurchaseOrderForm.class, PurchaseDeliveryNoteForm.class,
-            PurchaseReturnForm.class, PurchaseInvoiceForm.class, PurchaseCreditNoteForm.class, PurchaseCancellationForm.class);
     private final DbConnectionInfo info = new DbConnectionInfo();
     private final String previous = DbConfig.defaultConnectionName();
+    private final List<FormDef> previousForms = List.copyOf(DesktopRegistry.forms());
     private SqlStore store;
     private UserContext context;
     private DocumentDataModule document;
     private DocumentDataForm form;
 
     //  ● Fixture
-    /** Registers only the forms under test against a private sample company. */
+    /** Registers the desktop catalog against a private sample company. */
     @BeforeEach
     void prepare(@TempDir Path directory) throws Exception {
         info.setName("ERP" + UUID.randomUUID().toString().substring(0, 8));
@@ -68,11 +65,7 @@ class OperationalFormsTest extends FxTest {
         DataRegistry.modules().forEach(module -> module.setConnectionName(info.name()));
         store = new SqlStore(info);
         context = new UserContext(user, store.stringResult("select CompanyId from Warehouse where Code='WH-000001'"));
-        for (var type : types) {
-            TypeStore.register(type);
-            String name = type.getSimpleName().replaceFirst("Form$", "");
-            DesktopRegistry.addForm(name, name, type.getName(), "Test");
-        }
+        DesktopFormRegistry.registerForms();
     }
     /** Closes all openings before releasing the work tables and connection. */
     @AfterEach
@@ -91,9 +84,7 @@ class OperationalFormsTest extends FxTest {
         if (document != null) {
             document.close();
         }
-        for (var type : types) {
-            DesktopRegistry.forms().remove(DesktopRegistry.forms().find(type.getSimpleName().replaceFirst("Form$", "")));
-        }
+        DesktopRegistry.forms().removeIf(item -> !previousForms.contains(item));
         DataRegistry.modules().clear();
         DataRegistry.locators().clear();
         DataRegistry.lookups().clear();
@@ -145,6 +136,50 @@ class OperationalFormsTest extends FxTest {
                     .map(Button.class::cast).filter(button -> text.equals(button.getText())).findFirst().orElseThrow().fire();
             return null;
         });
+    }
+
+    //  ● Registry
+    /** Constructs every form and checks its desktop policy against the shared catalog. */
+    @Test
+    void desktopRegistry() throws Exception {
+        var catalog = MiniErpForms.create();
+        var forms = DesktopRegistry.forms();
+        assertEquals(previousForms.size() + 72, forms.size());
+        assertEquals(previousForms, forms.stream().limit(previousForms.size()).toList());
+        assertEquals(catalog.stream().map(MiniErpForms.Entry::name).toList(),
+                forms.stream().skip(previousForms.size()).map(FormDef::name).toList());
+        var specialized = List.of("Product", "StockCount", "StockTrade", "JournalEntry",
+                "CustomerReceipt", "SupplierPayment", "CustomerReceiptCancellation", "SupplierPaymentCancellation",
+                "SalesOrder", "SalesDeliveryNote", "SalesReturn", "SalesInvoice", "SalesCreditNote", "SalesCancellation",
+                "PurchaseOrder", "PurchaseDeliveryNote", "PurchaseReturn", "PurchaseInvoice", "PurchaseCreditNote",
+                "PurchaseCancellation");
+        onFx(() -> {
+            for (var entry : catalog) {
+                String name = entry.name();
+                var formDef = forms.get(name);
+                var module = DataRegistry.modules().get(name);
+                assertEquals(name, formDef.module());
+                assertEquals(entry.group(), formDef.group(), name);
+                assertEquals(entry.isReadOnly(), formDef.isReadOnly(), name);
+                assertFalse(formDef.isTitleKeyEmpty(), name);
+                if (name.startsWith("Sys")) {
+                    assertEquals(module.securityLevel(), formDef.securityLevel(), name);
+                }
+                String expected = switch (name) {
+                    case "SysLang" -> SysLanguagesForm.class.getName();
+                    case "SysAppUsers" -> SysAppUsersForm.class.getName();
+                    default -> specialized.contains(name) ? "minierp.desktop." + name + "Form" : DataForm.class.getName();
+                };
+                assertEquals(expected, formDef.className(), name);
+                assertSame(TypeStore.get(expected), formDef.create().getClass(), name);
+            }
+            return null;
+        });
+        assertEquals("Product Categories", forms.get("Category").titleKey());
+        assertEquals("Product Tax Groups", forms.get("TaxProductGroup").titleKey());
+        assertEquals("Sales Orders", forms.get("SalesOrder").titleKey());
+        assertThrows(IllegalStateException.class, DesktopFormRegistry::registerForms);
+        assertEquals(previousForms.size() + 72, forms.size());
     }
 
     //  ● Policies
