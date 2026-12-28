@@ -1,0 +1,230 @@
+/*
+ * Tripous.Seven
+ * Copyright (c) 2026 Theodoros Bebekis
+ *
+ * SPDX-License-Identifier: MIT
+ * See LICENSE for details.
+ */
+
+package minierp.desktop;
+
+import java.math.BigDecimal;
+import java.nio.file.Path;
+import java.sql.SQLException;
+import java.util.List;
+import java.util.UUID;
+
+import javafx.scene.Scene;
+import javafx.scene.control.Button;
+import javafx.scene.control.ToolBar;
+import javafx.stage.Window;
+import minierp.common.StockTradeOperation;
+import minierp.common.TradeStatus;
+import minierp.lib.DocumentDataModule;
+import minierp.lib.Registry;
+import minierp.lib.SampleData;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import tripous.TypeStore;
+import tripous.UserContext;
+import tripous.data.*;
+import tripous.desktop.fx.*;
+import tripous.tests.fx.FxTest;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Exercises posting and cancellation through the registered local Mini ERP forms. */
+class OperationalFormsTest extends FxTest {
+    private static final List<Class<? extends DocumentDataForm>> types = List.of(StockCountForm.class,
+            JournalEntryForm.class, StockTradeForm.class, CustomerReceiptForm.class, SupplierPaymentForm.class,
+            CustomerReceiptCancellationForm.class, SupplierPaymentCancellationForm.class);
+    private final DbConnectionInfo info = new DbConnectionInfo();
+    private final String previous = DbConfig.defaultConnectionName();
+    private SqlStore store;
+    private UserContext context;
+    private DocumentDataModule document;
+    private DocumentDataForm form;
+
+    //  ● Fixture
+    /** Registers only the forms under test against a private sample company. */
+    @BeforeEach
+    void prepare(@TempDir Path directory) throws Exception {
+        info.setName("ERP" + UUID.randomUUID().toString().substring(0, 8));
+        info.setDbServerType(DbServerType.Sqlite);
+        info.setConnectionString("Database=" + directory.resolve("documents.db"));
+        Db.connections().add(info);
+        DbConfig.setDefaultConnectionName(info.name());
+        SystemSchema.register(info.name()).execute();
+        Registry.registerSchemas(info.name()).execute();
+        var user = new AppUserAccounts(info).createFirstAdministrator("tester", "First User", UUID.randomUUID() + "Aa1!");
+        SampleData.load(info, user.id());
+        Registry.registerDescriptors();
+        DataRegistry.modules().forEach(module -> module.setConnectionName(info.name()));
+        store = new SqlStore(info);
+        context = new UserContext(user, store.stringResult("select CompanyId from Warehouse where Code='WH-000001'"));
+        for (var type : types) {
+            TypeStore.register(type);
+            String name = type.getSimpleName().replaceFirst("Form$", "");
+            DesktopRegistry.addForm(name, name, type.getName(), "Test");
+        }
+    }
+    /** Closes all openings before releasing the work tables and connection. */
+    @AfterEach
+    void release() throws Exception {
+        onFx(() -> {
+            for (var window : List.copyOf(Window.getWindows())) {
+                if (window instanceof MessageBox || window instanceof AppFormDialog) {
+                    window.hide();
+                }
+            }
+            if (form != null && !form.isDisposed()) {
+                form.closeForm();
+            }
+            return null;
+        });
+        if (document != null) {
+            document.close();
+        }
+        for (var type : types) {
+            DesktopRegistry.forms().remove(DesktopRegistry.forms().find(type.getSimpleName().replaceFirst("Form$", "")));
+        }
+        DataRegistry.modules().clear();
+        DataRegistry.locators().clear();
+        DataRegistry.lookups().clear();
+        DataRegistry.codeProviders().clear();
+        DataRegistry.selectViews().clear();
+        DataRegistry.configProperties().clear();
+        DbConfig.setDefaultConnectionName(previous);
+        Db.connections().remove(info.name());
+        DbSchemas.remove(info.name());
+    }
+    /** Builds a real form through the class name in its definition. */
+    private void open(String name, Object id) {
+        var opening = DataFormContext.create(name, document).setStartAction(id == null ? DataFormAction.Insert : DataFormAction.Edit)
+                .setRowId(id);
+        form = (DocumentDataForm) opening.createForm();
+        new Scene(form, 1000, 700);
+        form.setup(opening).toCompletableFuture().join();
+    }
+    /** Saves an incoming stock transaction or a partner payment. */
+    private Object draft(String name) throws SQLException {
+        document = (DocumentDataModule) DataRegistry.modules().get(name).create(context);
+        document.insert();
+        if (name.equals("StockTrade")) {
+            document.currentRow().set("OperationTypeId", StockTradeOperation.Receipt.value());
+            var line = document.getTable("StockTradeLine").addNewRow();
+            line.set("ProductId", store.stringResult("select Id from Product where Code='000001'"));
+            line.set("Quantity", BigDecimal.TWO);
+            line.set("UnitCost", BigDecimal.TEN);
+        } else {
+            document.currentRow().set("PersonId", store.stringResult("select PersonId from Trade"));
+            document.currentRow().set("Amount", new BigDecimal("90"));
+        }
+        return document.commit(true);
+    }
+    /** Locates a toolbar command by its accessible title. */
+    private Button command(DataForm target, String title) {
+        return ((ToolBar) target.getTop()).getItems().stream().filter(Button.class::isInstance)
+                .map(Button.class::cast).filter(button -> title.equals(button.getAccessibleText())).findFirst().orElseThrow();
+    }
+    /** Finds the currently displayed application dialog. */
+    private static <T extends Window> T window(Class<T> type) {
+        return Window.getWindows().stream().filter(type::isInstance).map(type::cast).findFirst().orElse(null);
+    }
+    /** Answers the current question or dismisses the posting notification. */
+    private void answer(String text) throws Exception {
+        awaitFx(() -> window(MessageBox.class) != null, text);
+        onFx(() -> {
+            window(MessageBox.class).getScene().getRoot().lookupAll(".button").stream().filter(Button.class::isInstance)
+                    .map(Button.class::cast).filter(button -> text.equals(button.getText())).findFirst().orElseThrow().fire();
+            return null;
+        });
+    }
+
+    //  ● Policies
+    /** The two simple forms inherit posting but cannot post unsaved inserts. */
+    @ParameterizedTest
+    @CsvSource({"StockCount,Stock Count", "JournalEntry,Journal Entry"})
+    void insert(String name, String title) throws Exception {
+        document = (DocumentDataModule) DataRegistry.modules().get(name).create(context);
+        onFx(() -> {
+            open(name, null);
+            assertEquals(DataFormState.Insert, form.formState());
+            assertTrue(command(form, "Post " + title).isDisabled());
+            assertTrue(form.canExecute(DataFormAction.Save));
+            return null;
+        });
+    }
+    /** Checks the command veto independently of the data module's own settlement restrictions. */
+    private void checkSettlements(DataForm cancellation) {
+        var info = cancellation.itemPage().getDetailInfo("PaymentSettlement");
+        var add = new GridCommand(GridActionType.Add, "Add", "Add", "", "", null);
+        var target = new GridCommandContext(add, info.grid(), info.table());
+        assertFalse(cancellation.canExecuteGridCommand(target));
+        assertFalse(cancellation.itemPage().canExecute(target));
+        var delete = new GridCommand(GridActionType.Delete, "Delete", "Delete", "", "", null);
+        assertTrue(cancellation.canExecuteGridCommand(new GridCommandContext(delete, info.grid(), info.table())));
+    }
+    /** Posts a saved draft, checks read-only availability and opens the correct unsaved reversal. */
+    @ParameterizedTest
+    @CsvSource({"StockTrade,Stock Transaction", "CustomerReceipt,Customer Receipt", "SupplierPayment,Supplier Payment"})
+    void cancellation(String name, String title) throws Exception {
+        Object id = draft(name);
+        String create = "Create " + title + " Cancellation";
+        onFx(() -> {
+            open(name, id);
+            var post = command(form, "Post " + title);
+            var items = ((ToolBar) form.getTop()).getItems();
+            assertSame(command(form, create), items.get(items.indexOf(post) + 1));
+            assertTrue(command(form, create).isDisabled());
+            assertFalse(post.isDisabled());
+            post.fire();
+            return null;
+        });
+        answer("Yes");
+        answer("Close");
+        onFx(() -> {
+            assertEquals(TradeStatus.Posted, document.status());
+            assertTrue(command(form, "Post " + title).isDisabled());
+            form.dataFormContext().setForceReadOnly(true);
+            form.updateUi();
+            assertTrue(command(form, create).isDisabled());
+            form.dataFormContext().setForceReadOnly(false);
+            form.updateUi();
+            assertFalse(command(form, create).isDisabled());
+            command(form, create).fire();
+            return null;
+        });
+        answer("Yes");
+        awaitFx(() -> window(AppFormDialog.class) != null || window(MessageBox.class) != null, create);
+        onFx(() -> {
+            var dialog = window(AppFormDialog.class);
+            assertNotNull(dialog);
+            var cancellation = (DataForm) dialog.context().form();
+            boolean stock = name.equals("StockTrade");
+            assertEquals(stock ? name : name + "Cancellation", cancellation.dataFormContext().registryName());
+            assertEquals(DataFormState.Insert, cancellation.formState());
+            assertEquals(id, cancellation.currentRow().get(stock ? "CancelsStockTradeId" : "CancelledPaymentId"));
+            if (stock) {
+                assertInstanceOf(StockTradeForm.class, cancellation);
+                assertTrue(command(cancellation, create).isDisabled());
+                assertEquals(StockTradeOperation.Issue.value(), cancellation.currentRow().get("OperationTypeId"));
+            } else {
+                assertTrue(command(cancellation, "Post " + title + " Cancellation").isDisabled());
+                checkSettlements(cancellation);
+            }
+            cancellation.setModalResult(ModalResult.Cancel);
+            return null;
+        });
+        awaitFx(() -> !form.isDisposed() && form.canExecute(DataFormAction.Refresh), "Original document refresh");
+        onFx(() -> {
+            assertEquals(id, document.id());
+            assertEquals(TradeStatus.Posted, document.status());
+            assertFalse(command(form, create).isDisabled());
+            return null;
+        });
+    }
+}
