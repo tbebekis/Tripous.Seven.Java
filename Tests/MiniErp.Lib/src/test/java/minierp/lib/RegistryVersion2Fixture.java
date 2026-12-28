@@ -14,16 +14,15 @@ import tripous.data.DataRegistry;
 /** Extends the populated SQLite fixture with version-two descriptors. */
 abstract class RegistryVersion2Fixture extends RegistryVersion1Fixture {
     //  ● Fixture
-    /** Registers both versions before resolving references. */
+    /** Uses the same complete registry as the application hosts. */
     @Override
     void registerDescriptors() {
-        super.registerDescriptors();
-        registerVersion(new RegistryVersion2());
-        AppSettings.registerCommercialSettings();
+        Registry.registerDescriptors();
     }
-    /** Releases the settings registered after the modules. */
+    /** Releases the invoice views and commercial settings. */
     @AfterEach
     void releaseSettings() {
+        DataRegistry.selectViews().clear();
         DataRegistry.configProperties().clear();
     }
 }

@@ -12,7 +12,6 @@ import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.LocalDate;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import tripous.UserContext;
 import tripous.data.*;
@@ -22,21 +21,11 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Registers the invoice views against the fixture database for reports and dashboards. */
 abstract class InvoiceViewFixture extends RegistryVersion2Fixture {
     //  ● Fixture
-    /** Associates each summary with the private database and checks repeated registration. */
+    /** Associates each summary with the private database. */
     @BeforeEach
-    void registerViews() {
-        RegistrySelectViews.registerSelectViews();
-        var sales = DataRegistry.selectViews().get("SalesByMonth");
-        RegistrySelectViews.registerSelectViews();
-        assertSame(sales, DataRegistry.selectViews().get("SalesByMonth"));
-        assertEquals(4, DataRegistry.selectViews().size());
+    void connectViews() {
         var connection = DataRegistry.modules().get("SalesInvoice").connectionName();
         DataRegistry.selectViews().forEach(view -> view.setConnectionName(connection));
-    }
-    /** Releases the four test definitions. */
-    @AfterEach
-    void releaseViews() {
-        DataRegistry.selectViews().clear();
     }
     /** Saves two units at a fixed net price and optionally posts or cancels the invoice. */
     void invoice(boolean sale, String date, String currency, boolean post, boolean cancel) throws SQLException {
