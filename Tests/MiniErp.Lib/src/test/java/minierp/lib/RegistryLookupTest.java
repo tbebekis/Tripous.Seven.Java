@@ -80,7 +80,9 @@ class RegistryLookupTest {
         first.registerLookups();
         assertEquals(46, lookups.size());
         second.registerLookups();
-        assertEquals(61, lookups.size());
+        second.registerLookupSources();
+        assertEquals(62, lookups.size());
+        assertEquals(lookups.indexOf(lookups.get("ModuleName")) + 1, lookups.indexOf(lookups.get("AssetStatus")));
         assertEquals("SysLang", lookups.get(DbConfig.sysLangTableName()).form());
         assertEquals("SysNumberSeries", lookups.get(DbConfig.sysNumberSeriesTableName()).form());
         assertEquals("Account", lookups.get("AccountParent").form());
@@ -116,11 +118,14 @@ class RegistryLookupTest {
         try {
             first.registerLookups();
             second.registerLookups();
+            second.registerLookupSources();
             var lookups = DataRegistry.lookups();
             for (var def : lookups) {
                 def.setConnectionName(info.name());
                 var items = def.create().getList();
-                if (!def.name().equals("JournalEntry")) {
+                if (def.name().equals("ModuleName")) {
+                    assertTrue(items.isEmpty());
+                } else if (!def.name().equals("JournalEntry")) {
                     assertFalse(items.isEmpty(), def.name());
                 }
             }

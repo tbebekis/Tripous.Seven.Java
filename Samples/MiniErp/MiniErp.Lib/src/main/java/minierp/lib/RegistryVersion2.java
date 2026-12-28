@@ -8,6 +8,8 @@
 
 package minierp.lib;
 
+import tripous.TypeStore;
+
 /** Defines version 2 of the Mini ERP descriptor registry. */
 public class RegistryVersion2 extends RegistryVersion {
     //  ● Construction
@@ -26,6 +28,11 @@ public class RegistryVersion2 extends RegistryVersion {
     public void registerLookups() {
         RegistryLookups.registerVersion2();
     }
+    /** Registers the source used by the document module lookup. */
+    @Override
+    public void registerLookupSources() {
+        TypeStore.register(DocumentModuleLookupSource.class);
+    }
     /** Registers the locators for version 2. */
     @Override
     public void registerLocators() {
@@ -34,6 +41,7 @@ public class RegistryVersion2 extends RegistryVersion {
     /** Registers the version-two modules in descriptor order. */
     @Override
     public void registerModules() {
+        RegistryDocumentType.registerDocumentType();
         RegistryAccount.registerAccount();
         RegistryAsset.registerAsset();
         RegistryFinanceInquiries.registerFinanceBalance();

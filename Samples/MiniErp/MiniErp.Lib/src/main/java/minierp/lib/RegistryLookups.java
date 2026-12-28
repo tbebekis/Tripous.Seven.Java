@@ -92,6 +92,7 @@ final class RegistryLookups {
         registerEnumLookup(NormalBalance.class);
         registerTableLookup("DocumentType");
         registerTableLookup(DbConfig.sysNumberSeriesTableName()).setForm("SysNumberSeries");
+        DataRegistry.addLookup("ModuleName").setClassName(DocumentModuleLookupSource.class.getName());
         registerEnumLookup(AssetStatus.class);
         DataRegistry.addLookup("AssetProductSupplier").setDisplayField("DisplayName").setSqlText("""
                 select S.Id, coalesce(S.SupplierCode, Product.Name) as DisplayName
