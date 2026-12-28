@@ -19,7 +19,7 @@ import tripous.samples.SessionSchema;
 /** Adds document workflows, session storage and commercial unit defaults. */
 public class SchemaVersion2 extends SchemaVersionDef {
     // These identifiers belong to SalesOrderDataModule once it is available.
-    private static final String salesOrderTypeId = "44dc0c77-aea4-4559-b1c2-315399dcb4ca";
+    static final String salesOrderTypeId = "44dc0c77-aea4-4559-b1c2-315399dcb4ca";
     private static final String salesOrderDraftSeriesId = "b47ee15c-c4bf-4c62-9db0-00e7474c5f6c";
     private static final String salesOrderFinalSeriesId = "8eec502d-4c8f-463c-b1eb-1b9cbb02edc5";
     private final SqlProvider provider;

@@ -24,6 +24,12 @@ Use `new TaxResolver(store).resolve(args)` for a single trade line. Pass an exis
 
 An active explicit jurisdiction takes precedence over an address match. Rules can match an ancestor of either jurisdiction. The resolver prefers explicit destinations first and then explicit origins. It applies the remaining rules in ascending priority and ID order. A tax-on-tax rule includes all preceding rounded taxes in its base. Amounts and the effective percentage use four decimal places with midpoint ties rounded away from zero.
 
+## Sample data
+
+After installing both schema versions and creating the first administrator, call `SampleData.isPending(connection)` or `SampleData.getPendingVersions(connection)` to check availability. Use `SampleData.load(connection, user.id())` to install the pending versions in a demonstration database.
+
+The two packaged TinyERP resources contain 854 and 120 rows. The installer preserves matching schema identities, advances number series only when needed and creates draft sales order `DRAFT-SO-SAMPLE-001`. The data, tax calculations and `MiniErp.SampleData.Version` marker share one transaction. A failed installation can be retried. Repeating a completed installation leaves the data unchanged.
+
 ## Tests
 
 Run `mvn -pl :minierp-lib -am verify` from the repository root with JDK 25. The tests install and upgrade disposable SQLite databases and inspect the migration SQL for all six providers.
