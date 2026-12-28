@@ -42,6 +42,16 @@ class SampleDataTest {
     }
 
     //  ● Installation
+    /** A missing version table must stop installation without recreating the table or writing sample rows. */
+    @Test
+    void requiresInstalledVersionTable() throws SQLException {
+        String table = DbConfig.sysDbIniTableName();
+        store.execSql("alter table " + table + " rename to SavedVersionTable");
+        assertThrows(SQLException.class, () -> SampleData.load(info, userId));
+        assertFalse(store.tableExists(table));
+        assertEquals(0, count("Product"));
+        assertEquals(0, count("Trade"));
+    }
     /** Checks idempotence, seeded identities, preserved numbering and referential integrity. */
     @Test
     void installsOnce() throws SQLException {

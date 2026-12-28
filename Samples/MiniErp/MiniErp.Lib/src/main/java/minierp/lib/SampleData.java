@@ -251,14 +251,13 @@ public final class SampleData {
         int installed = Math.clamp(new DbIni(connection).readInteger(versionEntry, 0), 0, latestVersion);
         return IntStream.rangeClosed(installed + 1, latestVersion).toArray();
     }
-    /** Installs all pending versions and the draft, using the supplied user for audit fields. */
+    /** Installs pending versions and the audited draft in a single transaction on a prepared database. */
     public static void load(DbConnectionInfo connection, String userId) throws SQLException {
         if (Strings.isBlank(userId)) {
             throw new IllegalArgumentException("A sample data user ID is required.");
         }
-        var ini = new DbIni(connection);
         var store = new SqlStore(connection);
-        store.execSql(transaction -> new SampleData(store, transaction).install(ini, userId));
+        store.execSql(transaction -> load(connection, transaction, userId));
     }
     /** Installs pending sample versions in an existing schema without completing the caller's transaction. */
     public static void load(DbConnectionInfo connection, SqlTransactionContext transaction, String userId) throws SQLException {
