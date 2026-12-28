@@ -65,13 +65,8 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
         }
     }
 
-    /** Supplies the purchase document type for the shared lifecycle tests. */
-    public static class TestPurchaseInvoice extends PricedTrade {
-        /** Returns the purchase invoice type. */
-        @Override
-        protected String draftDocumentTypeId() throws SQLException {
-            return resolveDocumentTypeId("PUR-INV");
-        }
+    /** Supplies the purchase family for the shared lifecycle tests. */
+    public abstract static class TestPurchase extends PricedTrade {
         /** Identifies purchase documents. */
         @Override
         protected int tradeType() {
@@ -89,12 +84,37 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
         }
     }
 
+    /** Exercises the shared posting logic with the purchase invoice type. */
+    public static final class TestPurchaseInvoice extends TestPurchase {
+        /** Returns the purchase invoice identifier. */
+        @Override
+        protected String draftDocumentTypeId() throws SQLException {
+            return resolveDocumentTypeId("PUR-INV");
+        }
+        /** Records the quantities invoiced from a delivery note. */
+        @Override
+        protected void onDocumentPosted(SqlTransactionContext transaction, String code, DataRow documentType) throws SQLException {
+            if (!currentRow().isNull("SourceId")) {
+                updateSourceQuantities(transaction, "PUR-DN", "InvoicedQuantity");
+            }
+            super.onDocumentPosted(transaction, code, documentType);
+        }
+    }
+
     /** Exercises the shared posting logic with the sales invoice type. */
     public static final class TestSalesInvoice extends TestSalesOrder {
         /** Returns the sales invoice identifier. */
         @Override
         protected String draftDocumentTypeId() throws SQLException {
             return resolveDocumentTypeId("SAL-INV");
+        }
+        /** Records the quantities invoiced from a delivery note. */
+        @Override
+        protected void onDocumentPosted(SqlTransactionContext transaction, String code, DataRow documentType) throws SQLException {
+            if (!currentRow().isNull("SourceId")) {
+                updateSourceQuantities(transaction, "SAL-DN", "InvoicedQuantity");
+            }
+            super.onDocumentPosted(transaction, code, documentType);
         }
     }
 
@@ -108,7 +128,7 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
     }
 
     /** Supplies a reversing purchase document for the posting tests. */
-    public static final class TestPurchaseCancellation extends TestPurchaseInvoice {
+    public static final class TestPurchaseCancellation extends TestPurchase {
         /** Returns the cancellation type. */
         @Override
         protected String draftDocumentTypeId() throws SQLException {
@@ -131,13 +151,14 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
         /** Posts inventory after the shared posting effects. */
         @Override
         protected void onDocumentPosted(SqlTransactionContext transaction, String code, DataRow documentType) throws SQLException {
+            completeSourceOrder(transaction, "SAL-ORD");
             super.onDocumentPosted(transaction, code, documentType);
             postStockMovements(transaction, code, documentType);
         }
     }
 
     /** Exercises the purchase stock hook before the production family is registered. */
-    public static final class TestPurchaseDeliveryNote extends TestPurchaseInvoice {
+    public static final class TestPurchaseDeliveryNote extends TestPurchase {
         /** Resolves the installed delivery note type. */
         @Override
         protected String draftDocumentTypeId() throws SQLException {
@@ -151,6 +172,7 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
         /** Posts inventory after the shared posting effects. */
         @Override
         protected void onDocumentPosted(SqlTransactionContext transaction, String code, DataRow documentType) throws SQLException {
+            completeSourceOrder(transaction, "PUR-ORD");
             super.onDocumentPosted(transaction, code, documentType);
             postStockMovements(transaction, code, documentType);
         }
@@ -1136,6 +1158,132 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
             amount(last, "OnHand", "0");
             amount(last, "TotalCostAmount", "0");
             amount(last, "AverageUnitCost", "0");
+        }
+    }
+
+    //  ● Transformations
+    /** Posts an order and reopens it without losing its commercial snapshots. */
+    private Object postedOrder(TradeDataModule order, String quantity) throws SQLException {
+        startDelivery(order, store().stringResult("select Id from Warehouse where Code='WH-000001'"));
+        var line = deliveryLine(order, quantity, "100");
+        line.set("ProductName", "Original product label");
+        line.set("DiscountPercent", BigDecimal.TEN);
+        order.currentRow().set("DiscountPercent", BigDecimal.TEN);
+        order.currentRow().set("ShippingCity", "Original destination");
+        var id = order.commit(true);
+        assertFalse(order.canTransformQuantity("ExecutedQuantity"));
+        assertThrows(IllegalStateException.class, () -> order.createTransformedDocument("SalesDeliveryNote"));
+        order.post();
+        assertTrue(order.edit(id));
+        assertTrue(order.canTransformQuantity("ExecutedQuantity"));
+        return id;
+    }
+    /** Two saved drafts compete for the same quantity and a new draft reloads the actual remainder. */
+    @Test
+    void partialFulfilment() throws SQLException {
+        try (var order = open("SalesOrder")) {
+            var id = postedOrder(order, "5");
+            var original = order.getTable("TradeLine").rows().getFirst();
+            try (var first = order.createTransformedDocument("SalesDeliveryNote");
+                 var stale = order.createTransformedDocument("SalesDeliveryNote")) {
+                assertEquals(DataMode.Insert, first.state());
+                assertEquals(id, first.currentRow().get("SourceId"));
+                assertEquals(order.currentRow().get("Code"), first.currentRow().get("Source__Code"));
+                assertEquals("Original destination", first.currentRow().get("ShippingCity"));
+                var line = first.getTable("TradeLine").rows().getFirst();
+                assertEquals(original.get("Id"), line.get("SourceTradeLineId"));
+                assertEquals("Original product label", line.get("ProductName"));
+                assertEquals(original.get("UnitOfMeasureId"), line.get("UnitOfMeasureId"));
+                amount(line, "Quantity", "5");
+                amount(line, "UnitPrice", "100");
+                amount(first.currentRow(), "NetAmount", "405");
+                line.set("Quantity", BigDecimal.TWO);
+                first.commit(true);
+                stale.commit(true);
+                first.post();
+                assertTrue(assertThrows(IllegalStateException.class, stale::post).getMessage().contains("exceeds"));
+            }
+            try (var last = order.createTransformedDocument("SalesDeliveryNote")) {
+                amount(last.getTable("TradeLine").rows().getFirst(), "Quantity", "3");
+                last.commit(true);
+                last.post();
+            }
+            assertThrows(IllegalStateException.class, () -> order.createTransformedDocument("SalesDeliveryNote"));
+            assertTrue(order.edit(id));
+            assertEquals(TradeStatus.Completed, order.status());
+            amount(order.getTable("TradeLine").rows().getFirst(), "ExecutedQuantity", "5");
+            assertFalse(order.canTransformQuantity("ExecutedQuantity"));
+        }
+    }
+    /** Invoicing exhausts only its own counter and leaves the delivery available for return. */
+    @Test
+    void deliveryToInvoice() throws SQLException {
+        for (String family : List.of("Sales", "Purchase")) {
+            try (var delivery = open(family + "DeliveryNote")) {
+                startDelivery(delivery, store().stringResult("select Id from Warehouse where Code='WH-000001'"));
+                deliveryLine(delivery, "3", "100");
+                var id = delivery.commit(true);
+                delivery.post();
+                assertTrue(delivery.edit(id));
+                try (var invoice = delivery.createTransformedDocument(family + "Invoice", "InvoicedQuantity")) {
+                    assertEquals(delivery.currentRow().get("PersonId"), invoice.currentRow().get("PersonId"));
+                    invoice.commit(true);
+                    invoice.post();
+                }
+                assertThrows(IllegalStateException.class,
+                        () -> delivery.createTransformedDocument(family + "Invoice", "InvoicedQuantity"));
+                assertTrue(delivery.edit(id));
+                assertTrue(delivery.isPosted());
+                assertFalse(delivery.canTransformQuantity("InvoicedQuantity"));
+                assertTrue(delivery.canTransformQuantity("ReturnedQuantity"));
+                var line = delivery.getTable("TradeLine").rows().getFirst();
+                assertEquals(0, TradeDataModule.remainingQuantity(line, "InvoicedQuantity", "ReturnedQuantity").signum());
+            }
+        }
+    }
+    /** A stock failure after completing the order rolls back both the counter and the status. */
+    @Test
+    void transformationRollback() throws SQLException {
+        store().execSql("update Warehouse set AllowNegativeStock=0");
+        try (var order = open("SalesOrder")) {
+            var id = postedOrder(order, "101");
+            try (var delivery = order.createTransformedDocument("SalesDeliveryNote")) {
+                delivery.commit(true);
+                assertTrue(assertThrows(IllegalStateException.class, delivery::post).getMessage().contains("negative"));
+            }
+            assertTrue(order.edit(id));
+            assertTrue(order.isPosted());
+            amount(order.getTable("TradeLine").rows().getFirst(), "ExecutedQuantity", "0");
+        }
+    }
+    /** Rejects a foreign line and checks the combined quantity of split lines before posting. */
+    @Test
+    void splitSourceLine() throws SQLException {
+        try (var order = open("SalesOrder"); var other = open("SalesOrder")) {
+            var id = postedOrder(order, "5");
+            postedOrder(other, "5");
+            try (var delivery = order.createTransformedDocument("SalesDeliveryNote")) {
+                var tblLines = delivery.getTable("TradeLine");
+                var first = tblLines.rows().getFirst();
+                first.set("Quantity", new BigDecimal("3"));
+                var split = deliveryLine(delivery, "3", "100");
+                split.set("SourceTradeLineId", first.get("SourceTradeLineId"));
+                delivery.commit(true);
+                assertTrue(assertThrows(IllegalStateException.class, delivery::post).getMessage().contains("exceeds"));
+                split = tblLines.rows().getLast();
+                split.set("Quantity", BigDecimal.TWO);
+                split.set("SourceTradeLineId", other.getTable("TradeLine").rows().getFirst().get("Id"));
+                delivery.commit(true);
+                assertTrue(assertThrows(IllegalStateException.class, delivery::post).getMessage().contains("match"));
+                assertTrue(order.edit(id));
+                amount(order.getTable("TradeLine").rows().getFirst(), "ExecutedQuantity", "0");
+                tblLines.rows().getLast().set("SourceTradeLineId", order.getTable("TradeLine").rows().getFirst().get("Id"));
+                delivery.commit(true);
+                delivery.post();
+            }
+            assertTrue(order.edit(id));
+            assertEquals(TradeStatus.Completed, order.status());
+            amount(order.getTable("TradeLine").rows().getFirst(), "ExecutedQuantity", "5");
         }
     }
 }

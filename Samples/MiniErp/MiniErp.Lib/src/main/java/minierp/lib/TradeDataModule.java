@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -804,6 +805,54 @@ public abstract class TradeDataModule extends DocumentDataModule {
                 .add("Code", code).add("Remarks", remarks).add("Module", moduleDef().name()).add("SourceId", id()));
     }
 
+    //  ● Transformation snapshots
+    /** Copies only selected fields, leaving the target identity and lifecycle intact. */
+    private static void copyDocumentFields(DataRow source, DataRow target, String... fields) {
+        for (String field : fields) {
+            target.set(field, source.get(field));
+        }
+    }
+    /** Copies the original addresses and classifications after the partner selection callbacks. */
+    private void copySourceHeader(DataRow target) {
+        var source = currentRow();
+        copyDocumentFields(source, target, "PersonId", "BranchId", "WarehouseId", "CurrencyId", "ExchangeRate",
+                "PriceListTypeId", "PaymentMethodId", "PaymentTermId", "ProjectId", "CostCenterId", "ExternalRef", "Remarks");
+        String partner = tradeType() == TradeType.Purchases.value() ? "Supplier" : "Customer";
+        copyDocumentFields(source, target, partner + "__Code", partner + "__Name");
+        for (String prefix : List.of("Billing", "Shipping")) {
+            for (String field : List.of("Name", "AddressLine1", "AddressLine2", "City", "Region", "PostalCode", "CountryId")) {
+                target.set(prefix + field, source.get(prefix + field));
+            }
+        }
+        copyDocumentFields(source, target, "TaxBusinessGroupId", "OriginTaxJurisdictionId", "DestinationTaxJurisdictionId");
+        target.set("SourceId", source.get("Id"));
+        target.set("Source__Code", source.get("Code"));
+    }
+    /** Creates linked lines in display order using only the available quantities. */
+    private void copySourceLines(MemTable tblTarget, String[] usedFields) {
+        var lines = new ArrayList<>(tblLines.rows());
+        lines.sort(Comparator.comparingInt(row -> ((Number) row.get("DisplayOrder")).intValue()));
+        for (var source : lines) {
+            var quantity = remainingQuantity(source, usedFields);
+            if (quantity.signum() <= 0) {
+                continue;
+            }
+            var line = tblTarget.newRow();
+            copyDocumentFields(source, line, "ProductId", "ProductCode", "ProductName", "TaxProductGroupId",
+                    "Description", "UnitOfMeasureId", "UnitOfMeasureName", "UnitRatio", "LineTypeId", "UnitPrice", "DiscountPercent");
+            line.set("SourceTradeLineId", source.get("Id"));
+            line.set("SourceTradeLine__ProductCode", source.get("ProductCode"));
+            line.set("SourceTradeLine__ProductName", source.get("ProductName"));
+            line.set("SourceTradeLine__UnitOfMeasureName", source.get("UnitOfMeasureName"));
+            line.set("WarehouseId", warehouseId(source));
+            line.set("Quantity", quantity);
+            tblTarget.addRow(line);
+        }
+        if (tblTarget.rowCount() == 0) {
+            throw new IllegalStateException("The source document has no remaining quantity to transform.");
+        }
+    }
+
     //  ● Construction
     /** Creates the base of a commercial document module. */
     protected TradeDataModule() {
@@ -820,6 +869,107 @@ public abstract class TradeDataModule extends DocumentDataModule {
     @Override
     protected final String statusFieldName() {
         return "TradeStatusId";
+    }
+
+    //  ● Transformations
+    /** Returns the unused source quantity after all specified counters are deducted. */
+    protected static BigDecimal remainingQuantity(DataRow line, String... usedFields) {
+        var quantity = (BigDecimal) line.get("Quantity");
+        for (String field : usedFields) {
+            quantity = quantity.subtract((BigDecimal) line.get(field));
+        }
+        return quantity;
+    }
+    /** Reports availability in the loaded document without querying the database. */
+    protected final boolean canTransformQuantity(String usedField) {
+        return status() == TradeStatus.Posted && !hasChanges() && !Sys.toBoolean(currentRow().get("IsCancelled"))
+                && tblLines.rows().stream().anyMatch(line -> remainingQuantity(line, usedField).signum() > 0);
+    }
+    /** Reloads the posted source and returns an unsaved draft owned by the caller. */
+    protected final TradeDataModule createTransformedDocument(String targetModuleName, String... sourceQuantityFields)
+            throws SQLException {
+        if (status() != TradeStatus.Posted || hasChanges()) {
+            throw new IllegalStateException("Select a saved, posted source document.");
+        }
+        try (var source = (TradeDataModule) moduleDef().create(userContext())) {
+            if (!source.edit(id()) || source.status() != TradeStatus.Posted || Sys.toBoolean(source.currentRow().get("IsCancelled"))) {
+                throw new IllegalStateException("Only a posted, uncancelled document can be transformed.");
+            }
+            var target = (TradeDataModule) DataRegistry.modules().get(targetModuleName).create(userContext());
+            try {
+                target.insert();
+                source.copySourceHeader(target.currentRow());
+                source.copySourceLines(target.tblLines, sourceQuantityFields.length == 0
+                        ? new String[]{"ExecutedQuantity"} : sourceQuantityFields);
+                target.currentRow().set("DiscountPercent", source.currentRow().get("DiscountPercent"));
+                target.recalculateAmounts(target.currentRow(), "DiscountPercent", false);
+                return target;
+            } catch (SQLException | RuntimeException | Error error) {
+                try {
+                    target.close();
+                } catch (RuntimeException cleanup) {
+                    error.addSuppressed(cleanup);
+                }
+                throw error;
+            }
+        }
+    }
+    /** Locks the source and its lines in key order and checks all splits against the stored quantity. */
+    protected final void updateSourceQuantities(SqlTransactionContext transaction, String sourceDocumentCode,
+                                                String quantityField) throws SQLException {
+        DataTableDef.validateIdentifier(quantityField);
+        var sourceId = currentRow().get("SourceId");
+        var typeId = store().selectResult(transaction, "select Id from DocumentType where Code=:Code", null,
+                new SqlParams().add("Code", sourceDocumentCode));
+        var document = lockRow(transaction, "Trade", sourceId);
+        if (document == null || !Objects.equals(document.get("DocumentTypeId"), typeId)
+                || ((Number) document.get("TradeStatusId")).intValue() != TradeStatus.Posted.value()
+                || Sys.toBoolean(document.get("IsCancelled"))) {
+            throw new IllegalStateException("Only a posted, uncancelled source document can be transformed.");
+        }
+        var groups = new TreeMap<String, List<DataRow>>();
+        for (var line : tblLines.rows()) {
+            String key = (String) line.get("SourceTradeLineId");
+            if (Strings.isBlank(key)) {
+                throw new IllegalStateException("Document lines must match the source lines.");
+            }
+            groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(line);
+        }
+        for (var group : groups.entrySet()) {
+            var source = lockRow(transaction, "TradeLine", group.getKey());
+            if (source == null || !Objects.equals(source.get("TradeId"), sourceId)) {
+                throw new IllegalStateException("Document lines must match the source lines.");
+            }
+            var used = new BigDecimal(source.get(quantityField).toString());
+            for (var line : group.getValue()) {
+                if (!Objects.equals(line.get("ProductId"), source.get("ProductId"))
+                        || (!source.isNull("UnitOfMeasureId") && !Objects.equals(line.get("UnitOfMeasureId"), source.get("UnitOfMeasureId")))) {
+                    throw new IllegalStateException("Document lines must match the source lines.");
+                }
+                used = used.add((BigDecimal) line.get("Quantity"));
+            }
+            if (used.compareTo(new BigDecimal(source.get("Quantity").toString())) > 0) {
+                throw new IllegalStateException("Quantity exceeds the remaining quantity on the source line.");
+            }
+            store().execSql(transaction, "update TradeLine set " + quantityField + "=:Quantity where Id=:Id",
+                    new SqlParams().add("Quantity", used).add("Id", group.getKey()));
+        }
+    }
+    /** Completes the source order only after all of its lines have been fulfilled. */
+    protected final void completeSourceOrder(SqlTransactionContext transaction, String sourceDocumentCode) throws SQLException {
+        if (currentRow().isNull("SourceId")) {
+            return;
+        }
+        updateSourceQuantities(transaction, sourceDocumentCode, "ExecutedQuantity");
+        var params = new SqlParams().add("Id", currentRow().get("SourceId"));
+        var pending = (Number) store().selectResult(transaction,
+                "select count(*) from TradeLine where TradeId=:Id and Quantity>ExecutedQuantity", 0, params);
+        if (pending.intValue() == 0) {
+            store().execSql(transaction, """
+                    update Trade set TradeStatusId=:Status, ModifiedAt=:Now, ModifiedBy=:User where Id=:Id
+                    """, params.add("Status", TradeStatus.Completed.value()).add("Now", LocalDateTime.now(ZoneOffset.UTC))
+                    .add("User", currentUserId()));
+        }
     }
 
     //  ● Stock posting
