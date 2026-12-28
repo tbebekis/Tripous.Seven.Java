@@ -24,16 +24,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Shares a single toolkit across all JavaFX test classes in a test run. */
 @ExtendWith(FxTest.Toolkit.class)
-abstract class FxTest {
+public abstract class FxTest {
     //  ● JavaFX thread
     /** Runs a step on the JavaFX application thread and propagates its result. */
-    static <T> T onFx(Callable<T> action) throws Exception {
+    protected static <T> T onFx(Callable<T> action) throws Exception {
         var task = new FutureTask<>(action);
         Platform.runLater(task);
         return task.get(10, TimeUnit.SECONDS);
     }
     /** Waits for a UI condition on a JavaFX pulse. */
-    static void awaitFx(BooleanSupplier condition, String description) throws Exception {
+    protected static void awaitFx(BooleanSupplier condition, String description) throws Exception {
         var ready = new CountDownLatch(1);
         var timer = onFx(() -> {
             var pulse = new AnimationTimer() {

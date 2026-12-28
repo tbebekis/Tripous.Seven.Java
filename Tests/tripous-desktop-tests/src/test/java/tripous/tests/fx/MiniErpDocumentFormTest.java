@@ -197,8 +197,8 @@ class MiniErpDocumentFormTest extends FxTest {
                 }
             }
         } finally {
-            DesktopRegistry.forms().remove("SalesDeliveryNote");
-            DesktopRegistry.forms().remove("SalesOrder");
+            DesktopRegistry.forms().remove(DesktopRegistry.forms().find("SalesDeliveryNote"));
+            DesktopRegistry.forms().remove(DesktopRegistry.forms().find("SalesOrder"));
             DataRegistry.modules().clear();
             DataRegistry.locators().clear();
             DataRegistry.lookups().clear();
