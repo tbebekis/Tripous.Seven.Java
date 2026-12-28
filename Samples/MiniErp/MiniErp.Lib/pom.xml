@@ -9,6 +9,24 @@
         <relativePath>../../../pom.xml</relativePath>
     </parent>
     <artifactId>minierp-lib</artifactId>
+    <properties>
+        <minierp.settings.source>release</minierp.settings.source>
+    </properties>
+    <profiles>
+        <profile>
+            <id>development</id>
+            <properties>
+                <minierp.settings.source>development</minierp.settings.source>
+                <maven.install.skip>true</maven.install.skip>
+                <maven.deploy.skip>true</maven.deploy.skip>
+            </properties>
+            <build>
+                <directory>${project.basedir}/target/development</directory>
+                <finalName>minierp-lib-development</finalName>
+            </build>
+        </profile>
+    </profiles>
+
     <dependencies>
         <dependency>
             <groupId>tripous</groupId>
@@ -35,6 +53,21 @@
     <build>
         <testSourceDirectory>${project.basedir}/../../../Tests/MiniErp.Lib/src/test/java</testSourceDirectory>
         <plugins>
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>build-helper-maven-plugin</artifactId>
+                <version>3.6.1</version>
+                <executions>
+                    <execution>
+                        <id>settings-source</id>
+                        <phase>generate-sources</phase>
+                        <goals><goal>add-source</goal></goals>
+                        <configuration>
+                            <sources><source>src/${minierp.settings.source}/java</source></sources>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
