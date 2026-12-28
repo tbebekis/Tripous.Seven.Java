@@ -173,6 +173,58 @@ class UiItemDetailsTest extends FxTest {
     }
 
     //  ● Recursive details
+    /** Keeps a tall memo local to its column and gives unused master space to detail tabs. */
+    @Test
+    void fitsMasterToFields() throws Exception {
+        onFx(() -> {
+            var def = new ModuleDef();
+            def.table().setName("Customer");
+            var names = List.of("Code", "Name", "Email", "Phone", "Website", "City", "Active", "Created", "Updated", "Notes");
+            for (var name : names)
+                def.table().addString(name);
+            def.table().fields().get("Notes").setMemo();
+            def.table().addDetail("Contact", "Id", "CustomerId");
+            def.table().addDetail("Activity", "Id", "CustomerId");
+            try (var source = new Source(def); var page = new ItemPage()) {
+                for (var name : names)
+                    source.getTable("Customer").addColumn(new DataColumn<>(name, String.class));
+                var context = page.context();
+                context.bindDataSource(def, source);
+                context.setColumnCount(3);
+                context.setParentControl(page);
+                UiItemPage.createTabbedTopLayout(context);
+                new Scene(page, 450, 1000);
+                page.applyCss();
+                var root = (VBox) page.getCenter();
+                var scroll = (ScrollPane) root.getChildren().getFirst();
+                var lower = (ScrollPane) root.getChildren().getLast();
+                var fields = context.topTableUiInfo().fieldList();
+                var nameRow = fields.get(1).control().getParent();
+                var emailRow = fields.get(2).control().getParent();
+                for (int width : List.of(450, 2400, 450, 2400)) {
+                    page.resize(width, 1000);
+                    page.layout();
+                    double gap = emailRow.getLayoutY() - nameRow.getLayoutY() - nameRow.getLayoutBounds().getHeight();
+                    assertEquals(6, gap, 1);
+                    double height = scroll.getContent().getLayoutBounds().getHeight();
+                    assertEquals(height, scroll.getViewportBounds().getHeight(), 1);
+                    assertEquals(root.getHeight() - scroll.getHeight(), lower.getHeight(), 1);
+                    var lastRow = fields.getLast().control().getParent();
+                    if (width == 2400) {
+                        assertTrue(lastRow.getLayoutX() > emailRow.getLayoutX());
+                        assertTrue(lower.getHeight() > 750);
+                    } else {
+                        assertEquals(emailRow.getLayoutX(), lastRow.getLayoutX());
+                    }
+                }
+                page.resize(450, 320);
+                page.layout();
+                assertTrue(scroll.getContent().getLayoutBounds().getHeight() > scroll.getViewportBounds().getHeight());
+                assertTrue(lower.getHeight() >= 160);
+            }
+            return null;
+        });
+    }
     /** A single branch has a caption and nested splitters, with no tab for a solitary child. */
     @Test
     void buildsSingleBranch() throws Exception {

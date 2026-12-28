@@ -12,6 +12,7 @@ import java.util.NoSuchElementException;
 
 import javafx.beans.binding.Bindings;
 import javafx.geometry.Insets;
+import javafx.geometry.Orientation;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
@@ -70,7 +71,15 @@ public final class UiFactory {
     }
     /** Creates a vertically scrolling, width-tracking item container. */
     public static ScrollPane createScrollViewer() {
-        var scroll = new ScrollPane();
+        var scroll = new ScrollPane() {
+            /** Measure responsive field groups at the available width. */
+            @Override
+            public Orientation getContentBias() {
+                if (isFitToWidth() && getContent() != null && getContent().getContentBias() == Orientation.HORIZONTAL)
+                    return Orientation.HORIZONTAL;
+                return super.getContentBias();
+            }
+        };
         scroll.setFitToWidth(true);
         scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         return scroll;

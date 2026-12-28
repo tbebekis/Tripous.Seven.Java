@@ -16,13 +16,14 @@ import java.util.Map;
 
 import javafx.beans.binding.Bindings;
 import javafx.geometry.Insets;
-import javafx.geometry.VPos;
+import javafx.geometry.Orientation;
 import javafx.scene.Node;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TitledPane;
 import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.GridPane;
+import javafx.scene.layout.Pane;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
@@ -36,6 +37,70 @@ public final class UiItemPage {
     private static final double gap = 16;
     private static final double inset = 6;
 
+    /** Stacks rows independently in each column without reparenting focused editors. */
+    private static final class FieldColumns extends Pane {
+        private final int requested;
+
+        //  ● Layout
+        /** Measures and places the same rows, restarting the vertical offset for each column. */
+        private double arrange(double width, boolean place) {
+            int columns = getFittedColumnCount(width, requested);
+            int run = rowsPerColumn(getChildren().size(), columns);
+            double available = width - snappedLeftInset() - snappedRightInset() - gap * (columns - 1);
+            double columnWidth = Math.max(0, available / columns);
+            double y = 0;
+            double height = 0;
+            int index = 0;
+            for (var row : getChildren()) {
+                y = index % run == 0 ? snappedTopInset() : y + 6;
+                double h = snapSizeY(row.prefHeight(width > 0 ? columnWidth : -1));
+                if (place) {
+                    double x = snappedLeftInset() + (index / run) * (columnWidth + gap);
+                    row.resizeRelocate(snapPositionX(x), y, snapPositionX(x + columnWidth) - snapPositionX(x), h);
+                }
+                y += h;
+                height = Math.max(height, y);
+                index++;
+            }
+            return height + snappedBottomInset();
+        }
+
+        //  ● Construction
+        /** Retains the form's column limit across viewport changes. */
+        FieldColumns(int requested) {
+            this.requested = requested;
+            setMinWidth(0);
+            setPadding(new Insets(12, inset, 6, inset));
+        }
+
+        //  ● Sizing
+        /** The available width determines the number of columns. */
+        @Override
+        public Orientation getContentBias() {
+            return Orientation.HORIZONTAL;
+        }
+        /** Measures the tallest column at the requested width. */
+        @Override
+        protected double computePrefHeight(double width) {
+            return arrange(width < 0 ? getWidth() : width, false);
+        }
+        /** Keeps all rows reachable through the surrounding scroll pane. */
+        @Override
+        protected double computeMinHeight(double width) {
+            return computePrefHeight(width);
+        }
+        /** Keeps the preferred width independent of the current row positions. */
+        @Override
+        protected double computePrefWidth(double height) {
+            return requested * Ui.settings().formColumnWidth() + gap * (requested - 1) + 2 * inset;
+        }
+        /** Places rows in declaration order. */
+        @Override
+        protected void layoutChildren() {
+            arrange(getWidth(), true);
+        }
+    }
+
     //  ● Layout helpers
     /** Calculates the vertical run before the next visual column begins. */
     private static int rowsPerColumn(int count, int columns) {
@@ -47,22 +112,6 @@ public final class UiItemPage {
         column.setMinWidth(0);
         column.setPercentWidth(percent);
         return column;
-    }
-    /** Repositions existing rows in insertion order without removing focused editors from the scene. */
-    private static void arrange(GridPane root, int columns) {
-        if (root.getColumnConstraints().size() == columns) {
-            return;
-        }
-        root.getColumnConstraints().clear();
-        for (int i = 0; i < columns; i++) {
-            root.getColumnConstraints().add(percentage(100.0 / columns));
-        }
-        var rows = root.getChildren();
-        int run = rowsPerColumn(rows.size(), columns);
-        for (int i = 0; i < rows.size(); i++) {
-            GridPane.setColumnIndex(rows.get(i), i / run);
-            GridPane.setRowIndex(rows.get(i), i % run);
-        }
     }
     /** Creates a single field row with separate caption, editor and trailing space. */
     private static GridPane createRow(UiItemContext context, UiTableInfo info, ItemBinder binder, FieldDef field)
@@ -92,8 +141,6 @@ public final class UiItemPage {
             region.setMinWidth(0);
         }
         UiItemInfo.addFieldUiInfo(info, field, editor);
-        GridPane.setValignment(row, VPos.TOP);
-        GridPane.setFillHeight(row, false);
         return row;
     }
     /** Builds master and direct one-to-one groups together so a failed opening can be retried. */
@@ -214,19 +261,12 @@ public final class UiItemPage {
         var groups = new ArrayList<TitledPane>();
         try {
             for (var entry : splitBindableGroups(info.tableDef(), requested).entrySet()) {
-                var root = new GridPane();
-                root.setMinWidth(0);
-                root.setPadding(new Insets(12, inset, 6, inset));
-                root.setHgap(gap);
-                root.setVgap(6);
+                var root = new FieldColumns(requested);
                 for (var column : entry.getValue()) {
                     for (var field : column) {
                         root.getChildren().add(createRow(context, info, binder, field));
                     }
                 }
-                arrange(root, requested);
-                root.widthProperty().addListener((observable, oldWidth, width) ->
-                        arrange(root, getFittedColumnCount(width.doubleValue(), requested)));
                 var group = UiFactory.createExpander(entry.getKey());
                 group.setExpanded(Strings.isSameText(entry.getKey(), FieldDef.defaultGroup));
                 group.setContent(root);

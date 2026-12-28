@@ -206,7 +206,7 @@ class UiItemPageTest extends FxTest {
                 context.setParentControl(panel);
                 context.setColumnCount(3);
                 UiItemPage.createSinglePageLayout(context);
-                var root = (GridPane) ((TitledPane) panel.getChildren().getFirst()).getContent();
+                var root = ((TitledPane) panel.getChildren().getFirst()).getContent();
                 var scene = new Scene(new StackPane(panel), 930, 400);
                 stage.setScene(scene);
                 stage.show();
@@ -220,8 +220,10 @@ class UiItemPageTest extends FxTest {
                     panel.resize(width, 400);
                     panel.layout();
                     int count = width == 930 ? 3 : width == 600 ? 2 : 1;
-                    assertEquals(count, root.getColumnConstraints().size());
-                    assertEquals(count - 1, GridPane.getColumnIndex(row));
+                    assertEquals(count, context.topTableUiInfo().fieldList().stream()
+                            .map(field -> field.control().getParent().getLayoutX()).distinct().count());
+                    assertEquals(context.topTableUiInfo().fieldList().stream()
+                            .mapToDouble(field -> field.control().getParent().getLayoutX()).max().orElseThrow(), row.getLayoutX());
                     assertSame(root, row.getParent());
                     assertSame(edt, scene.getFocusOwner());
                     assertEquals("draft", edt.getText());
