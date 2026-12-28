@@ -8,7 +8,9 @@
 
 package tripous.tests.fx;
 
+import java.math.BigDecimal;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -17,7 +19,10 @@ import java.util.concurrent.TimeUnit;
 
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.DatePicker;
+import javafx.scene.control.TextField;
 import javafx.scene.control.TextInputControl;
+import javafx.stage.Stage;
 import javafx.stage.Window;
 import minierp.common.TradeStatus;
 import minierp.desktop.DocumentDataForm;
@@ -54,17 +59,76 @@ class MiniErpDocumentFormTest extends FxTest {
         void post() {
             btnPost.fire();
         }
+        /** A pointer press must leave partial or invalid input in the active date editor. */
+        void checkPendingDate() {
+            var picker = (DatePicker) itemPage.itemBinder().fieldBindings().stream()
+                    .filter(field -> field.fieldName().equals("TradeDate")).findFirst().orElseThrow().control();
+            var value = currentRow().get("TradeDate");
+            picker.requestFocus();
+            assertSame(picker, getScene().getFocusOwner());
+            for (String text : List.of("12/", "99/99/")) {
+                picker.getEditor().setText(text);
+                EditableGridTest.click(btnPost);
+                assertSame(picker, getScene().getFocusOwner());
+                assertEquals(text, picker.getEditor().getText());
+                assertEquals(value, currentRow().get("TradeDate"));
+                assertFalse(module().hasChanges());
+                assertNull(answer);
+            }
+            // Refreshing commands during typing must not leave Post disabled after Escape.
+            updateUi();
+            picker.cancelEdit();
+            assertFalse(btnPost.isDisabled());
+            EditableGridTest.click(btnPost);
+            assertNotNull(answer);
+            answer.complete(false);
+            answer = null;
+        }
+        /** Permission changes and a reloaded work row both invalidate an earlier confirmation. */
+        void checkConfirmation() throws SQLException {
+            post();
+            dataFormContext().setForceReadOnly(true);
+            answer.complete(true);
+            dataFormContext().setForceReadOnly(false);
+            assertEquals(TradeStatus.Draft, ((SalesOrderDataModule) module()).status());
+            post();
+            assertNotNull(answer);
+            assertFalse(answer.isDone());
+            var original = currentRow();
+            assertTrue(module().edit(module().id()));
+            assertNotSame(original, currentRow());
+            answer.complete(true);
+            assertEquals(TradeStatus.Draft, ((SalesOrderDataModule) module()).status());
+            answer = null;
+        }
         /** A live detail editor must block posting even before it writes to the row. */
         void checkPendingLine() {
             var grid = itemPage.getDetailInfo("TradeLine").grid();
-            var column = grid.getColumns().stream().filter(item -> item.isVisible() && item.isEditable()).findFirst().orElseThrow();
-            grid.edit(0, column);
-            assertNotNull(grid.getEditingCell());
-            assertFalse(module().hasChanges());
+            var column = grid.getColumns().stream().filter(item -> "Quantity".equals(item.getId())).findFirst().orElseThrow();
+            grid.scrollToColumn(column);
+            grid.getSelectionModel().clearAndSelect(0, column);
+            var row = grid.getItems().getFirst();
+            var editor = EditableGridTest.editor(grid, grid.getVisibleLeafIndex(column), TextField.class);
+            editor.setText("invalid");
             post();
             assertNull(answer);
+            EditableGridTest.click(btnPost);
+            assertNull(answer);
             assertNotNull(grid.getEditingCell());
-            grid.edit(-1, null);
+            assertEquals("invalid", editor.getText());
+            assertFalse(module().hasChanges());
+            editor.setText("7");
+            post();
+            assertNull(answer);
+            assertFalse(module().hasChanges());
+            EditableGridTest.click(btnPost);
+            assertNull(answer);
+            assertTrue(module().hasChanges());
+            assertEquals(0, new BigDecimal("7").compareTo((BigDecimal) row.get("Quantity")));
+            var id = module().id();
+            module().cancel();
+            executeEdit(id).toCompletableFuture().join();
+            assertNotEquals(0, new BigDecimal("7").compareTo((BigDecimal) grid.getItems().getFirst().get("Quantity")));
         }
         /** Selects a real line before invoking the product snapshot command. */
         void editName() {
@@ -126,12 +190,19 @@ class MiniErpDocumentFormTest extends FxTest {
             var context = new UserContext(user, store.stringResult("select CompanyId from Warehouse where Code='WH-000001'"));
             try (var order = (SalesOrderDataModule) DataRegistry.modules().get("SalesOrder").create(context)) {
                 var form = onFx(OrderForm::new);
+                var stage = onFx(Stage::new);
                 try {
                     onFx(() -> {
-                        new Scene(form, 1000, 700);
+                        stage.setScene(new Scene(form, 1100, 720));
                         var opening = DataFormContext.create("SalesOrder", order).setStartAction(DataFormAction.Edit).setRowId(id);
                         form.setup(opening).toCompletableFuture().join();
+                        stage.show();
+                        return null;
+                    });
+                    onFx(() -> {
                         form.checkDraft();
+                        form.checkPendingDate();
+                        form.checkConfirmation();
                         form.checkPendingLine();
                         form.editName();
                         return null;
@@ -192,6 +263,7 @@ class MiniErpDocumentFormTest extends FxTest {
                     onFx(() -> {
                         hideMessages();
                         form.closeForm();
+                        stage.hide();
                         return null;
                     });
                 }

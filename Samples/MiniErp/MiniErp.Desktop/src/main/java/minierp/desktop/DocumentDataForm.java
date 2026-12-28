@@ -16,6 +16,8 @@ import java.util.concurrent.CompletionStage;
 
 import javafx.application.Platform;
 import javafx.scene.control.Button;
+import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
 import minierp.common.TradeStatus;
 import minierp.lib.DocumentDataModule;
 import minierp.lib.TradeDataModule;
@@ -40,11 +42,14 @@ public abstract class DocumentDataForm extends AppDataForm {
     //  ● Posting
     /** Supplies the document-specific caption for the Post button. */
     protected abstract String postCommandTitle();
-    /** A draft must be saved and free of pending editor input before posting. */
-    private boolean canPost() {
+    /** Checks the opening and document independently of temporary editor input. */
+    private boolean isEditableDraft() {
         return !isDisposed() && !isClosing() && isEditableForm() && formState() == DataFormState.Edit
-                && module() instanceof DocumentDataModule document && document.status() == TradeStatus.Draft
-                && !hasItemChanges();
+                && module() instanceof DocumentDataModule document && document.status() == TradeStatus.Draft;
+    }
+    /** Check editor input at execution time because cancelling it need not raise a row change. */
+    private boolean canPost() {
+        return isEditableDraft() && !hasItemChanges();
     }
     /** Only new and draft documents accept changes. */
     private boolean isDocumentLocked() {
@@ -158,6 +163,12 @@ public abstract class DocumentDataForm extends AppDataForm {
             return false;
         }
         btnPost = toolBar.addButton("document_mark_as_final.png", postCommandTitle(), this::executePost);
+        // Intercept the press before focus loss can normalize a date or commit a detail cell.
+        btnPost.addEventFilter(MouseEvent.MOUSE_PRESSED, event -> {
+            if (event.getButton() == MouseButton.PRIMARY && hasItemChanges()) {
+                event.consume();
+            }
+        });
         toolBar.placeControlAfter(btnSave, btnPost);
         if (module() instanceof TradeDataModule) {
             btnEditProductName = toolBar.addButton("table_edit.png", "Edit Product Name", this::executeEditProductName);
@@ -170,7 +181,7 @@ public abstract class DocumentDataForm extends AppDataForm {
     protected void enableCommands() {
         super.enableCommands();
         btnSave.setDisable(btnSave.isDisable() || isDocumentLocked());
-        btnPost.setDisable(!canPost());
+        btnPost.setDisable(!isEditableDraft() || hasChanges());
         if (btnEditProductName != null) {
             btnEditProductName.setDisable(!canEditProductName());
         }
