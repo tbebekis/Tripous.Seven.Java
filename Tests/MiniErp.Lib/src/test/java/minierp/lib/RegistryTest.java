@@ -8,6 +8,7 @@
 
 package minierp.lib;
 
+import java.util.HashSet;
 import java.util.List;
 
 import org.junit.jupiter.api.AfterEach;
@@ -85,5 +86,21 @@ class RegistryTest {
         assertSame(box, module.factBoxes().get("Structure"));
         assertEquals("Custom structure", box.titleKey());
         assertEquals(ItemInfoFactBoxProvider.class.getName(), box.providerClassName());
+    }
+    /** Covers every registered module exactly once with the shared form catalog. */
+    @Test
+    void forms() {
+        Registry.registerDescriptors();
+        var forms = MiniErpForms.create();
+        var names = forms.stream().map(MiniErpForms.Entry::name).toList();
+        assertEquals(72, names.size());
+        assertEquals(names.size(), new HashSet<>(names).size());
+        assertEquals(DataRegistry.modules().stream().map(ModuleDef::name).sorted().toList(), names.stream().sorted().toList());
+        assertEquals(List.of("System", "Setup", "Sales", "Finance", "Purchases", "Inventory", "Accounting",
+                "Assets", "People", "Company", "Projects"), forms.stream().map(MiniErpForms.Entry::group).distinct().toList());
+        assertEquals(List.of("SysLog", "StockBalance", "StockMovement", "StockReservation", "FinanceBalance", "FinanceMovement"),
+                forms.stream().filter(MiniErpForms.Entry::isReadOnly).map(MiniErpForms.Entry::name).toList());
+        assertEquals(new MiniErpForms.Entry("SysAppUsers", "System", false), forms.getFirst());
+        assertEquals(new MiniErpForms.Entry("CashAccount", "Finance", false), forms.getLast());
     }
 }
