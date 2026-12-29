@@ -224,7 +224,7 @@ class RemoteStartupTest extends StartupFixture {
     }
     /** Checks session cleanup on rejection, cancellation and late responses. */
     private void verifyCleanup(App app, String password, SessionFilter filter, SqlStore store, String active,
-                               StartupOperations operations) throws Exception {
+                               StartupOperations operations, RemoteConnectionSettings settings) throws Exception {
         var abort = start(app);
         click(window(LoginDialog.class), "Cancel");
         until(() -> !abort.isShowing() ? Boolean.TRUE : null);
@@ -241,10 +241,16 @@ class RemoteStartupTest extends StartupFixture {
         assertEquals(0, store.integerResult(active, -1));
 
         filter.rejectStartup = false;
+        // A replacement server must load the whole workspace before it replaces the saved address.
+        URI address = settings.load();
+        URI previous = address.resolve("previous/");
+        settings.save(previous);
         for (String name : STARTUP) {
             operations.names.clear();
             operations.reject = name;
             var rejected = start(app);
+            click(window(MessageBox.class), "Close");
+            submit(previous.toString(), address.toString());
             login(window(LoginDialog.class), password, true);
             var error = window(MessageBox.class);
             int count = STARTUP.indexOf(name) + 1;
@@ -264,9 +270,11 @@ class RemoteStartupTest extends StartupFixture {
             click(error, "Close");
             until(() -> !rejected.isShowing() ? Boolean.TRUE : null);
             stop(app, rejected);
+            assertEquals(previous, settings.load());
             assertEquals(3 + count, filter.logouts.get());
             assertEquals(0, store.integerResult(active, -1));
         }
+        settings.save(address);
         operations.reject = null;
         operations.names.clear();
         operations.delayResources = true;
@@ -350,7 +358,7 @@ class RemoteStartupTest extends StartupFixture {
             assertEquals(0, store.integerResult(active, -1));
 
             changeServerAndRetry(app, address, password, filter);
-            verifyCleanup(app, password, filter, store, active, operations);
+            verifyCleanup(app, password, filter, store, active, operations, settings);
 
             try (var socket = new ServerSocket(0, 2, InetAddress.ofLiteral("127.0.0.1"))) {
                 socket.setSoTimeout(5000);

@@ -20,7 +20,9 @@ Accept `https://localhost:8543/` for the local development API or enter another 
 
 On the API host, confirm the suggested SQLite database or choose another connection when prompted. Database paths refer to the server. Create the first God account when requested. Subsequent sessions use the login dialog.
 
-After sign-in the client remembers the server in `connection.json`. Use **Change Server** at login or **Application Settings → Web API Address** to select another server for the next sign-in.
+Use **Change Server** at login to try another server. The client updates `connection.json` only after the workspace opens. If sign-in or workspace loading fails, the previous address stays saved.
+
+To set the address for the next launch while signed in, use **Application Settings → Web API Address**. This saves the address immediately and leaves the current session on its original server.
 
 ## Profiles
 
