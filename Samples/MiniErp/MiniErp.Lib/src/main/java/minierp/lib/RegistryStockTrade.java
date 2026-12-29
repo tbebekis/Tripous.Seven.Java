@@ -214,7 +214,8 @@ final class RegistryStockTrade {
         tbl.addDecimal("TotalCostAmount", "Totals", 4, null, readOnly).setDefaultValue("0");
         tbl.addString("Remarks", 512, "Notes", null, EnumSet.of(FieldFlags.Memo));
         for (String alias : List.of("CancelsStockTrade", "CancelledByStockTrade")) {
-            tbl.addString(alias + "Id", 40, "Relations", null, readOnly).setLocator("StockTrade");
+            String relationTitle = alias.equals("CancelsStockTrade") ? "Cancels Document" : "Cancelled By Document";
+            tbl.addString(alias + "Id", 40, "Relations", relationTitle, readOnly).setLocator("StockTrade");
             tbl.addJoin(alias + "Id", "StockTrade", alias, "Id").addString("Code", 40);
         }
         for (String action : List.of("Created", "Modified", "Posted", "Cancelled")) {

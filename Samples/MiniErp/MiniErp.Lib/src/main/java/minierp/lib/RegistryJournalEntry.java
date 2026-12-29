@@ -212,9 +212,9 @@ final class RegistryJournalEntry {
         tblTop.addString("DocumentCode", 40, null, null, EnumSet.of(FieldFlags.ReadOnlyUI))
                 .setNullable(true).setGroup("Document");
         tblTop.addTextBlob("Remarks").setNullable(true).setLargeMemo().setGroup("Notes");
-        tblTop.addString("CancelledDocumentId", 40, null, null, EnumSet.of(FieldFlags.ReadOnlyUI))
+        tblTop.addString("CancelledDocumentId", 40, null, "Cancels Document", EnumSet.of(FieldFlags.ReadOnlyUI))
                 .setNullable(true).setGroup("Relations").setLocator("JournalEntry");
-        tblTop.addString("CancellationDocumentId", 40, null, null, EnumSet.of(FieldFlags.ReadOnlyUI))
+        tblTop.addString("CancellationDocumentId", 40, null, "Cancelled By Document", EnumSet.of(FieldFlags.ReadOnlyUI))
                 .setNullable(true).setGroup("Relations").setLocator("JournalEntry");
         tblTop.addDateTime("CreatedAt", null, null, EnumSet.of(FieldFlags.Required, FieldFlags.ReadOnlyUI))
                 .setNullable(false).setGroup("Audit");

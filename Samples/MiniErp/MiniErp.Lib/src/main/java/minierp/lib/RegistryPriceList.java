@@ -61,8 +61,8 @@ final class RegistryPriceList {
         tblTop.addString("PriceListTypeId", 40, null, null, EnumSet.of(FieldFlags.Required))
                 .setNullable(false).setLookupSource("PriceListType");
         tblTop.addString("DiscountCategoryId", 40).setNullable(true).setLookupSource("DiscountCategory");
-        tblTop.addString("CustomerId", 40).setNullable(true);
-        tblTop.addString("ProductId", 40, null, null, EnumSet.of(FieldFlags.Required)).setNullable(false);
+        tblTop.addString("CustomerId", 40, null, "Customer").setNullable(true);
+        tblTop.addString("ProductId", 40, null, "Product", EnumSet.of(FieldFlags.Required)).setNullable(false);
         tblTop.addString("UnitOfMeasureId", 40, null, null, EnumSet.of(FieldFlags.Required))
                 .setNullable(false).setLookupSource("UnitOfMeasure");
         tblTop.addDecimal("MinQuantity", null, 4, null, EnumSet.of(FieldFlags.Required))

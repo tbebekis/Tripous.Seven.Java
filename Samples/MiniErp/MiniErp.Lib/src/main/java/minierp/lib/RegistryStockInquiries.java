@@ -62,7 +62,7 @@ final class RegistryStockInquiries {
         tblTop.setKeyField("Id");
         tblTop.setUiVisible(false);
         tblTop.addId("Id").setNullable(false);
-        tblTop.addString("ProductId", 40, null, null, EnumSet.of(FieldFlags.Required, FieldFlags.ReadOnlyUI))
+        tblTop.addString("ProductId", 40, null, "Product", EnumSet.of(FieldFlags.Required, FieldFlags.ReadOnlyUI))
                 .setNullable(false);
         tblTop.addString("WarehouseId", 40, null, null, EnumSet.of(FieldFlags.Required, FieldFlags.ReadOnlyUI))
                 .setNullable(false).setLookupSource("Warehouse");
@@ -73,7 +73,7 @@ final class RegistryStockInquiries {
         tblTop.addDecimal("AverageUnitCost", null, 4, null, EnumSet.of(FieldFlags.Required, FieldFlags.ReadOnlyUI))
                 .setNullable(false).setDefaultValue("0");
         tblTop.addDate("LastMovementDate", null, null, EnumSet.of(FieldFlags.ReadOnlyUI)).setNullable(true);
-        tblTop.addString("LastMovementId", 40, null, null, EnumSet.of(FieldFlags.ReadOnlyUI))
+        tblTop.addString("LastMovementId", 40, null, "Last Movement", EnumSet.of(FieldFlags.ReadOnlyUI))
                 .setNullable(true).setLocator("StockMovement");
         addProduct(tblTop);
         var tblLastMovement = tblTop.addJoin("LastMovementId", "StockMovement", "LastMovement", "Id");
@@ -164,7 +164,7 @@ final class RegistryStockInquiries {
         tblTop.addId("Id").setNullable(false);
         tblTop.addInteger("TradeTypeId", null, null, EnumSet.of(FieldFlags.Required, FieldFlags.ReadOnlyUI))
                 .setNullable(false).setDefaultValue("0").setLookupSource(TradeType.class.getSimpleName());
-        tblTop.addString("ProductId", 40, null, null, EnumSet.of(FieldFlags.Required, FieldFlags.ReadOnlyUI))
+        tblTop.addString("ProductId", 40, null, "Product", EnumSet.of(FieldFlags.Required, FieldFlags.ReadOnlyUI))
                 .setNullable(false);
         tblTop.addString("WarehouseId", 40, null, null, EnumSet.of(FieldFlags.Required, FieldFlags.ReadOnlyUI))
                 .setNullable(false).setLookupSource("Warehouse");
@@ -291,7 +291,7 @@ final class RegistryStockInquiries {
         tblTop.setKeyField("Id");
         tblTop.setUiVisible(false);
         tblTop.addId("Id").setNullable(false);
-        tblTop.addString("ProductId", 40, null, null, EnumSet.of(FieldFlags.Required)).setNullable(false);
+        tblTop.addString("ProductId", 40, null, "Product", EnumSet.of(FieldFlags.Required)).setNullable(false);
         tblTop.addString("WarehouseId", 40, null, null, EnumSet.of(FieldFlags.Required))
                 .setNullable(false).setLookupSource("Warehouse");
         tblTop.addDecimal("ReservedQuantity", null, 4, null, EnumSet.of(FieldFlags.Required))

@@ -153,7 +153,8 @@ final class RegistryStockCount {
         tbl.addDate("CountDate", null, null, required);
         tbl.addTextBlob("Remarks", "Notes");
         for (String alias : List.of("CancelledDocument", "CancellationDocument")) {
-            tbl.addString(alias + "Id", 40, "Relations", null, readOnly).setLocator("StockCount");
+            String relationTitle = alias.equals("CancelledDocument") ? "Cancels Document" : "Cancelled By Document";
+            tbl.addString(alias + "Id", 40, "Relations", relationTitle, readOnly).setLocator("StockCount");
             tbl.addJoin(alias + "Id", "StockCount", alias, "Id").addString("Code", 40);
         }
         for (String action : List.of("Created", "Modified")) {

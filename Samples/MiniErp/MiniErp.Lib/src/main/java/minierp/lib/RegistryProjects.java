@@ -66,7 +66,7 @@ final class RegistryProjects {
                 .setNullable(false);
         tblTop.addString("Name", 96, null, null, EnumSet.of(FieldFlags.Required)).setNullable(false);
         tblTop.addString("ParentCostCenterId", 40).setNullable(true).setLookupSource("CostCenter");
-        tblTop.addString("ManagerPersonId", 40).setNullable(true);
+        tblTop.addString("ManagerPersonId", 40, null, "Manager").setNullable(true);
         tblTop.addDate("StartDate").setNullable(true);
         tblTop.addDate("EndDate").setNullable(true);
         tblTop.addBoolean("IsActive", null, null, EnumSet.of(FieldFlags.Required))
@@ -147,13 +147,13 @@ final class RegistryProjects {
         tblTop.addString("Code", 40, null, null, EnumSet.of(FieldFlags.Required, FieldFlags.ReadOnlyEdit, FieldFlags.ReadOnlyUI))
                 .setNullable(false);
         tblTop.addString("Name", 96, null, null, EnumSet.of(FieldFlags.Required)).setNullable(false);
-        tblTop.addString("CustomerId", 40).setNullable(true);
+        tblTop.addString("CustomerId", 40, null, "Customer").setNullable(true);
         tblTop.addInteger("ProjectStatusId", null, null, EnumSet.of(FieldFlags.Required))
                 .setNullable(false).setDefaultValue("0").setLookupSource(ProjectStatus.class.getSimpleName());
         tblTop.addDate("StartDate").setNullable(true);
         tblTop.addDate("EndDate").setNullable(true);
         tblTop.addString("CostCenterId", 40).setNullable(true).setLookupSource("CostCenter");
-        tblTop.addString("ManagerPersonId", 40).setNullable(true);
+        tblTop.addString("ManagerPersonId", 40, null, "Manager").setNullable(true);
         tblTop.addBoolean("IsActive", null, null, EnumSet.of(FieldFlags.Required))
                 .setNullable(false).setDefaultValue("true");
         tblTop.addTextBlob("Remarks").setNullable(true);

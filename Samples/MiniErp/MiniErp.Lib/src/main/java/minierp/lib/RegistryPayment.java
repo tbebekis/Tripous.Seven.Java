@@ -221,7 +221,8 @@ final class RegistryPayment {
         tbl.addString("ExternalRef", 96);
         tbl.addString("Remarks", 512, "Notes", null, EnumSet.of(FieldFlags.Memo));
         for (String alias : List.of("CancelledPayment", "CancellationPayment")) {
-            tbl.addString(alias + "Id", 40, "Relations", null, readOnly).setLocator("Payment");
+            String relationTitle = alias.equals("CancelledPayment") ? "Cancels Document" : "Cancelled By Document";
+            tbl.addString(alias + "Id", 40, "Relations", relationTitle, readOnly).setLocator("Payment");
             tbl.addJoin(alias + "Id", "Payment", alias, "Id").addString("Code", 40);
         }
         for (String action : List.of("Created", "Modified", "Posted", "Cancelled")) {

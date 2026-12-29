@@ -264,6 +264,44 @@ class OperationalFormsTest extends FxTest {
     }
 
     //  ● Registry
+    /** Checks explicit locator titles and the direction of each cancellation link in generated item labels. */
+    @Test
+    void locatorTitles() throws Exception {
+        onFx(() -> {
+            int checked = 0;
+            for (var entry : MiniErpForms.create()) {
+                var tbl = DataRegistry.modules().get(entry.name()).table();
+                for (var field : tbl.getBindableFields()) {
+                    if (!field.isLocator()) {
+                        continue;
+                    }
+                    String path = entry.name() + "." + field.name();
+                    assertFalse(field.isTitleKeyEmpty(), path);
+                    var label = UiFactory.createFieldLabel(field).getText();
+                    assertFalse(label.endsWith(" Id") || label.endsWith(" Id *"), path);
+                    String expected = switch (field.name()) {
+                        case "CustomerId" -> "Customer";
+                        case "ProductId" -> "Product";
+                        case "ManagerPersonId" -> "Manager";
+                        case "ResponsiblePersonId" -> "Responsible Person";
+                        case "LastMovementId" -> "Last Movement";
+                        case "CancelledMovementId" -> "Cancels Movement";
+                        case "CancellationMovementId" -> "Cancelled By Movement";
+                        case "CancelledPaymentId", "CancelledDocumentId", "CancelsStockTradeId" -> "Cancels Document";
+                        case "CancellationPaymentId", "CancellationDocumentId", "CancelledByStockTradeId" -> "Cancelled By Document";
+                        default -> null;
+                    };
+                    if (expected != null) {
+                        assertEquals(expected, field.titleKey(), path);
+                        assertEquals(expected + (field.isRequired() ? " *" : ""), label, path);
+                        checked++;
+                    }
+                }
+            }
+            assertEquals(27, checked);
+            return null;
+        });
+    }
     /** Constructs every form and checks its desktop policy against the shared catalog. */
     @Test
     void desktopRegistry() throws Exception {

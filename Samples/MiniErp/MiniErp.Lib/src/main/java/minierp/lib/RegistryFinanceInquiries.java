@@ -80,7 +80,7 @@ final class RegistryFinanceInquiries {
         tblTop.addDecimal("Balance", null, 4, null, EnumSet.of(FieldFlags.Required, FieldFlags.ReadOnlyUI))
                 .setNullable(false).setDefaultValue("0");
         tblTop.addDate("LastMovementDate", null, null, EnumSet.of(FieldFlags.ReadOnlyUI)).setNullable(true);
-        tblTop.addString("LastMovementId", 40, null, null, EnumSet.of(FieldFlags.ReadOnlyUI))
+        tblTop.addString("LastMovementId", 40, null, "Last Movement", EnumSet.of(FieldFlags.ReadOnlyUI))
                 .setNullable(true).setLocator("FinanceMovement");
         var tblLastMovement = tblTop.addJoin("LastMovementId", "FinanceMovement", "LastMovement", "Id");
         tblLastMovement.addId("Id").setNullable(false);
@@ -215,9 +215,9 @@ final class RegistryFinanceInquiries {
         tblTop.addString("SourceId", 40, null, null,
                 EnumSet.of(FieldFlags.Hidden, FieldFlags.Required, FieldFlags.ReadOnlyUI))
                 .setNullable(false);
-        tblTop.addString("CancelledMovementId", 40, null, null, EnumSet.of(FieldFlags.ReadOnlyUI))
+        tblTop.addString("CancelledMovementId", 40, null, "Cancels Movement", EnumSet.of(FieldFlags.ReadOnlyUI))
                 .setNullable(true).setLocator("FinanceMovement");
-        tblTop.addString("CancellationMovementId", 40, null, null, EnumSet.of(FieldFlags.ReadOnlyUI))
+        tblTop.addString("CancellationMovementId", 40, null, "Cancelled By Movement", EnumSet.of(FieldFlags.ReadOnlyUI))
                 .setNullable(true).setLocator("FinanceMovement");
         tblTop.addString("Remarks", 512, null, null, EnumSet.of(FieldFlags.ReadOnlyUI)).setNullable(true);
         tblTop.addDateTime("CreatedAt", null, null, EnumSet.of(FieldFlags.Required, FieldFlags.ReadOnlyUI))

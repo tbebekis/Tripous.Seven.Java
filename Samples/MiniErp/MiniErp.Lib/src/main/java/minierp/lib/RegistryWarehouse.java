@@ -172,7 +172,7 @@ final class RegistryWarehouse {
         tblTop.addString("CountryId", 40).setNullable(true).setGroup("Address").setLookupSource("Country");
         tblTop.addString("Phone", 32).setNullable(true).setGroup("Address");
         tblTop.addString("Email", 96).setNullable(true).setGroup("Address");
-        tblTop.addString("ResponsiblePersonId", 40).setNullable(true).setGroup("Settings");
+        tblTop.addString("ResponsiblePersonId", 40, null, "Responsible Person").setNullable(true).setGroup("Settings");
         tblTop.addBoolean("IsActive", null, null, EnumSet.of(FieldFlags.Required))
                 .setNullable(false).setDefaultValue("true").setGroup("Settings");
         tblTop.addBoolean("IsVirtual", null, null, EnumSet.of(FieldFlags.Required))
