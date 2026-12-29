@@ -147,17 +147,25 @@ public final class RemoteFormDataModule implements IDataModule, IDetailReference
                 var row = event.row();
                 String field = event.columnChanges().getFirst().column().name();
                 if (moduleName.equalsIgnoreCase("StockCount") && row.state() != DataRowState.Detached) {
-                    if (event.tbl().name().equalsIgnoreCase("StockCountLine") && field.equalsIgnoreCase("ProductId"))
-                        invalidateCountSnapshot(row);
-                    else if (event.tbl() == itemTable && field.equalsIgnoreCase("WarehouseId"))
+                    // A single row edit can include the stock key after other fields.
+                    if (event.tbl() == itemTable && changed(event, "WarehouseId")) {
+                        field = "WarehouseId";
                         for (var line : getTable("StockCountLine").rows())
                             invalidateCountSnapshot(line);
+                    } else if (event.tbl().name().equalsIgnoreCase("StockCountLine") && changed(event, "ProductId")) {
+                        field = "ProductId";
+                        invalidateCountSnapshot(row);
+                    }
                 }
                 changedRow = row;
                 changedField = field;
             }
             default -> { }
         }
+    }
+    /** Finds the stock key in both single-column and compound row edits. */
+    private static boolean changed(DataTableEvent event, String field) {
+        return event.columnChanges().stream().anyMatch(change -> field.equalsIgnoreCase(change.column().name()));
     }
     /** Forces the server to reload balances for a different product or warehouse. */
     private static void invalidateCountSnapshot(DataRow line) {

@@ -11,6 +11,7 @@ package minierp.remapp;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletionStage;
@@ -150,6 +151,17 @@ class RemoteFormDataModuleTest extends ApiTestHost {
         run(delivery::insertAsync);
         assertEquals(0, delivery.getTable("TradeLine").rowCount());
     }
+    /** Compares stock quantities and costs independently of the transport scale. */
+    private static void amount(DataRow row, String name, int expected) {
+        assertEquals(0, BigDecimal.valueOf(expected).compareTo((BigDecimal) row.get(name)), name);
+    }
+    /** Requires a fresh server snapshot without losing the physical count. */
+    private static void cleared(DataRow row, int counted) {
+        assertNull(row.get("UnitOfMeasureId"));
+        for (String field : new String[] {"SystemQuantity", "UnitCost", "DifferenceQuantity", "DifferenceCostAmount"})
+            amount(row, field, 0);
+        amount(row, "CountedQuantity", counted);
+    }
     /** Checks parent inheritance and invalidation on both product and warehouse edits. */
     private void stockCount(WebApiClient api, DesktopSessionRegistry registry) throws Exception {
         var source = source(api, registry, "StockCount");
@@ -168,22 +180,46 @@ class RemoteFormDataModuleTest extends ApiTestHost {
         var tblLines = source.getTable("StockCountLine");
         var added = run(() -> source.addDetailAsync(tblLines));
         assertEquals(parent.get("Id"), added.get("StockCountId"));
+        String otherWarehouse = store.stringResult("select Id from Warehouse where Code='WH-000002'");
+        String beans = store.stringResult("select Id from Product where Code='000002'");
+        String other = store.stringResult("select Id from Product where Code='000003'");
+        assertNotNull(other);
+        var second = run(() -> source.addDetailAsync(tblLines));
         run(() -> {
             added.set("ProductId", product);
+            added.set("CountedQuantity", BigDecimal.valueOf(98));
+            second.set("ProductId", beans);
+            second.set("CountedQuantity", BigDecimal.TWO);
             return source.calculateAsync(() -> true);
         });
-        var row = tblLines.rows().getFirst();
-        assertNotNull(row.get("UnitOfMeasureId"));
+        run(() -> {
+            var first = tblLines.rows().getFirst();
+            var last = tblLines.rows().getLast();
+            amount(first, "SystemQuantity", 100);
+            amount(first, "UnitCost", 175);
+            amount(first, "DifferenceQuantity", -2);
+            amount(first, "DifferenceCostAmount", -350);
+            assertNotNull(last.get("UnitOfMeasureId"));
+            last.fromObject(Map.of("DisplayOrder", 42, "ProductId", other));
+            cleared(last, 2);
+            assertNotNull(first.get("UnitOfMeasureId"));
+            amount(first, "DifferenceCostAmount", -350);
+            return source.calculateAsync(() -> true);
+        });
+        run(() -> {
+            assertEquals("000003", tblLines.rows().getLast().get("ProductCode"));
+            assertNotNull(tblLines.rows().getLast().get("UnitOfMeasureId"));
+            source.itemTable().currentRow().set("WarehouseId", otherWarehouse);
+            cleared(tblLines.rows().getFirst(), 98);
+            cleared(tblLines.rows().getLast(), 2);
+            return source.calculateAsync(() -> true);
+        });
         fx(() -> {
-            for (var edit : new String[] {"ProductId", "WarehouseId"}) {
-                row.set("UnitOfMeasureId", "old");
-                row.set("UnitCost", BigDecimal.TEN);
-                row.set("SystemQuantity", BigDecimal.TWO);
-                (edit.equals("ProductId") ? row : source.itemTable().currentRow()).set(edit, "new");
-                assertNull(row.get("UnitOfMeasureId"));
-                assertEquals(BigDecimal.ZERO, row.get("UnitCost"));
-                assertEquals(BigDecimal.ZERO, row.get("SystemQuantity"));
-            }
+            var first = tblLines.rows().getFirst();
+            amount(first, "SystemQuantity", 10);
+            amount(first, "DifferenceQuantity", 88);
+            assertNotNull(first.get("UnitOfMeasureId"));
+            assertNotNull(tblLines.rows().getLast().get("UnitOfMeasureId"));
             source.cancel();
             return null;
         });

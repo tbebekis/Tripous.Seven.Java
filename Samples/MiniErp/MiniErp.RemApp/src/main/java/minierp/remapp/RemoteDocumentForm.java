@@ -8,7 +8,9 @@
 
 package minierp.remapp;
 
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -18,6 +20,7 @@ import java.util.function.BiFunction;
 import javafx.application.Platform;
 import javafx.scene.control.Button;
 import javafx.scene.control.ContextMenu;
+import javafx.scene.control.DatePicker;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.TextInputControl;
 import minierp.common.TradeStatus;
@@ -68,18 +71,43 @@ public final class RemoteDocumentForm extends RemoteDataForm {
     }
 
     //  ● Calculation
+    /** Retains editor text because invalid input can lose focus without changing a row. */
+    private Map<TextInputControl, String> editorText() {
+        var values = new HashMap<TextInputControl, String>();
+        for (var binder : itemPage.binders()) {
+            for (var field : binder.fieldBindings()) {
+                var control = field.control();
+                if (control instanceof TextInputControl edt && edt.isEditable())
+                    values.put(edt, edt.getText());
+                else if (control instanceof DatePicker picker && picker.isEditable())
+                    values.put(picker.getEditor(), picker.getEditor().getText());
+            }
+        }
+        return values;
+    }
+    /** Rejects a preview while a field or cell is active or contains newer input. */
+    private boolean canApplyCalculation(Map<TextInputControl, String> originalText) {
+        if (!isActiveDraft() || isDisabled() || getScene() == null)
+            return false;
+        var focus = getScene().getFocusOwner();
+        if (focus instanceof TextInputControl || focus instanceof DatePicker)
+            return false;
+        for (var entry : originalText.entrySet())
+            if (!Objects.equals(entry.getKey().getText(), entry.getValue()))
+                return false;
+        return itemPage.context().topTableUiInfo().detailList().stream()
+                .noneMatch(info -> info.grid() != null && info.grid().getEditingCell() != null);
+    }
     /** Applies pending input before requesting totals and keeps newer editor input intact. */
-    private CompletionStage<Void> calculate() {
+    CompletionStage<Void> calculate() {
         if (!canEditDraft() || !itemPage.applyPendingEdits())
             return CompletableFuture.completedStage(null);
         var source = (RemoteFormDataModule) dataFormContext().dataSource();
+        var originalText = editorText();
         calculating = true;
         updateUi();
-        return CompletableFuture.completedStage(null).thenCompose(ignored -> source.calculateAsync(() ->
-                isActiveDraft() && !isDisabled() && getScene() != null
-                && !(getScene().getFocusOwner() instanceof TextInputControl)
-                && itemPage.context().topTableUiInfo().detailList().stream()
-                        .noneMatch(info -> info.grid() != null && info.grid().getEditingCell() != null)))
+        return CompletableFuture.completedStage(null)
+                .thenCompose(ignored -> source.calculateAsync(() -> canApplyCalculation(originalText)))
                 .exceptionallyComposeAsync(this::showError, Platform::runLater)
                 .whenCompleteAsync((ignored, error) -> {
                     calculating = false;

@@ -67,6 +67,7 @@ class RemoteStartupTest extends StartupFixture {
         final List<String> names = new CopyOnWriteArrayList<>();
         volatile String reject;
         volatile boolean delayResources;
+        volatile Runnable beforeCalculation;
         final CompletableFuture<Void> entered = new CompletableFuture<>();
         final CompletableFuture<Void> release = new CompletableFuture<>();
 
@@ -83,6 +84,9 @@ class RemoteStartupTest extends StartupFixture {
             if (body instanceof byte[] bytes && Json.deserialize(new String(bytes, StandardCharsets.UTF_8), Object.class)
                     instanceof Map<?, ?> request && request.get("OperationName") instanceof String name) {
                 names.add(name);
+                var pause = beforeCalculation;
+                if (pause != null && name.equals("Document.Calculate"))
+                    pause.run();
                 if (delayResources && name.equals("App.GetStringResources")) {
                     entered.complete(null);
                     release.orTimeout(10, TimeUnit.SECONDS).join();

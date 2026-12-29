@@ -13,19 +13,23 @@ import java.net.URI;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.SSLContext;
 
 import javafx.application.Platform;
 import javafx.scene.control.Button;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.TabPane;
+import javafx.scene.control.TableCell;
 import javafx.scene.control.TextField;
 import minierp.common.TradeStatus;
 import minierp.desktop.common.MainWindow;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import tripous.SysConfig;
+import tripous.data.DataRow;
 import tripous.desktop.fx.*;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -113,6 +117,140 @@ class RemoteDocumentFormTest extends StartupFixture {
         execute(DataFormAction.Save);
         assertEquals("Test product snapshot", fx(() -> source.getTable("TradeLine").rows().getFirst().get("ProductName")));
     }
+
+    //  ● Delayed calculations
+    /** Performs a user action after the server receives the preview request. */
+    @FunctionalInterface
+    private interface PendingAction {
+        /** Runs on the test thread, leaving the JavaFX thread available. */
+        void run() throws Exception;
+    }
+
+    /** Releases exactly one calculation after the competing action has completed. */
+    private void delayed(PendingAction action) throws Exception {
+        var entered = new CompletableFuture<Void>();
+        var release = new CompletableFuture<Void>();
+        operations.beforeCalculation = () -> {
+            entered.complete(null);
+            release.orTimeout(20, TimeUnit.SECONDS).join();
+        };
+        try {
+            var pending = fx(() -> {
+                button("Recalculate").requestFocus();
+                return form.calculate();
+            });
+            try {
+                entered.get(10, TimeUnit.SECONDS);
+                action.run();
+            } finally {
+                release.complete(null);
+            }
+            pending.toCompletableFuture().get(15, TimeUnit.SECONDS);
+        } finally {
+            operations.beforeCalculation = null;
+        }
+    }
+    /** Preserves direct input even when the editor has not written to the row yet. */
+    private void pendingField(boolean loseFocus) throws Exception {
+        var row = fx(form::currentRow);
+        var edtRate = fx(() -> (TextField) form.itemPage().itemBinder().fieldBindings().stream()
+                .filter(binding -> binding.fieldName().equals("ExchangeRate")).findFirst().orElseThrow().control());
+        String original = fx(edtRate::getText);
+        String draft = loseFocus ? "invalid" : "987";
+        delayed(() -> {
+            fx(() -> {
+                edtRate.requestFocus();
+                return null;
+            });
+            until(() -> edtRate.isFocused() ? Boolean.TRUE : null);
+            fx(() -> {
+                edtRate.setText(draft);
+                if (loseFocus) {
+                    button("Refresh Item").requestFocus();
+                    assertFalse(edtRate.isFocused());
+                    assertEquals(draft, edtRate.getText());
+                }
+                assertFalse(source.hasChanges());
+                return null;
+            });
+        });
+        fx(() -> {
+            assertEquals(draft, edtRate.getText());
+            if (loseFocus) {
+                button("Recalculate").fire();
+                assertFalse(button("Recalculate").isDisabled());
+                assertEquals(draft, edtRate.getText());
+            }
+            assertSame(row, form.currentRow());
+            edtRate.setText(original);
+            return null;
+        });
+    }
+    /** Keeps a live quantity cell and its unposted text intact. */
+    private void pendingQuantity() throws Exception {
+        var grid = fx(() -> form.itemPage().getDetailInfo("TradeLine").grid());
+        var row = fx(() -> grid.getItems().getFirst());
+        delayed(() -> {
+            fx(() -> {
+                var column = grid.getColumns().stream().filter(col -> "Quantity".equals(col.getId())).findFirst().orElseThrow();
+                grid.scrollToColumn(column);
+                grid.getSelectionModel().clearAndSelect(0, column);
+                grid.edit(0, column);
+                return null;
+            });
+            var edt = until(() -> grid.lookupAll(".table-cell").stream()
+                    .filter(node -> node instanceof TableCell<?, ?> cell && cell.isEditing())
+                    .map(node -> (TextField) node.lookup(".text-field")).findFirst().orElse(null));
+            fx(() -> {
+                edt.setText("123");
+                assertFalse(source.hasChanges());
+                return null;
+            });
+        });
+        fx(() -> {
+            assertSame(row, grid.getItems().getFirst());
+            assertNotNull(grid.getEditingCell());
+            assertTrue(grid.lookupAll(".text-field").stream()
+                    .anyMatch(node -> node instanceof TextField edt && "123".equals(edt.getText())));
+            grid.edit(-1, null);
+            return null;
+        });
+    }
+    /** Discards previews after confirmed cancellation, a reload of the same key and tab disposal. */
+    private void stalePreviews(MainWindow main) throws Exception {
+        pendingField(false);
+        pendingQuantity();
+        pendingField(true);
+        var row = fx(form::currentRow);
+        Object original = fx(() -> row.get("ExternalRef"));
+        fx(() -> {
+            row.set("ExternalRef", "Discard this change");
+            return null;
+        });
+        delayed(() -> {
+            var cancel = fx(() -> form.execute(DataFormAction.Cancel));
+            click(window(MessageBox.class), "Yes");
+            cancel.toCompletableFuture().get(10, TimeUnit.SECONDS);
+        });
+        assertSame(row, fx(form::currentRow));
+        assertEquals(original, fx(() -> row.get("ExternalRef")));
+        assertFalse(fx(source::hasChanges));
+        var reloaded = new AtomicReference<DataRow>();
+        delayed(() -> {
+            execute(DataFormAction.Refresh);
+            reloaded.set(fx(form::currentRow));
+        });
+        var refreshed = fx(form::currentRow);
+        assertNotSame(row, refreshed);
+        assertSame(reloaded.get(), refreshed);
+        delayed(() -> assertTrue(fx(form::closeForm)));
+        assertTrue(fx(form::isDisposed));
+        assertSame(refreshed, fx(() -> source.itemTable().currentRow()));
+        open(main, "SalesOrder");
+        execute(DataFormAction.Edit);
+    }
+
+    //  ● Posting
     /** Refuses posting while a detail editor is open even before the row is dirty. */
     private void pendingCell() throws Exception {
         var grid = fx(() -> {
@@ -307,6 +445,7 @@ class RemoteDocumentFormTest extends StartupFixture {
             var main = ready(owner);
             menu(main, "SalesOrder", "Create Delivery Note");
             draft();
+            stalePreviews(main);
             pendingCell();
             post();
             deliveries(main);
