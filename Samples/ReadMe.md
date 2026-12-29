@@ -28,6 +28,19 @@ The first launch prepares sample records and a local administrator. Sign in with
 
 Mini ERP installs missing sample versions before sign-in. If installation was interrupted after account creation, the next launch uses an active God account to resume it. Removing the marker restores the ordinary startup flow and leaves the demo database in place.
 
+### Linux x64 distributions
+
+Set `JAVA_HOME` to a Linux x64 JDK 25 with jlink and jpackage. Run the scripts from the repository root with Maven and Git on the path. Pass a release number in `YY.MM.DD.N` format and optionally a publish root.
+
+```bash
+Scripts/publish-minicrm-desktop.sh 26.12.29.1
+Scripts/publish-minierp-desktop.sh 26.12.29.1
+```
+
+Each script runs a clean Maven release build of the application and its dependencies. Run them sequentially because the applications share Maven targets. The default destination is `../../Tripous.Seven.Java.Publish/<version>/desktop/<app>/linux-x64/` relative to the repository. Existing releases are preserved.
+
+Run `sha256sum -c SHA256SUMS` in the output directory to verify the archive and manifest. Distribute the entire `.tar.gz` file. The adjacent unpacked image is ready for local testing. Launch `MiniCrm.App/bin/MiniCrm.App` or `MiniErp.App/bin/MiniErp.App` on a graphical Linux desktop. Each image includes its own Java runtime, JavaFX and SQLite.
+
 ## Shared libraries
 
 - [Shared](Shared) builds `samples-shared`. Its only direct dependency is `tripous-data`. Each sample registers `SessionSchema.registerSessionTables(version)` once in its application schema for all hosts. Use Mini CRM version 1 and Mini ERP version 2.
