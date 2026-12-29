@@ -200,6 +200,69 @@ class OperationalFormsTest extends FxTest {
         }
     }
 
+    //  ● Source references
+    /** Opens the generated item page while retaining the source keys in the loaded rows. */
+    private void checkSourceFields(String name) throws Exception {
+        try (var module = DataRegistry.modules().get(name).create(context)) {
+            assertTrue(module.edit(store.stringResult("select Id from " + name + " where SourceId is not null")));
+            var row = module.currentRow();
+            assertNotNull(row.get("SourceId"), name);
+            onFx(() -> {
+                try (var page = new ItemPage()) {
+                    page.context().setModule(module);
+                    page.bind();
+                    var fields = page.itemBinder().fieldBindings().stream().map(FieldBinding::fieldName).toList();
+                    assertTrue(fields.containsAll(List.of("SourceModule", "SourceTable")), name);
+                    assertFalse(fields.contains("SourceId"), name);
+                    if (name.equals("StockReservation")) {
+                        assertEquals("line", row.get("SourceLineId"));
+                        assertFalse(fields.contains("SourceLineId"));
+                    } else {
+                        assertTrue(fields.contains("DocumentCode"), name);
+                    }
+                    if (name.equals("JournalEntry")) {
+                        var grid = page.getDetailInfo("JournalEntryLine").grid();
+                        assertEquals(row.get("SourceId"), grid.getItems().getFirst().get("SourceId"));
+                        page.applyIdColumnsVisible(true);
+                        var columns = grid.getVisibleLeafColumns().stream().map(column -> column.getId()).toList();
+                        assertTrue(columns.containsAll(List.of("SourceModule", "SourceTable")));
+                        assertFalse(columns.contains("SourceId"));
+                    }
+                }
+                return null;
+            });
+        }
+    }
+    /** Checks stock, finance and accounting forms against a posted sale and a sample reservation. */
+    @Test
+    void sourceReferences() throws Exception {
+        try (var order = (SalesOrderDataModule) DataRegistry.modules().get("SalesOrder").create(context)) {
+            var id = store.stringResult("select Id from Trade where Code='DRAFT-SO-SAMPLE-001'");
+            assertTrue(order.edit(id));
+            order.post();
+            assertTrue(order.edit(id));
+            try (var delivery = order.createDeliveryNote()) {
+                var deliveryId = delivery.commit(true);
+                delivery.post();
+                assertTrue(delivery.edit(deliveryId));
+                try (var invoice = delivery.createInvoice()) {
+                    invoice.commit(true);
+                    invoice.post();
+                }
+            }
+        }
+        store.execSql("""
+                insert into StockReservation (Id, ProductId, WarehouseId, ReservedQuantity, ExecutedQuantity,
+                    SourceModule, SourceTable, SourceId, SourceLineId, CreatedAt)
+                select 'reservation', ProductId, WarehouseId, 5, 2, 'SalesOrder', 'Trade', 'order', 'line', CreatedAt
+                from StockMovement where DocumentCode='OPENING-STOCK-MAIN' and ProductId in
+                    (select Id from Product where Code='000001')
+                """);
+        for (String name : List.of("StockMovement", "FinanceMovement", "JournalEntry", "StockReservation")) {
+            checkSourceFields(name);
+        }
+    }
+
     //  ● Registry
     /** Constructs every form and checks its desktop policy against the shared catalog. */
     @Test

@@ -99,7 +99,7 @@ final class RegistryJournalEntry {
         tblLines.addString("Remarks", 512).setNullable(true);
         tblLines.addString("SourceModule", 64).setNullable(true);
         tblLines.addString("SourceTable", 64).setNullable(true);
-        tblLines.addString("SourceId", 40).setNullable(true);
+        tblLines.addString("SourceId", 40, null, null, EnumSet.of(FieldFlags.Hidden)).setNullable(true);
     }
     /** Adds a reference to the original or reversing entry. */
     private static void addRelation(TableDef tblTop, String alias) {
@@ -207,7 +207,7 @@ final class RegistryJournalEntry {
                 .setNullable(true).setGroup("Source");
         tblTop.addString("SourceTable", 64, null, null, EnumSet.of(FieldFlags.ReadOnlyUI))
                 .setNullable(true).setGroup("Source");
-        tblTop.addString("SourceId", 40, null, null, EnumSet.of(FieldFlags.ReadOnlyUI))
+        tblTop.addString("SourceId", 40, null, null, EnumSet.of(FieldFlags.Hidden, FieldFlags.ReadOnlyUI))
                 .setNullable(true).setGroup("Source");
         tblTop.addString("DocumentCode", 40, null, null, EnumSet.of(FieldFlags.ReadOnlyUI))
                 .setNullable(true).setGroup("Document");

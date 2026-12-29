@@ -212,7 +212,8 @@ final class RegistryFinanceInquiries {
                 .setNullable(false);
         tblTop.addString("SourceTable", 64, null, null, EnumSet.of(FieldFlags.Required, FieldFlags.ReadOnlyUI))
                 .setNullable(false);
-        tblTop.addString("SourceId", 40, null, null, EnumSet.of(FieldFlags.Required, FieldFlags.ReadOnlyUI))
+        tblTop.addString("SourceId", 40, null, null,
+                EnumSet.of(FieldFlags.Hidden, FieldFlags.Required, FieldFlags.ReadOnlyUI))
                 .setNullable(false);
         tblTop.addString("CancelledMovementId", 40, null, null, EnumSet.of(FieldFlags.ReadOnlyUI))
                 .setNullable(true).setLocator("FinanceMovement");

@@ -189,7 +189,8 @@ final class RegistryStockInquiries {
                 .setNullable(false);
         tblTop.addString("SourceTable", 64, null, null, EnumSet.of(FieldFlags.Required, FieldFlags.ReadOnlyUI))
                 .setNullable(false);
-        tblTop.addString("SourceId", 40, null, null, EnumSet.of(FieldFlags.Required, FieldFlags.ReadOnlyUI))
+        tblTop.addString("SourceId", 40, null, null,
+                EnumSet.of(FieldFlags.Hidden, FieldFlags.Required, FieldFlags.ReadOnlyUI))
                 .setNullable(false);
         tblTop.addString("DocumentTypeId", 40, null, null, EnumSet.of(FieldFlags.Required, FieldFlags.ReadOnlyUI))
                 .setNullable(false).setLookupSource("DocumentType");
@@ -299,8 +300,10 @@ final class RegistryStockInquiries {
                 .setNullable(false).setDefaultValue("0");
         tblTop.addString("SourceModule", 96, null, null, EnumSet.of(FieldFlags.Required)).setNullable(false);
         tblTop.addString("SourceTable", 96, null, null, EnumSet.of(FieldFlags.Required)).setNullable(false);
-        tblTop.addString("SourceId", 40, null, null, EnumSet.of(FieldFlags.Required)).setNullable(false);
-        tblTop.addString("SourceLineId", 40, null, null, EnumSet.of(FieldFlags.Required)).setNullable(false);
+        tblTop.addString("SourceId", 40, null, null, EnumSet.of(FieldFlags.Hidden, FieldFlags.Required))
+                .setNullable(false);
+        tblTop.addString("SourceLineId", 40, null, null, EnumSet.of(FieldFlags.Hidden, FieldFlags.Required))
+                .setNullable(false);
         tblTop.addDateTime("CreatedAt", null, null, EnumSet.of(FieldFlags.Required, FieldFlags.ReadOnlyUI))
                 .setNullable(false);
         addProduct(tblTop);
