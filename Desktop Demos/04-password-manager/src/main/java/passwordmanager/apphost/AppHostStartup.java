@@ -10,6 +10,7 @@ package passwordmanager.apphost;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.sql.SQLException;
 import java.util.EnumSet;
 import java.util.concurrent.CompletableFuture;
@@ -28,6 +29,7 @@ import tripous.data.ConfigScope;
 import tripous.data.Db;
 import tripous.data.DbConfig;
 import tripous.data.DbConnectionInfo;
+import tripous.data.DbConnections;
 import tripous.data.DbServerType;
 import tripous.data.SqlStores;
 import tripous.data.SystemSchema;
@@ -51,8 +53,22 @@ final class AppHostStartup {
             info.setDbServerType(DbServerType.Sqlite);
             String path = Sys.getAppFilePath("password-manager.db3").toString();
             info.setConnectionString(info.getConnectionStringAdapter().createConnectionString(null, path, null, null));
-            Db.connections().add(info);
-            Db.connections().save();
+            var file = Sys.getAppFilePath(DbConfig.connectionsFileName());
+            var temporary = Files.createTempFile(file.getParent(), "connections-", ".tmp");
+            try {
+                var defaults = new DbConnections();
+                defaults.add(info);
+                defaults.save(temporary);
+                // Keep any connections supplied while the default file was being prepared.
+                Db.connections().load(file);
+                if (!Db.connections().list().isEmpty()) {
+                    return null;
+                }
+                Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                Db.connections().add(info);
+            } finally {
+                Files.deleteIfExists(temporary);
+            }
             return "A default SQLite connection has been created.\n\n" + info.connectionString();
         } catch (IOException failure) {
             throw new CompletionException(failure);

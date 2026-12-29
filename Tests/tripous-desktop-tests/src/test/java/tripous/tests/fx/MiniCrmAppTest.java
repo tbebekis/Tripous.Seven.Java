@@ -244,6 +244,8 @@ class MiniCrmAppTest {
             return;
         }
         if (scenario.equals("first")) {
+            awaitFx(() -> action(find(DbConnectionEditDialog.class)) != null, "Pending connection setup");
+            StartupConnections.edit();
             submit(DbConnectionEditDialog.class, null);
             submit(FirstRunDialog.class, "sample-test-1!");
         } else if (scenario.equals("reject")) {
@@ -307,8 +309,9 @@ class MiniCrmAppTest {
     void startup() throws Exception {
         launch("cancel", "");
         assertFalse(Files.exists(folder.resolve(DbConfig.connectionsFileName())));
+        StartupConnections.prepare(folder);
         launch("first", "");
-        assertTrue(Files.exists(folder.resolve(DbConfig.connectionsFileName())));
+        StartupConnections.verify(folder, "mini-crm.db3");
         launch("reject", "missing");
         launch("restart", "");
         if (Boolean.getBoolean("minicrm.development")) {

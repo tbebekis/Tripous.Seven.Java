@@ -45,6 +45,7 @@ import tripous.data.Config;
 import tripous.data.Db;
 import tripous.data.DbConfig;
 import tripous.data.DbConnectionInfo;
+import tripous.data.DbConnections;
 import tripous.data.DbServerType;
 import tripous.data.SqlStores;
 import tripous.data.SysStrResLocalizer;
@@ -155,12 +156,16 @@ final class AppHostStartup {
             return prepare(true);
         });
     }
-    /** Replaces the connection file atomically, retaining the other named connections. */
-    private static void saveConnections() throws IOException {
+    /** Merges the accepted connection into the latest file without changing the running session. */
+    private static void saveConnection(DbConnectionInfo info) throws IOException {
         var file = Sys.getAppFilePath(DbConfig.connectionsFileName());
+        var saved = new DbConnections();
+        saved.load(file);
+        saved.remove(info.name());
+        saved.add(info);
         var temporary = Files.createTempFile(file.getParent(), "connections-", ".tmp");
         try {
-            Db.connections().save(temporary);
+            saved.save(temporary);
             Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally {
             Files.deleteIfExists(temporary);
@@ -179,7 +184,7 @@ final class AppHostStartup {
             Registry.registerSchemas(info.name()).execute();
             accounts = new AppUserAccounts(info);
             if (save) {
-                saveConnections();
+                saveConnection(info);
             }
             AppHost.enableLogging(info.name());
             AppHost.store = SqlStores.createDefaultSqlStore();

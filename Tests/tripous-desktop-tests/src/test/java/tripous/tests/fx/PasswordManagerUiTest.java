@@ -62,7 +62,9 @@ class PasswordManagerUiTest {
     void workspace(@TempDir Path folder) throws Exception {
         launch(folder, "first");
         assertTrue(Files.size(folder.resolve("password-manager.db3")) > 0);
+        String saved = StartupConnections.addReport(folder);
         launch(folder, "restart");
+        assertEquals(saved, Files.readString(folder.resolve("DbConnections.json")));
     }
     /** Cancelling setup must leave a usable uninitialized database. */
     @Test

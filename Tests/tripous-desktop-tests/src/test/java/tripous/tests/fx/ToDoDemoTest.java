@@ -67,7 +67,9 @@ class ToDoDemoTest {
         launch(folder, "first");
         assertTrue(Files.exists(folder.resolve("DbConnections.json")));
         assertTrue(Files.size(folder.resolve("todo.db3")) > 0);
+        String saved = StartupConnections.addReport(folder);
         launch(folder, "restart");
+        assertEquals(saved, Files.readString(folder.resolve("DbConnections.json")));
     }
     /** A configuration error must leave no empty workspace behind. */
     @Test

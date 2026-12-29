@@ -301,6 +301,8 @@ class MiniErpAppTest {
             return;
         }
         if (scenario.equals("cancelAccount")) {
+            awaitFx(() -> action(find(DbConnectionEditDialog.class)) != null, "Pending connection setup");
+            StartupConnections.edit();
             submit(DbConnectionEditDialog.class, null);
             awaitFx(() -> find(FirstRunDialog.class) != null, "First account dialog");
             onFx(() -> {
@@ -379,13 +381,10 @@ class MiniErpAppTest {
     void startup() throws Exception {
         launch("cancel", "");
         assertFalse(Files.exists(folder.resolve(DbConfig.connectionsFileName())));
+        StartupConnections.prepare(folder);
         launch("cancelAccount", "");
         assertTrue(Files.exists(folder.resolve("mini-erp.db3")));
-        var file = folder.resolve(DbConfig.connectionsFileName());
-        assertTrue(Files.exists(file));
-        if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
-            assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(file)));
-        }
+        StartupConnections.verify(folder, "mini-erp.db3");
         launch("first", "");
         launch("reject", "missing");
         launch("restart", "");
