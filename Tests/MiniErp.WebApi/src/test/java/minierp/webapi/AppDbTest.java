@@ -35,6 +35,9 @@ import tripous.data.DbSchemas;
 import tripous.data.DbServerType;
 import tripous.data.Schemas;
 import tripous.data.SqlStore;
+import tripous.logging.LogEntry;
+import tripous.logging.LogListener;
+import tripous.logging.Logger;
 import tripous.samples.web.WebApiSetup;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -220,6 +223,123 @@ class AppDbTest {
         assertFalse(Files.exists(path));
         db.createDatabase(null, null);
         assertFalse(db.getAccounts().hasUsers());
+    }
+
+    //  ● Session maintenance
+    /** Confirms that stored keys restore the ERP session and that user revocation honors the caller's transaction. */
+    @Test
+    void restartAndRevoke() throws Exception {
+        var env = new MockEnvironment();
+        var db = new AppDb(env);
+        db.initialize();
+        var protection = AppHost.dataProtection(db, env);
+        assertThrows(IllegalStateException.class, () -> AppHost.apiSessions(db, protection));
+        assertThrows(IllegalStateException.class, () -> protection.createProtector("MiniErp.Access.v1").protect("test"));
+        db.createDatabase(DbServerType.Sqlite, "Data Source=" + folder.resolve("sessions.db3"));
+        var store = new SqlStore(db.getReadyConnection());
+        assertEquals(0, store.integerResult("select count(*) from DataProtectionKey", -1));
+        var owner = db.createFirstAccount("owner", "First Owner", UUID.randomUUID().toString());
+        var sessions = AppHost.apiSessions(db, protection);
+        var first = sessions.createSession(owner);
+        var other = sessions.createSession(owner);
+        assertEquals(1, store.integerResult("select count(*) from DataProtectionKey", -1));
+        stopHost();
+        var next = new AppDb(env);
+        next.initialize();
+        var restarted = AppHost.apiSessions(next, AppHost.dataProtection(next, env));
+        var rotated = restarted.refresh(first.refreshToken());
+        assertNotNull(rotated);
+        var current = restarted.authenticate(rotated.accessToken()).userContext();
+        assertEquals(owner.id(), current.currentUser().id());
+        var manager = new WebApiUserSessions(next.getReadyConnection());
+        var sql = new SqlStore(next.getReadyConnection());
+        try (var transaction = sql.beginTransactionContext()) {
+            manager.revokeForUser(transaction, owner.id());
+            transaction.rollback();
+        }
+        assertNotNull(restarted.authenticate(other.accessToken()));
+        try (var transaction = sql.beginTransactionContext()) {
+            manager.revokeForUser(transaction, owner.id(), current.sessionId());
+            transaction.commit();
+        }
+        assertNull(restarted.authenticate(other.accessToken()));
+        assertNull(restarted.refresh(other.refreshToken()));
+        assertNotNull(restarted.authenticate(rotated.accessToken()));
+        try (var transaction = sql.beginTransactionContext()) {
+            manager.revokeForUser(transaction, owner.id());
+            transaction.commit();
+        }
+        assertNull(restarted.authenticate(rotated.accessToken()));
+    }
+    /** A transient failure logs a warning and leaves the same provider usable after recovery. */
+    @Test
+    void retryFailedPreload() throws Exception {
+        var env = new MockEnvironment();
+        var db = new AppDb(env);
+        db.initialize();
+        db.createDatabase(DbServerType.Sqlite, "Data Source=" + folder.resolve("retry.db3"));
+        var store = new SqlStore(db.getReadyConnection());
+        store.execSql("""
+                create trigger blockPreload before insert on DataProtectionKey
+                begin select raise(abort, 'temporary failure'); end
+                """);
+        var warnings = new ArrayList<String>();
+        var listener = new LogListener(false) {
+            /** Captures only key preload warnings. */
+            @Override
+            public void processLog(LogEntry entry) {
+                if ("KeyRingPreload".equals(entry.eventId()))
+                    warnings.add(entry.text());
+            }
+        };
+        listener.register();
+        try {
+            var provider = AppHost.dataProtection(db, env);
+            Logger.flush();
+            assertEquals(List.of("Could not preload data protection keys. The first use will retry."), warnings);
+            assertEquals(0, store.integerResult("select count(*) from DataProtectionKey", -1));
+            store.execSql("drop trigger blockPreload");
+            var protector = provider.createProtector("MiniErp.Access.v1");
+            assertEquals("recovered", protector.unprotect(protector.protect("recovered")));
+            assertEquals(1, store.integerResult("select count(*) from DataProtectionKey", -1));
+        } finally {
+            listener.unregister();
+        }
+    }
+    /** A failed second batch preserves the first commit and leaves active sessions untouched. */
+    @Test
+    void sessionCleanup() throws Exception {
+        var db = new AppDb(new MockEnvironment());
+        db.initialize();
+        var worker = new SessionCleanupWorker(db);
+        worker.cleanUp();
+        assertNull(db.getReadyConnection());
+        db.createDatabase(DbServerType.Sqlite, "Data Source=" + folder.resolve("cleanup.db3"));
+        db.createFirstAccount("tester", "Test Account", UUID.randomUUID().toString());
+        var store = new SqlStore(db.getReadyConnection());
+        store.execSql("""
+                with recursive sequence(n) as (select 1 union all select n + 1 from sequence where n < 206)
+                insert into AppUserSession (Id, AppUserId, CreatedAt, ExpiresAt, RevokedAt, RefreshTokenVersion)
+                select printf('session-%%03d', n), U.Id, '2020-01-01 00:00:00',
+                       case when n <= 120 then '2021-01-01 00:00:00' else '2099-01-01 00:00:00' end,
+                       case when n between 121 and 205 then '2022-01-01 00:00:00' end, 1
+                from sequence cross join %s U
+                """.formatted(DbConfig.sysAppUserTableName()));
+        store.execSql("""
+                create trigger failSecondBatch before delete on AppUserSession
+                when old.Id = 'session-101' begin select raise(abort, 'stop cleanup'); end
+                """);
+        worker.cleanUp();
+        String count = "select count(*) from AppUserSession";
+        assertEquals(106, store.integerResult(count, -1));
+        store.execSql("drop trigger failSecondBatch");
+        worker.cleanUp();
+        assertEquals(1, store.integerResult(count, -1));
+        assertEquals("session-206", store.stringResult("select Id from AppUserSession", null));
+        store.execSql("update AppUserSession set RevokedAt = CreatedAt");
+        worker.stop();
+        worker.cleanUp();
+        assertEquals(1, store.integerResult(count, -1));
     }
 
     //  ● Restart and recovery

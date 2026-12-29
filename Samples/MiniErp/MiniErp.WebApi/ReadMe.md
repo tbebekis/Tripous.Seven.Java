@@ -3,8 +3,7 @@
 This JDK 25 Spring Boot application hosts Mini ERP over HTTPS on port 8543.
 The home page reports the installation state. `GET /health/ready` returns
 204 when the server is listening. Ordinary API requests return 503 until
-installation completes. Only the home page and readiness route are available
-at this stage. The interactive setup endpoints and login follow separately.
+installation completes. The home page, readiness route and startup routes remain available during setup.
 
 ## Development
 
@@ -84,3 +83,38 @@ prevent bootstrap and sample installation on subsequent starts.
 `MINIERP_LOAD_SAMPLE_DATA` defaults to false. The IntelliJ Development
 configuration explicitly enables it. Use that configuration only with demo
 databases. Keep installation local over direct loopback HTTPS without a proxy.
+
+## API routes
+
+Send JSON bodies as UTF-8 with `Content-Type: application/json`. Supply access credentials in the `Authorization: Bearer <access-token>` header.
+
+| Method | Path | Request and result |
+|---|---|---|
+| GET | `/api/startup` | Returns the next startup step. Anonymous requests are allowed. An invalid authorization header returns 401. |
+| POST | `/api/startup/database` | Send `ServerType` and `ConnectionString`, or an empty object to confirm a configured connection. Returns 204. |
+| POST | `/api/startup/first-account` | Send `UserName`, `FullName` and `Password`. Returns the initial tokens or 409 if the first account cannot be created. |
+| GET | `/api/login/cultures` | Returns the enabled culture codes in login order. |
+| POST | `/api/login` | Send `UserName`, `Password` and optional `CultureCode`. Returns tokens, 400 for an unsupported culture or 401 for rejected credentials. |
+| POST | `/api/refresh` | Send `RefreshToken` once and replace both tokens. Replay revokes the session. |
+| POST | `/api/logout` | Supply the access token to revoke the session. Returns 204. |
+| POST | `/api/operations` | Supply the access token and a remote request with a GUID `Id`, `OperationName`, `ClientType` and `Params`. Check `IsSuccess` even on HTTP 200. |
+
+Both setup POST routes return 403 for ineligible clients. A token response contains `AccessToken`, `RefreshToken` and `ExpiresIn` in seconds. See [API sessions](../../ReadMe.md#api-sessions).
+
+The operations route uses the authenticated account from the database. When SQL logging is enabled, Admin and God can request statement text by setting `IncludeSqlLog` to the JSON boolean `true` in `Params`. The response can include up to 64,000 characters in `SqlStatements` for that operation.
+
+The host registers the built-in Tripous operations. For example, use
+`DataModule.SelectList` with `ModuleName` set to `SalesOrder`.
+The session cleanup worker runs hourly after its first one-hour delay.
+It deletes revoked and expired sessions in batches of 100 using one UTC
+cutoff per run. It waits for database preparation and stops between batches.
+
+## Data protection
+
+The host registers a persistent provider for `MiniErp.WebApi`. When the database is ready at startup, the host preloads the key ring and creates a Tink key if needed. If preloading fails, the host logs a warning and retries on first use. During initial installation, the first protection operation loads the keys after database setup. Certificate configuration errors still stop startup.
+
+Keys expire 90 days after creation. The first operation in the final two days prepares a successor. Hosts refresh the cached ring on first use after 24 hours or at the next preparation or activation boundary, whichever comes first. The successor becomes primary when its predecessor expires. If the application was idle throughout the preparation period, the next operation after expiry creates and activates a key immediately. Earlier keys remain available to read existing tokens. All hosts using the same database must use the same key protection settings. Upgrade hosts together before the first early rotation. Older versions reject keys created less than 90 days apart.
+
+Before first use, set `MINIERP_KEY_CERTIFICATE_PATH` to an absolute filesystem path to a dedicated PKCS12 file containing one RSA private key (at least 2048 bits) and its certificate. Supply `MINIERP_KEY_CERTIFICATE_PASSWORD` through secret configuration. Use a separate certificate for HTTPS. Back up the key file and its credentials separately from the database.
+
+Without a key certificate, the sample stores **unencrypted keys** in the database. Use certificate protection in production. Changing storage mode or replacing the key pair requires a separate migration. A missing or mismatched certificate cannot unlock existing encrypted keys. Renew the certificate before expiry with the same key pair. The Java XML entries in `DataProtectionKey` are specific to Tink.
