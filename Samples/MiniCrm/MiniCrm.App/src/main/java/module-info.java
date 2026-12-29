@@ -10,6 +10,7 @@
 module minicrm.app {
     requires minicrm.lib;
     requires minicrm.desktop;
+    requires samples.shared;
     requires tripous.data.logging;
     requires javafx.fxml;
     requires org.xerial.sqlitejdbc;

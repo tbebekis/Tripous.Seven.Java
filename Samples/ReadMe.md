@@ -5,6 +5,29 @@ Start with the [Desktop Demos](../Desktop%20Demos/ReadMe.md) for individual Trip
 1. [Mini CRM](MiniCrm/ReadMe.md) covers customers, contacts and activities.
 2. Mini ERP includes [shared business contracts](MiniErp/MiniErp.Common/ReadMe.md) and the [database schema](MiniErp/MiniErp.Lib/ReadMe.md).
 
+## Desktop demo mode
+
+MiniCrm.App and MiniErp.App read `desktop-demo.json` beside the jpackage launcher or, when launched directly from a JAR, beside the application JAR. Use a separate distribution folder for each demo. Only the JSON Boolean `true` enables demo mode.
+
+```json
+{
+  "DesktopDemo": {
+    "Enabled": true
+  }
+}
+```
+
+Each demo uses a private SQLite database in the current user's configuration folder. Saved connections, connection environment overrides and automatic development sign-in are ignored.
+
+| Application | Folder | Database |
+| --- | --- | --- |
+| Mini CRM | `Tripous.MiniCrm.Java.Demo` | `mini-crm.db3` |
+| Mini ERP | `Tripous.MiniErp.Java.Demo` | `mini-erp.db3` |
+
+The first launch prepares sample records and a local administrator. Sign in with `admin` and the initial demo password `tripous`. Change it under **General → Change Password**. Restarting preserves the new password. Use only sample data in these distributions.
+
+Mini ERP installs missing sample versions before sign-in. If installation was interrupted after account creation, the next launch uses an active God account to resume it. Removing the marker restores the ordinary startup flow and leaves the demo database in place.
+
 ## Shared libraries
 
 - [Shared](Shared) builds `samples-shared`. Its only direct dependency is `tripous-data`. Each sample registers `SessionSchema.registerSessionTables(version)` once in its application schema for all hosts. Use Mini CRM version 1 and Mini ERP version 2.

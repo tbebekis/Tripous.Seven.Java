@@ -10,6 +10,7 @@
 module minierp.app {
     requires minierp.lib;
     requires minierp.desktop;
+    requires samples.shared;
     requires tripous.data.logging;
     requires javafx.fxml;
     requires org.xerial.sqlitejdbc;

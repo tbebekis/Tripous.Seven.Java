@@ -40,13 +40,16 @@ import tripous.Sys;
 import tripous.SysConfig;
 import tripous.Texts;
 import tripous.UserContext;
+import tripous.UserLevel;
 import tripous.data.AppUserAccounts;
+import tripous.data.DataTableDef;
 import tripous.data.Config;
 import tripous.data.Db;
 import tripous.data.DbConfig;
 import tripous.data.DbConnectionInfo;
 import tripous.data.DbConnections;
 import tripous.data.DbServerType;
+import tripous.data.SqlParams;
 import tripous.data.SqlStores;
 import tripous.data.SysStrResLocalizer;
 import tripous.data.SystemSchema;
@@ -58,6 +61,7 @@ import tripous.desktop.fx.LoginDialog;
 import tripous.desktop.fx.MessageBox;
 import tripous.desktop.fx.PleaseWaitDialog;
 import tripous.desktop.fx.Ui;
+import tripous.samples.DesktopDemo;
 
 /** Coordinates database preparation and authentication on the startup window. */
 final class AppHostStartup {
@@ -66,6 +70,7 @@ final class AppHostStartup {
             + "|(?:user(?:[ _-]?(?:name|id))?|uid|access[ _-]?token|api[ _-]?key|connection[ _-]?string"
             + "|password|secret|token)[\"']?\\s*[:=]|\\b(?:for user|login failed for)\\s");
     private final StartupMainWindow owner;
+    private boolean desktopDemo;
     private AppUserAccounts accounts;
 
     //  ● Background work
@@ -98,16 +103,28 @@ final class AppHostStartup {
         info.setDbServerType(DbServerType.Sqlite);
         info.setConnectionString(info.getConnectionStringAdapter().createConnectionString(null, path, null, null));
     }
-    /** Loads saved connections and applies the optional process-local SQLite path. */
+    /** Uses only the local SQLite file in demo mode and preserves normal connection selection otherwise. */
     private StartupStep loadConnections() throws IOException, SQLException {
+        desktopDemo = DesktopDemo.isEnabled(AppHost.class);
+        if (desktopDemo) {
+            SysConfig.setAppName("Tripous.MiniErp.Java.Demo");
+        }
         var folder = SysConfig.appFolderPath();
         if (folder.getFileSystem().supportedFileAttributeViews().contains("posix")) {
             Files.createDirectories(folder, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
         } else {
             Files.createDirectories(folder);
         }
-        Db.connections().load();
         String name = DbConfig.defaultConnectionName();
+        if (desktopDemo) {
+            var local = new DbConnectionInfo();
+            local.setName(name);
+            setFile(local, folder.resolve("mini-erp.db3").toString());
+            Db.connections().remove(name);
+            Db.connections().add(local);
+            return StartupStep.PreparingDatabase;
+        }
+        Db.connections().load();
         String path = System.getenv("TRIPOUS_MINI_ERP_JAVA_CONNECTION");
         if (!Strings.isBlank(path)) {
             var info = new DbConnectionInfo();
@@ -183,6 +200,9 @@ final class AppHostStartup {
             SystemSchema.register(info.name()).execute();
             Registry.registerSchemas(info.name()).execute();
             accounts = new AppUserAccounts(info);
+            if (desktopDemo) {
+                prepareDemoData(info);
+            }
             if (save) {
                 saveConnection(info);
             }
@@ -197,8 +217,32 @@ final class AppHostStartup {
             if (step == StartupStep.RequiresFirstRun) {
                 return firstRun();
             }
+            if (desktopDemo) {
+                return signIn(null);
+            }
             return run("Checking sign-in settings.", DevelopmentLogin::signIn).thenCompose(this::signIn);
         });
+    }
+    /** Resumes an interrupted installation using an active God account without resetting its password. */
+    private void prepareDemoData(DbConnectionInfo info) throws SQLException {
+        if (!SampleData.isPending(info)) {
+            return;
+        }
+        String userId;
+        if (!accounts.hasUsers()) {
+            userId = accounts.createFirstAdministrator("admin", "Demo Administrator", "tripous").id();
+        } else {
+            String table = DbConfig.sysAppUserTableName();
+            DataTableDef.validateIdentifier(table);
+            var store = SqlStores.createDefaultSqlStore();
+            userId = store.stringResult("select Id from " + table
+                    + " where UserLevelId = :Level and IsActive <> 0 order by UserName", null,
+                    new SqlParams().add("Level", UserLevel.God.value()));
+            if (Strings.isBlank(userId)) {
+                throw new IllegalStateException("The demo database needs an active administrator to install its sample data.");
+            }
+        }
+        SampleData.load(info, userId);
     }
 
     //  ● Authentication
@@ -230,9 +274,11 @@ final class AppHostStartup {
                 Boolean.parseBoolean(Strings.trim(Config.getValue(AppSettings.OpenDashboardOnStartup, context)))))
                 .thenAccept(settings -> {
                     AppHost.signedIn(context, settings.theme(), settings.dashboard());
-                    var window = AppHost.mainWindow();
-                    var connection = Db.getDefaultConnectionInfo();
-                    Ui.post(() -> offerSampleData(window, connection, user));
+                    if (!desktopDemo) {
+                        var window = AppHost.mainWindow();
+                        var connection = Db.getDefaultConnectionInfo();
+                        Ui.post(() -> offerSampleData(window, connection, user));
+                    }
                 });
     }
     /** Preserves the user name and culture across attempts and clears each password. */

@@ -41,6 +41,11 @@
     <dependencies>
         <dependency>
             <groupId>tripous</groupId>
+            <artifactId>samples-shared</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>tripous</groupId>
             <artifactId>minicrm-lib</artifactId>
             <version>${project.version}</version>
         </dependency>

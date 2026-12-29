@@ -50,6 +50,7 @@ import tripous.desktop.fx.LoginDialog;
 import tripous.desktop.fx.MessageBox;
 import tripous.desktop.fx.PleaseWaitDialog;
 import tripous.desktop.fx.Ui;
+import tripous.samples.DesktopDemo;
 
 /** Coordinates database preparation and authentication on the startup window. */
 final class AppHostStartup {
@@ -58,6 +59,7 @@ final class AppHostStartup {
             + "|(?:user(?:[ _-]?(?:name|id))?|uid|access[ _-]?token|api[ _-]?key|connection[ _-]?string"
             + "|password|secret|token)[\"']?\\s*[:=]|\\b(?:for user|login failed for)\\s");
     private final StartupMainWindow owner;
+    private boolean desktopDemo;
     private final AppDb database = new AppDb();
 
     //  ● Background work
@@ -82,16 +84,28 @@ final class AppHostStartup {
         info.setDbServerType(DbServerType.Sqlite);
         info.setConnectionString(info.getConnectionStringAdapter().createConnectionString(null, path, null, null));
     }
-    /** Loads saved connections and applies the optional process-local SQLite path. */
+    /** Uses only the local SQLite file in demo mode and preserves normal connection selection otherwise. */
     private StartupStep loadConnections() throws IOException, SQLException {
+        desktopDemo = DesktopDemo.isEnabled(AppHost.class);
+        if (desktopDemo) {
+            SysConfig.setAppName("Tripous.MiniCrm.Java.Demo");
+        }
         var folder = SysConfig.appFolderPath();
         if (folder.getFileSystem().supportedFileAttributeViews().contains("posix")) {
             Files.createDirectories(folder, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
         } else {
             Files.createDirectories(folder);
         }
-        Db.connections().load();
         String name = DbConfig.defaultConnectionName();
+        if (desktopDemo) {
+            var local = new DbConnectionInfo();
+            local.setName(name);
+            setFile(local, folder.resolve("mini-crm.db3").toString());
+            Db.connections().remove(name);
+            Db.connections().add(local);
+            return StartupStep.PreparingDatabase;
+        }
+        Db.connections().load();
         String path = System.getenv("TRIPOUS_MINI_CRM_JAVA_CONNECTION");
         if (path != null && !path.isBlank()) {
             var info = new DbConnectionInfo();
@@ -160,6 +174,9 @@ final class AppHostStartup {
         return run("Preparing the database and schemas.", () -> {
             var info = Db.getDefaultConnectionInfo();
             database.initialize(info);
+            if (desktopDemo) {
+                database.createFirstAccount("admin", "Demo Administrator", "tripous");
+            }
             if (save) {
                 saveConnection(info);
             }
@@ -174,6 +191,9 @@ final class AppHostStartup {
             AppHostForms.registerForms();
             if (step == StartupStep.RequiresFirstRun) {
                 return firstRun();
+            }
+            if (desktopDemo) {
+                return signIn(null);
             }
             return run("Checking sign-in settings.", DevelopmentLogin::signIn).thenCompose(this::signIn);
         });
