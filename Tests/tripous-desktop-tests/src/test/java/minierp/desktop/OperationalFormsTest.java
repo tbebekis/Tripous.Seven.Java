@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
@@ -158,6 +159,45 @@ class OperationalFormsTest extends FxTest {
                     .map(Button.class::cast).filter(button -> text.equals(button.getText())).findFirst().orElseThrow().fire();
             return null;
         });
+    }
+
+    //  ● Projects
+    /** Displays the cost center name and persists both a replacement key and a cleared selection. */
+    @Test
+    void projectCostCenter() throws Exception {
+        var project = store.select("""
+                select P.Id, C.Name from Project P join CostCenter C on C.Id = P.CostCenterId order by P.Code
+                """).rows().getFirst();
+        var id = project.get("Id");
+        try (var module = DataRegistry.modules().get("Project").create(context)) {
+            assertTrue(module.edit(id));
+            for (boolean clear : List.of(false, true)) {
+                var expected = onFx(() -> {
+                    try (var page = new ItemPage()) {
+                        page.context().setModule(module);
+                        page.bind();
+                        var field = page.itemBinder().fieldBindings().stream()
+                                .filter(binding -> binding.fieldName().equals("CostCenterId")).findFirst().orElseThrow();
+                        ComboBox<?> cbo = assertInstanceOf(ComboBox.class, field.control());
+                        if (clear) {
+                            cbo.getSelectionModel().clearSelection();
+                            return null;
+                        }
+                        assertEquals(project.get("Name"), cbo.getValue().toString());
+                        var original = module.currentRow().get("CostCenterId");
+                        var item = field.lookupSource().getList().stream()
+                                .filter(choice -> !choice.isNullItem() && !original.equals(choice.value()))
+                                .findFirst().orElseThrow();
+                        cbo.getSelectionModel().select(cbo.getItems().indexOf(item));
+                        return item.value();
+                    }
+                });
+                assertEquals(expected, module.currentRow().get("CostCenterId"));
+                module.commit(true);
+                assertTrue(module.edit(id));
+                assertEquals(expected, module.currentRow().get("CostCenterId"));
+            }
+        }
     }
 
     //  ● Registry

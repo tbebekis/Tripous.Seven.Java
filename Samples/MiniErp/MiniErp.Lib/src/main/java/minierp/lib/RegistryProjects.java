@@ -152,7 +152,7 @@ final class RegistryProjects {
                 .setNullable(false).setDefaultValue("0").setLookupSource(ProjectStatus.class.getSimpleName());
         tblTop.addDate("StartDate").setNullable(true);
         tblTop.addDate("EndDate").setNullable(true);
-        tblTop.addString("CostCenterId", 40).setNullable(true);
+        tblTop.addString("CostCenterId", 40).setNullable(true).setLookupSource("CostCenter");
         tblTop.addString("ManagerPersonId", 40).setNullable(true);
         tblTop.addBoolean("IsActive", null, null, EnumSet.of(FieldFlags.Required))
                 .setNullable(false).setDefaultValue("true");
