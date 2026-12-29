@@ -211,6 +211,7 @@ final class AppHostStartup {
             return CompletableFuture.completedStage(null);
         failureMessage = "Could not initialize the signed-in Mini ERP session.";
         owner.setStatus("Checking the Mini ERP session…");
+        var ui = new AppHostUI(address);
         return AppHost.api().getStartupInfo(true).thenComposeAsync(info -> {
             if (cancelled)
                 throw new CancellationException();
@@ -223,6 +224,12 @@ final class AppHostStartup {
             if (cancelled)
                 throw new CancellationException();
             Texts.setCurrent(localizer);
+            failureMessage = "Could not load the Mini ERP settings.";
+            return AppHostUI.loadTheme();
+        }, Platform::runLater).thenComposeAsync(theme -> {
+            if (cancelled)
+                throw new CancellationException();
+            ui.applyTheme(theme);
             failureMessage = "Could not load the Mini ERP desktop registry.";
             return AppHost.operation("App.GetDesktopRegistry")
                     .thenApplyAsync(packet -> new AppHostCommands(login.userName(), packet));
@@ -230,7 +237,7 @@ final class AppHostStartup {
             if (cancelled)
                 return;
             try {
-                AppHost.signedIn(owner, address, commands);
+                AppHost.signedIn(owner, ui, commands);
                 AppHost.connectionSettings.remember(address);
             } catch (IOException failure) {
                 throw new CompletionException(failure);

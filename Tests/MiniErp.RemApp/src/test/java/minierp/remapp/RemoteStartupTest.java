@@ -59,6 +59,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Drives the JavaFX connection flow against an isolated HTTPS service. */
 class RemoteStartupTest extends StartupFixture {
+    private static final List<String> STARTUP = List.of("App.GetStringResources", "Settings.Load", "App.GetDesktopRegistry");
+
     /** Records the startup sequence and rejects only the requested operation. */
     @ControllerAdvice
     static class StartupOperations extends RequestBodyAdviceAdapter {
@@ -235,26 +237,30 @@ class RemoteStartupTest extends StartupFixture {
         assertEquals(0, store.integerResult(active, -1));
 
         filter.rejectStartup = false;
-        for (String name : List.of("App.GetStringResources", "App.GetDesktopRegistry")) {
+        for (String name : STARTUP) {
             operations.names.clear();
             operations.reject = name;
             var rejected = start(app);
             login(window(LoginDialog.class), password, true);
             var error = window(MessageBox.class);
-            boolean resources = name.equals("App.GetStringResources");
-            assertEquals(resources ? List.of(name) : List.of("App.GetStringResources", name), operations.names);
-            assertEquals(resources ? "Could not load the Mini ERP string resources."
-                            : "Could not load the Mini ERP desktop registry.",
+            int count = STARTUP.indexOf(name) + 1;
+            assertEquals(STARTUP.subList(0, count), operations.names);
+            String component = switch (name) {
+                case "App.GetStringResources" -> "string resources";
+                case "Settings.Load" -> "settings";
+                default -> "desktop registry";
+            };
+            assertEquals("Could not load the Mini ERP " + component + ".",
                     fx(() -> ((TextArea) error.getScene().lookup(".text-area")).getText()));
             assertSame(rejected, fx(Ui::mainWindow));
-            if (resources)
+            if (count == 1)
                 assertNull(Texts.current());
             else
                 assertEquals("Ρυθμίσεις Εφαρμογής", Texts.L("ApplicationSettings"));
             click(error, "Close");
             until(() -> !rejected.isShowing() ? Boolean.TRUE : null);
             stop(app, rejected);
-            assertEquals(resources ? 4 : 5, filter.logouts.get());
+            assertEquals(3 + count, filter.logouts.get());
             assertEquals(0, store.integerResult(active, -1));
         }
         operations.reject = null;
@@ -262,13 +268,13 @@ class RemoteStartupTest extends StartupFixture {
         operations.delayResources = true;
         cancelPending(app, password, operations.entered, operations.release);
         assertEquals(List.of("App.GetStringResources"), operations.names);
-        assertEquals(6, filter.logouts.get());
+        assertEquals(7, filter.logouts.get());
         assertEquals(0, store.integerResult(active, -1));
 
         operations.delayResources = false;
         filter.delayLogin = true;
         cancelPending(app, password, filter.entered, filter.release);
-        assertEquals(7, filter.logouts.get());
+        assertEquals(8, filter.logouts.get());
         assertEquals(0, store.integerResult(active, -1));
     }
 
@@ -329,7 +335,7 @@ class RemoteStartupTest extends StartupFixture {
             });
             ready(initial);
             var operations = server.getBean(StartupOperations.class);
-            assertEquals(List.of("App.GetStringResources", "App.GetDesktopRegistry"), operations.names);
+            assertEquals(STARTUP, operations.names);
             assertNotNull(Texts.current());
             var settings = new RemoteConnectionSettings(address);
             assertEquals(URI.create(address), settings.load());

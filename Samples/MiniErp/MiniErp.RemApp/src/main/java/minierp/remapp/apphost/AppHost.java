@@ -87,21 +87,27 @@ public final class AppHost {
 
     /** Executes an application operation against the current session. */
     static CompletionStage<Map<String, Object>> operation(String name) {
+        return operation(name, Map.of());
+    }
+    /** Attaches structured parameters and preserves validation messages from the API. */
+    static CompletionStage<Map<String, Object>> operation(String name, Map<String, Object> parameters) {
         var request = new RemoteRequest();
         request.setId(UUID.randomUUID().toString());
         request.setClientType(RemoteClientType.Desktop);
         request.setOperationName(name);
+        parameters.forEach(request::setParam);
         return api.executeAsync(request).thenApply(result -> {
             if (!Boolean.TRUE.equals(result.get("IsSuccess")))
-                throw new IllegalStateException("Could not execute " + name + ".");
+                throw new IllegalStateException(result.get("ErrorText") instanceof String message
+                        && !message.isBlank() ? message : "Could not execute " + name + ".");
             return result;
         });
     }
     /** Transfers ownership only after the session definitions and commands are ready. */
-    static void signedIn(StartupMainWindow startup, URI address, AppHostCommands commands) throws IOException {
+    static void signedIn(StartupMainWindow startup, AppHostUI ui, AppHostCommands commands) throws IOException {
         var main = new MainWindow();
         main.setTitle("Mini ERP Remote");
-        AppHostUI.configure(main, address, commands);
+        ui.configure(main, commands);
         main.setOnCloseRequest(event -> {
             event.consume();
             close(main);

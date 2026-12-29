@@ -16,11 +16,13 @@ import javax.net.ssl.SSLContext;
 
 import javafx.application.Platform;
 import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TableCell;
+import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.TreeView;
@@ -33,6 +35,7 @@ import org.junit.jupiter.api.Timeout;
 import tripous.CommandDef;
 import tripous.SysConfig;
 import tripous.UserLevel;
+import tripous.data.ConfigScope;
 import tripous.data.Db;
 import tripous.data.DbConfig;
 import tripous.data.SqlStore;
@@ -80,7 +83,7 @@ class RemoteWorkspaceTest extends StartupFixture {
             assertEquals(admin, names.contains("ConnectionInfo"));
             assertFalse(names.contains("SysAppUsers"));
             assertFalse(names.contains("StringResources"));
-            assertFalse(names.contains("ApplicationSettings"));
+            assertTrue(names.contains("ApplicationSettings"));
             var bar = main.getScene().lookup("#pnlToolBar");
             assertEquals(admin, bar.lookupAll(".toggle-button").stream()
                     .anyMatch(node -> node.getUserData() instanceof CommandDef def && "LogSql".equals(def.name())));
@@ -185,6 +188,116 @@ class RemoteWorkspaceTest extends StartupFixture {
         assertEquals(0, store.integerResult("select count(*) from Country where Code='TEST'", -1));
     }
 
+    //  ● Settings
+    /** Waits for the saved preference and the applied stylesheet to agree. */
+    @SuppressWarnings("unchecked")
+    private static ComboBox<String> theme(MainWindow main, String name) throws Exception {
+        return until(() -> main.getScene().lookup("#cboTheme") instanceof ComboBox<?> cboTheme
+                && name.equals(cboTheme.getValue()) && !cboTheme.isDisabled()
+                && main.getScene().getStylesheets().getFirst().endsWith("/" + name.toLowerCase(java.util.Locale.ROOT) + ".css")
+                ? (ComboBox<String>) cboTheme : null);
+    }
+    /** Opens the session's configuration dialog through its command. */
+    private static ConfigDialog settings(MainWindow main) throws Exception {
+        fx(() -> {
+            select(main, "ApplicationSettings");
+            return null;
+        });
+        return window(ConfigDialog.class);
+    }
+    /** Finds the user theme editor by its literal setting name. */
+    @SuppressWarnings("unchecked")
+    private static ComboBox<String> themeEditor(ConfigDialog dialog) throws Exception {
+        return until(() -> (ComboBox<String>) dialog.getScene().getRoot().lookupAll(".combo-box").stream()
+                .filter(node -> Ui.THEME.equals(node.getId())).findFirst().orElse(null));
+    }
+    /** Checks the other user preference and the server-authorized scopes. */
+    private static CheckBox dashboard(ConfigDialog dialog, boolean admin) {
+        var root = dialog.getScene().getRoot();
+        var cboScope = root.lookupAll(".combo-box").stream().filter(node -> node instanceof ComboBox<?> combo
+                && combo.getValue() == ConfigScope.User).map(ComboBox.class::cast).findFirst().orElseThrow();
+        assertEquals(admin, cboScope.getItems().contains(ConfigScope.System));
+        return root.lookupAll(".check-box").stream().filter(node -> "Ui.OpenDashboardOnStartup".equals(node.getId()))
+                .map(CheckBox.class::cast).findFirst().orElseThrow();
+    }
+    /** Changes the next endpoint independently of the active session. */
+    private static void nextServer(ConfigDialog dialog, URI address) throws Exception {
+        click(dialog, "Web API Address");
+        var prompt = window(InputBox.class);
+        fx(() -> {
+            ((TextField) prompt.getScene().lookup(".text-field")).setText(address.toString());
+            press(prompt, "OK");
+            return null;
+        });
+        click(window(MessageBox.class), "Close");
+        assertEquals(address, new RemoteConnectionSettings(address.toString()).load());
+        assertSame(dialog, window(ConfigDialog.class));
+    }
+    /** Checks persistence, rejection and a successful write followed by a failed refresh. */
+    private static void preferences(MainWindow main, URI root, RemoteStartupTest.StartupOperations operations)
+            throws Exception {
+        var cboTheme = theme(main, "Dark");
+        fx(() -> {
+            cboTheme.setValue("Forest");
+            assertTrue(cboTheme.isDisabled());
+            return null;
+        });
+        theme(main, "Forest");
+        fx(() -> {
+            cboTheme.setValue("Unknown");
+            return null;
+        });
+        click(window(MessageBox.class), "Close");
+        theme(main, "Forest");
+        var dialog = settings(main);
+        var cboEdit = themeEditor(dialog);
+        fx(() -> {
+            assertEquals("Forest", cboEdit.getValue());
+            cboEdit.setValue("Invalid");
+            press(dialog, "OK");
+            return null;
+        });
+        until(() -> dialog.getScene().getRoot().lookupAll(".label").stream()
+                .anyMatch(node -> node instanceof Label label && "Invalid theme.".equals(label.getText()))
+                ? Boolean.TRUE : null);
+        nextServer(dialog, root.resolve("next/"));
+        fx(() -> {
+            assertEquals("Forest", cboTheme.getValue());
+            var chDashboard = dashboard(dialog, true);
+            assertFalse(chDashboard.isSelected());
+            chDashboard.setSelected(true);
+            cboEdit.setValue("Coffee");
+            press(dialog, "OK");
+            return null;
+        });
+        theme(main, "Coffee");
+        var reopened = settings(main);
+        nextServer(reopened, root);
+        var cboSaved = themeEditor(reopened);
+        operations.reject = "Settings.Load";
+        try {
+            fx(() -> {
+                assertEquals("Coffee", cboSaved.getValue());
+                assertTrue(dashboard(reopened, true).isSelected());
+                cboSaved.setValue("Forest");
+                press(reopened, "OK");
+                return null;
+            });
+            var notice = window(MessageBox.class);
+            assertFalse(fx(reopened::isShowing));
+            assertTrue(fx(() -> ((TextArea) notice.getScene().lookup(".text-area")).getText().contains("Settings saved")));
+            click(notice, "Close");
+        } finally {
+            operations.reject = null;
+        }
+        theme(main, "Coffee");
+        var saved = settings(main);
+        var cboReloaded = themeEditor(saved);
+        assertEquals("Forest", fx(cboReloaded::getValue));
+        click(saved, "Άκυρο");
+        until(() -> !saved.isShowing() ? Boolean.TRUE : null);
+    }
+
     //  ● Exit
     /** Exercises both close paths while only the focused editor knows about the change. */
     private static void declineExit(MainWindow main, DataForm form, TextField edt) throws Exception {
@@ -275,12 +388,12 @@ class RemoteWorkspaceTest extends StartupFixture {
         Platform.startup(() -> Platform.setImplicitExit(false));
         String password = UUID.randomUUID().toString();
         var application = host(path);
-        application.addPrimarySources(Set.of(RemoteStartupTest.SessionFilter.class));
+        application.addPrimarySources(Set.of(RemoteStartupTest.SessionFilter.class, RemoteStartupTest.StartupOperations.class));
         try (var server = application.run("--minierp.load-sample-data=true",
                 "--minierp.connection-string=Data Source=" + folder.resolve("workspace.db3"),
                 "--minierp.bootstrap.user-name=tester", "--minierp.bootstrap.full-name=Test User",
                 "--minierp.bootstrap.password=" + password)) {
-            var root = URI.create("https://127.0.0.1:" + server.getEnvironment().getRequiredProperty("local.server.port"));
+            var root = URI.create("https://127.0.0.1:" + server.getEnvironment().getRequiredProperty("local.server.port") + "/");
             new RemoteConnectionSettings(root.toString()).save(root);
             var app = new App();
             var store = new SqlStore(Db.getDefaultConnectionInfo());
@@ -302,8 +415,27 @@ class RemoteWorkspaceTest extends StartupFixture {
                 });
                 var main = ready(owner);
                 navigation(main, name, level);
-                if (level == UserLevel.God)
+                if (level == UserLevel.God) {
+                    preferences(main, root, server.getBean(RemoteStartupTest.StartupOperations.class));
                     createUser(password);
+                } else if (level == UserLevel.User) {
+                    var preferences = settings(main);
+                    var cboEdit = themeEditor(preferences);
+                    fx(() -> {
+                        assertFalse(dashboard(preferences, false).isSelected());
+                        cboEdit.setValue("Light");
+                        press(preferences, "Άκυρο");
+                        return null;
+                    });
+                    var cboTheme = theme(main, "Dark");
+                    fx(() -> {
+                        cboTheme.setValue("Slate");
+                        return null;
+                    });
+                    theme(main, "Slate");
+                } else {
+                    theme(main, "Slate");
+                }
                 countries(main, store, level);
                 if (level == UserLevel.God)
                     generalCommands(main);

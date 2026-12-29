@@ -56,8 +56,9 @@ final class AppHostCommands {
 
     //  ● Navigation
     /** Binds only supported actions, using the permissions and placement supplied by the API. */
-    private void register(MainWindow main, AppHostForms forms) {
+    private void register(MainWindow main, AppHostForms forms, AppHostUI ui) {
         registry.register(definitions.get("ShowAppFolder").setSync(false).setAsync(true), user -> main.showAppFolder());
+        registry.register(definitions.get("ApplicationSettings"), user -> ui.showApplicationSettings(main));
         registry.register(definitions.get("ToggleLog"), main::toggleLog);
         registry.register(definitions.get("ClearLog"), LogBox::clear);
         registry.register(definitions.get("ToggleCommands"), main::toggleLeftSidebar);
@@ -138,11 +139,11 @@ final class AppHostCommands {
         return context;
     }
     /** Resolves local form types and actions before the main window is displayed. */
-    AppHostForms bind(MainWindow main) {
+    AppHostForms bind(MainWindow main, AppHostUI ui) {
         TypeStore.register(RemoteDataForm.class);
         TypeStore.register(SysLanguagesForm.class);
         var forms = new AppHostForms(main, desktop, context);
-        register(main, forms);
+        register(main, forms, ui);
         buildNavigation(definitions);
         return forms;
     }
