@@ -8,17 +8,27 @@
 
 package minierp.webapi;
 
+import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.security.KeyStore;
+import java.time.LocalDate;
 import java.util.Map;
 import java.util.UUID;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
 
+import minierp.lib.TradeDataModule;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.SpringApplication;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
+
+import tripous.UserContext;
+import tripous.data.AppUserAccounts;
+import tripous.data.DataRegistry;
+import tripous.data.Db;
+import tripous.data.DbConfig;
+import tripous.data.SqlStore;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -60,5 +70,25 @@ public abstract class ApiTestHost {
         var app = new SpringApplication(AppHost.class);
         app.setEnvironment(environment);
         return app;
+    }
+    /** Posts one EUR invoice using the normal document lifecycle. */
+    protected void postInvoice(SqlStore store) throws Exception {
+        var connection = Db.getDefaultConnectionInfo();
+        String id = store.stringResult("select Id from " + DbConfig.sysAppUserTableName() + " where UserName='tester'");
+        var user = new AppUserAccounts(connection).findActiveProfile(id);
+        var context = new UserContext(user, store.stringResult("select CompanyId from Warehouse where Code='WH-000001'"));
+        try (var module = (TradeDataModule) DataRegistry.modules().get("SalesInvoice").create(context)) {
+            module.insert();
+            var row = module.currentRow();
+            row.set("PersonId", store.stringResult("select Id from Person where Code='CUST-ACME'"));
+            row.set("TradeDate", LocalDate.of(2026, 4, 1));
+            row.set("CurrencyId", store.stringResult("select Id from Currency where Code='EUR'"));
+            var line = module.getTable("TradeLine").addNewRow();
+            line.set("ProductId", store.stringResult("select Id from Product where Code='000003'"));
+            line.set("Quantity", BigDecimal.TWO);
+            line.set("UnitPrice", new BigDecimal("777"));
+            module.commit(true);
+            module.post();
+        }
     }
 }

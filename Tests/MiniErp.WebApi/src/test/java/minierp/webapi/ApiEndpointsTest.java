@@ -15,7 +15,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -23,16 +22,13 @@ import java.util.Set;
 import java.util.UUID;
 
 import minierp.lib.MiniErpForms;
-import minierp.lib.TradeDataModule;
 import org.junit.jupiter.api.Test;
 import org.springframework.scheduling.config.FixedRateTask;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
 import tripous.CommandDef;
 import tripous.Json;
 import tripous.SysConfig;
-import tripous.UserContext;
 import tripous.UserLevel;
-import tripous.data.AppUserAccounts;
 import tripous.data.DataColumn;
 import tripous.data.DataFieldType;
 import tripous.data.DataRegistry;
@@ -295,26 +291,6 @@ class ApiEndpointsTest extends ApiTestHost {
                 : List.of("ShowAppFolder", "ApplicationSettings", "ChangePassword", "ToggleLog", "ClearLog",
                         "ToggleCommands", "Logout"), commands);
         assertEquals(commands.size(), Json.deserialize(Json.serialize(response.get("Commands")), CommandDef[].class).length);
-    }
-    /** Posts one EUR invoice using the normal document lifecycle. */
-    private void postInvoice(SqlStore store) throws Exception {
-        var connection = Db.getDefaultConnectionInfo();
-        String id = store.stringResult("select Id from " + DbConfig.sysAppUserTableName() + " where UserName='tester'");
-        var user = new AppUserAccounts(connection).findActiveProfile(id);
-        var context = new UserContext(user, store.stringResult("select CompanyId from Warehouse where Code='WH-000001'"));
-        try (var module = (TradeDataModule) DataRegistry.modules().get("SalesInvoice").create(context)) {
-            module.insert();
-            var row = module.currentRow();
-            row.set("PersonId", store.stringResult("select Id from Person where Code='CUST-ACME'"));
-            row.set("TradeDate", LocalDate.of(2026, 4, 1));
-            row.set("CurrencyId", store.stringResult("select Id from Currency where Code='EUR'"));
-            var line = module.getTable("TradeLine").addNewRow();
-            line.set("ProductId", store.stringResult("select Id from Product where Code='000003'"));
-            line.set("Quantity", BigDecimal.TWO);
-            line.set("UnitPrice", new BigDecimal("777"));
-            module.commit(true);
-            module.post();
-        }
     }
     /** Reads the same ordered table packets as a remote client. */
     private JsonDataTable[] tables(String access, String name, Map<String, ?> params) throws Exception {
