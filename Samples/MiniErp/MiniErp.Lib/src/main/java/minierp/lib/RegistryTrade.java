@@ -376,6 +376,11 @@ final class RegistryTrade {
         tblSource.addString("UnitOfMeasureName", 40);
         registerTaxDetails(tbl, tblLines);
     }
+    /** Displays a related trade document by code under its role in the current document. */
+    private static void addRelation(TableDef tbl, String alias, String title) {
+        tbl.addString(alias + "Id", 40, "Relations", title, EnumSet.of(FieldFlags.ReadOnlyUI)).setLocator("Trade");
+        tbl.addJoin(alias + "Id", "Trade", alias, "Id").addString("Code", 40);
+    }
     /** Defines the shared header and the customer or supplier reference. */
     private static void addHeader(TableDef tbl, String partner) {
         tbl.setName("Trade");
@@ -422,10 +427,9 @@ final class RegistryTrade {
             tbl.addString(group + "PostalCode", 20, group, "Postal Code");
             tbl.addString(group + "CountryId", 40, group, "Country").setLookupSource("Country");
         }
-        for (String alias : List.of("Source", "CancelsTrade", "CancelledByTrade")) {
-            tbl.addString(alias + "Id", 40, "Relations", null, readOnly).setLocator("Trade");
-            tbl.addJoin(alias + "Id", "Trade", alias, "Id").addString("Code", 40);
-        }
+        addRelation(tbl, "Source", "Source Document");
+        addRelation(tbl, "CancelsTrade", "Cancels Document");
+        addRelation(tbl, "CancelledByTrade", "Cancelled By Document");
         tbl.addDecimal("LinesAmount", "Totals", 4, null, readOnly).setDefaultValue("0");
         tbl.addDecimal("DiscountPercent", "Totals", 4).setDefaultValue("0");
         tbl.addDecimal("DiscountAmount", "Totals", 4).setDefaultValue("0");

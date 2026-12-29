@@ -43,10 +43,14 @@ public class LocatorBox extends HBox implements AutoCloseable {
     private final Consumer<DataView.PositionChangedArgs> positionChanged = args -> search.invalidate();
 
     //  ● Editors
-    /** Makes only declared search fields writable. */
+    /** Shows search prompts only in editable search fields. */
     private void applyReadOnly() {
         var fields = definition == null ? List.<String>of() : definition.getAllSearchFields();
-        editors.forEach((name, edt) -> edt.setEditable(!readOnly && fields.stream().anyMatch(name::equalsIgnoreCase)));
+        editors.forEach((name, edt) -> {
+            boolean editable = !readOnly && fields.stream().anyMatch(name::equalsIgnoreCase);
+            edt.setEditable(editable);
+            edt.setPromptText(editable ? name : "");
+        });
     }
     /** Writes display data without treating a stored question mark as a search. */
     private void display(String name, Object value) {
@@ -58,7 +62,6 @@ public class LocatorBox extends HBox implements AutoCloseable {
     /** Creates one field in the definition's result order. */
     private TextField createEditor(String name) {
         var edt = new TextField();
-        edt.setPromptText(name);
         edt.setPrefWidth(120);
         edt.setMinWidth(0);
         search.attach(edt, definition, name);

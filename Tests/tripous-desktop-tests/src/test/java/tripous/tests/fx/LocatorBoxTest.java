@@ -176,6 +176,29 @@ class LocatorBoxTest extends FxTest {
     }
 
     //  ● Display and request mapping
+    /** Prompts identify searchable editors only and never replace stored text. */
+    @Test
+    void promptsFollowEditability() throws Exception {
+        onFx(() -> {
+            assertEquals("Code", edtCode.getPromptText());
+            assertEquals("", edtName.getPromptText());
+            box.setTargetBoxValue("Code", "GR");
+            box.setReadOnly(true);
+            assertEquals("", edtCode.getPromptText());
+            assertEquals("GR", edtCode.getText());
+            box.setReadOnly(false);
+            assertEquals("Code", edtCode.getPromptText());
+            assertEquals("GR", edtCode.getText());
+            assertEquals("", edtName.getPromptText());
+            box.setReadOnly(true);
+            box.rebuild();
+            var edt = (TextField) box.getChildren().getFirst();
+            assertEquals("", edt.getPromptText());
+            box.setReadOnly(false);
+            assertEquals("Code", edt.getPromptText());
+            return null;
+        });
+    }
     /** Programmatic display, including a selected result ending in '?', never searches. */
     @Test
     void distinguishesDisplayFromInput() throws Exception {

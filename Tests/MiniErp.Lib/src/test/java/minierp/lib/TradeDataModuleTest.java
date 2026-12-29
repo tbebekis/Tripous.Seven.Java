@@ -72,6 +72,10 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
             for (String kind : List.of("Order", "DeliveryNote", "Invoice", "CreditNote", "Cancellation", "Return")) {
                 String name = family + kind;
                 try (var module = open(name)) {
+                    var tbl = module.moduleDef().table();
+                    assertEquals("Source Document", tbl.getField("SourceId").titleKey(), name);
+                    assertEquals("Cancels Document", tbl.getField("CancelsTradeId").titleKey(), name);
+                    assertEquals("Cancelled By Document", tbl.getField("CancelledByTradeId").titleKey(), name);
                     var select = module.moduleDef().selectList().getFirst();
                     assertEquals(name.equals("SalesOrder") ? 1 : 0, module.listSelect(select), name);
                     var filters = module.getListFilterDefinitions(select);
