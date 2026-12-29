@@ -103,7 +103,7 @@ class RemoteWorkspaceTest extends StartupFixture {
             return null;
         });
         click(window(TripousAboutDialog.class), "Κλείσιμο");
-        assertInstanceOf(RemoteDataForm.class, open(main, "Product"));
+        assertInstanceOf(RemoteProductForm.class, open(main, "Product"));
         assertInstanceOf(RemoteDataForm.class, open(main, "SalesOrder"));
         assertInstanceOf(SysLanguagesForm.class, open(main, "SysLang"));
         var log = open(main, "SysLog");
