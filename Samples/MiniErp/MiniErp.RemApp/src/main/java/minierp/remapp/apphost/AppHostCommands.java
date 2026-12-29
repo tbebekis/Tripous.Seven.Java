@@ -22,6 +22,7 @@ import javafx.application.Platform;
 import minierp.desktop.common.MainWindow;
 import minierp.remapp.RemoteAppUsersForm;
 import minierp.remapp.RemoteDataForm;
+import minierp.remapp.RemoteDocumentForm;
 import minierp.remapp.RemoteProductForm;
 import tripous.*;
 import tripous.data.DbServerType;
@@ -150,7 +151,10 @@ final class AppHostCommands {
                 case "PRODUCT" -> RemoteProductForm.class;
                 case "SYSAPPUSERS" -> RemoteAppUsersForm.class;
                 case "SYSLANG" -> SysLanguagesForm.class;
-                default -> RemoteDataForm.class;
+                default -> switch (module.table().name().toUpperCase(Locale.ROOT)) {
+                    case "TRADE", "PAYMENT", "STOCKTRADE", "STOCKCOUNT", "JOURNALENTRY" -> RemoteDocumentForm.class;
+                    default -> RemoteDataForm.class;
+                };
             };
             form.setClassName(type.getName());
             var structure = module.factBoxes().find("Structure");
@@ -167,6 +171,7 @@ final class AppHostCommands {
     /** Resolves local form types and actions before the main window is displayed. */
     AppHostForms bind(MainWindow main, AppHostUI ui) {
         TypeStore.register(RemoteDataForm.class);
+        TypeStore.register(RemoteDocumentForm.class);
         TypeStore.register(RemoteProductForm.class);
         TypeStore.register(SysLanguagesForm.class);
         TypeStore.register(RemoteAppUsersForm.class);
