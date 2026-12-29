@@ -41,6 +41,18 @@ Each script runs a clean Maven release build of the application and its dependen
 
 Run `sha256sum -c SHA256SUMS` in the output directory to verify the archive and manifest. Distribute the entire `.tar.gz` file. The adjacent unpacked image is ready for local testing. Launch `MiniCrm.App/bin/MiniCrm.App` or `MiniErp.App/bin/MiniErp.App` on a graphical Linux desktop. Each image includes its own Java runtime, JavaFX and SQLite.
 
+### Windows x64 distributions with VirtualBox
+
+On Linux, set `JAVA_HOME` to JDK 25. From the repository root, prepare a new folder in a writable VirtualBox shared drive. This step uses Git, curl, zip, unzip and an internet connection. It takes the application sources from the current commit and fetches a portable Windows JDK, Maven and the dependencies in a dedicated repository.
+
+```bash
+Scripts/prepare-windows-desktop.sh 26.12.29.1 /data/VMSF/TripousJava/26.12.29.1
+```
+
+Open the kit in Windows Explorer and double-click `BuildDesktopDemos.cmd`. Windows PowerShell runs the build offline in a temporary local folder. The kit contains `BuildDesktopDemos.log` after launch. A successful build writes the ZIP, manifest and checksums to `output/<app>/win-x64/`. Move an existing output folder before retrying.
+
+Extract each ZIP into a local Windows folder before running `MiniCrm.App.exe` or `MiniErp.App.exe`. Check login and sample records on first launch and after restarting. Keep the release files outside the repository.
+
 ## Shared libraries
 
 - [Shared](Shared) builds `samples-shared`. Its only direct dependency is `tripous-data`. Each sample registers `SessionSchema.registerSessionTables(version)` once in its application schema for all hosts. Use Mini CRM version 1 and Mini ERP version 2.
