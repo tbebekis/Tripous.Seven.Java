@@ -56,7 +56,7 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
                 int expected = store().integerResult("select count(*) from Trade where DocumentTypeId='" + type + "'", -1);
                 assertEquals(expected, module.listSelect(select));
                 assertEquals(100, select.columnTypes().size());
-                assertEquals(10, module.getListFilterDefinitions(select).size());
+                assertEquals(14, module.getListFilterDefinitions(select).size());
                 for (var row : module.listTable().rows()) {
                     assertEquals(type, row.get("DocumentTypeId"));
                 }
@@ -1416,5 +1416,12 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
                 assertTrue(assertThrows(IllegalStateException.class, other::post).getMessage().contains("uncancelled"));
             }
         }
+    }
+
+    //  ● List audit fields
+    /** Displays user names in the list and keeps user IDs in the item. */
+    @Test
+    void auditUsers() throws SQLException {
+        checkAuditUsers("SalesOrder", store().stringResult("select Id from Trade"));
     }
 }

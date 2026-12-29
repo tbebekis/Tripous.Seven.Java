@@ -33,6 +33,10 @@ final class RegistryTrade {
         select.addFilter("Source__Code", "Source__Code", DataFieldType.String);
         select.addFilter("CancelsTrade__Code", "CancelsTrade__Code", DataFieldType.String);
         select.addFilter("CancelledByTrade__Code", "CancelledByTrade__Code", DataFieldType.String);
+        select.addFilter("CreatedBy", "CreatedBy", DataFieldType.String);
+        select.addFilter("ModifiedBy", "ModifiedBy", DataFieldType.String);
+        select.addFilter("PostedBy", "PostedBy", DataFieldType.String);
+        select.addFilter("CancelledBy", "CancelledBy", DataFieldType.String);
         select.columnTypes().put("Id", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("DocumentTypeId", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Code", EnumSet.of(DataColumnType.Text));
@@ -207,13 +211,13 @@ final class RegistryTrade {
                    Trade.TaxAmount,
                    Trade.TotalAmount,
                    Trade.CreatedAt,
-                   Trade.CreatedBy,
+                   CreatedBy.UserName as CreatedBy,
                    Trade.ModifiedAt,
-                   Trade.ModifiedBy,
+                   ModifiedBy.UserName as ModifiedBy,
                    Trade.PostedAt,
-                   Trade.PostedBy,
+                   PostedBy.UserName as PostedBy,
                    Trade.CancelledAt,
-                   Trade.CancelledBy,
+                   CancelledBy.UserName as CancelledBy,
                    Trade.Remarks,
                    Trade.Comments,
                    COALESCE(DocumentType.Code, '') as DocumentType__Code,

@@ -29,6 +29,10 @@ final class RegistryPayment {
         select.addFilter("Amount", "Amount", DataFieldType.Decimal);
         select.addFilter("CancelledPayment__Code", "CancelledPayment__Code", DataFieldType.String);
         select.addFilter("CancellationPayment__Code", "CancellationPayment__Code", DataFieldType.String);
+        select.addFilter("CreatedBy", "CreatedBy", DataFieldType.String);
+        select.addFilter("ModifiedBy", "ModifiedBy", DataFieldType.String);
+        select.addFilter("PostedBy", "PostedBy", DataFieldType.String);
+        select.addFilter("CancelledBy", "CancelledBy", DataFieldType.String);
         select.columnTypes().put("Id", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("DocumentTypeId", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Code", EnumSet.of(DataColumnType.Text));
@@ -145,13 +149,13 @@ final class RegistryPayment {
                    Payment.CancelledPaymentId,
                    Payment.CancellationPaymentId,
                    Payment.CreatedAt,
-                   Payment.CreatedBy,
+                   CreatedBy.UserName as CreatedBy,
                    Payment.ModifiedAt,
-                   Payment.ModifiedBy,
+                   ModifiedBy.UserName as ModifiedBy,
                    Payment.PostedAt,
-                   Payment.PostedBy,
+                   PostedBy.UserName as PostedBy,
                    Payment.CancelledAt,
-                   Payment.CancelledBy,
+                   CancelledBy.UserName as CancelledBy,
                    COALESCE(DocumentType.Code, '') as DocumentType__Code,
                    COALESCE(DocumentType.Name, '') as DocumentType__Name,
                    COALESCE(Person.Code, '') as Person__Code,

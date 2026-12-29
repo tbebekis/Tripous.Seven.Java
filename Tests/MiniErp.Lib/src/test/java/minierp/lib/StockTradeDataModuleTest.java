@@ -486,4 +486,14 @@ class StockTradeDataModuleTest extends RegistryVersion2Fixture {
             }
         }
     }
+
+    //  ● List audit fields
+    /** Displays user names in the list and keeps user IDs in the item. */
+    @Test
+    void auditUsers() throws SQLException {
+        try (var module = stock()) {
+            save(module, StockTradeOperation.Receipt, 2, 4, false);
+            checkAuditUsers("StockTrade", module.id());
+        }
+    }
 }

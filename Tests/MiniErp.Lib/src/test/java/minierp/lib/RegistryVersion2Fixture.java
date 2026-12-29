@@ -10,6 +10,8 @@ package minierp.lib;
 
 import java.sql.SQLException;
 import java.util.EnumSet;
+import java.util.List;
+import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
 import tripous.data.*;
@@ -44,6 +46,48 @@ abstract class RegistryVersion2Fixture extends RegistryVersion1Fixture {
             assertEquals(linkedId, item.get(alias + "Id"), field);
             filter.setValue("Missing reference code");
             assertEquals(0, module.listSelect(select, filters), field);
+        }
+    }
+    /** Checks list labels and item keys independently for every audit role on one document. */
+    void checkAuditUsers(String name, Object id) throws SQLException {
+        var def = DataRegistry.modules().get(name);
+        var accounts = new AppUserAccounts(Db.connections().get(def.connectionName()));
+        var fields = name.equals("StockCount") ? List.of("CreatedBy", "ModifiedBy")
+                : List.of("CreatedBy", "ModifiedBy", "PostedBy", "CancelledBy");
+        var store = store();
+        var select = def.selectList().getFirst();
+        try (var module = def.create(context)) {
+            for (String field : fields) {
+                String update = "update " + def.table().name() + " set " + field + "=:Actor where Id=:Id";
+                if (!field.equals("CreatedBy")) {
+                    assertEquals(1, store.execSql(update, new SqlParams().add("Actor", null).add("Id", id)));
+                    assertEquals(1, module.listSelect(select));
+                    assertTrue(module.listTable().rows().getFirst().isNull(field), field);
+                }
+                String user = "user" + field;
+                accounts.createUser(context, user, "Full name for " + field, UUID.randomUUID() + "Aa1!");
+                String actor = store.stringResult("select Id from " + DbConfig.sysAppUserTableName()
+                        + " where UserName=:Login", null, new SqlParams().add("Login", user));
+                assertEquals(1, store.execSql(update, new SqlParams().add("Actor", actor).add("Id", id)));
+                assertEquals(EnumSet.of(DataColumnType.Text), select.columnTypes().get(field));
+                var filter = module.getListFilterDefinitions(select).get(field);
+                assertEquals(DataFieldType.String, filter.filterDataType());
+                var filters = new SqlFilterDefs();
+                filters.add(filter.setConditionOp(ConditionOp.Equal).setValue(user));
+                assertEquals(1, module.listSelect(select, filters), field);
+                var row = module.listTable().rows().getFirst();
+                assertEquals(id, row.get("Id"));
+                assertEquals(user, row.get(field), field);
+                filter.setValue(actor);
+                assertEquals(0, module.listSelect(select, filters), field);
+            }
+            assertTrue(module.edit(id));
+            for (String field : fields) {
+                String actor = store.stringResult("select " + field + " from " + def.table().name()
+                        + " where Id=:Id", null, new SqlParams().add("Id", id));
+                assertNotNull(actor);
+                assertEquals(actor, module.currentRow().get(field), field);
+            }
         }
     }
     /** Releases the invoice views and commercial settings. */

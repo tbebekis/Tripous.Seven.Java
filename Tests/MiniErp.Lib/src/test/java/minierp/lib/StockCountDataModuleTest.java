@@ -278,4 +278,14 @@ class StockCountDataModuleTest extends RegistryVersion2Fixture {
             assertEquals(TradeStatus.Draft.value(), store().integerResult("select StatusId from StockCount", -1));
         }
     }
+
+    //  ● List audit fields
+    /** Displays user names in the list and keeps user IDs in the item. */
+    @Test
+    void auditUsers() throws SQLException {
+        try (var module = count()) {
+            draft(module, 10);
+            checkAuditUsers("StockCount", module.commit(true));
+        }
+    }
 }

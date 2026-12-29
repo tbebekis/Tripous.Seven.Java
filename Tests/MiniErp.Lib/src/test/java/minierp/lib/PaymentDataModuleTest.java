@@ -85,7 +85,7 @@ class PaymentDataModuleTest extends RegistryVersion2Fixture {
             try (var module = payment(names.get(i))) {
                 assertEquals(0, module.listSelect(select));
                 assertEquals(48, select.columnTypes().size());
-                assertEquals(8, module.getListFilterDefinitions(select).size());
+                assertEquals(12, module.getListFilterDefinitions(select).size());
                 module.insert();
                 var row = module.currentRow();
                 assertEquals(TradeType.Financial.value(), row.get("TradeTypeId"));
@@ -634,6 +634,16 @@ class PaymentDataModuleTest extends RegistryVersion2Fixture {
                 reversal.post();
                 checkReversal(source.id(), id);
             }
+        }
+    }
+
+    //  ● List audit fields
+    /** Displays user names in the list and keeps user IDs in the item. */
+    @Test
+    void auditUsers() throws SQLException {
+        try (var module = payment("CustomerReceipt")) {
+            draft(module);
+            checkAuditUsers("CustomerReceipt", module.commit(true));
         }
     }
 }
