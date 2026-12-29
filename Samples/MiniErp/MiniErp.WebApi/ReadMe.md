@@ -115,6 +115,8 @@ Send these names in `OperationName` to `POST /api/operations`. Place the argumen
 
 | Operation | Parameters and behavior |
 |---|---|
+| `SelectView.Execute` | Send `ViewName` and optional `Filters`. Returns one named table in `Tables`. |
+| `Dashboard.Load` | Send an empty `Params` object. Returns seven dashboard tables in `Tables`. |
 | `App.GetDesktopRegistry` | Send an empty `Params` object to load the desktop session definitions and preferences. |
 | `App.ConnectionInfo` | Returns only `Name`, `Provider` and `CommandTimeout` for Admin and God. |
 | `App.ToggleLogSql` | Admin or God toggles server-wide SQL logging and receives `Enabled`. |
@@ -139,6 +141,22 @@ The three translation editor operations require Admin or God. Password writes an
 - `OpenDashboard` reflects the user's `Ui.OpenDashboardOnStartup` setting. `UserLevel`, `CultureCode` and `CanAdminister` describe the current account.
 
 The registry and select views omit SQL text, server class names and initial filter values. The Web API has no JavaFX dependency.
+
+### Read models
+
+`SelectView.Execute` checks the current user's access to the named view on each request. Omit `Filters` to run the registered query without filter values. For the default operators, supply a dictionary of text values in `Params`.
+
+```json
+{"ViewName":"SalesByMonth","Filters":{"FromDate":"2026-04-01","CurrencyCode":"EUR"}}
+```
+
+For explicit operators, supply an array of filter objects.
+
+```json
+{"ViewName":"SalesByCustomer","Filters":[{"Name":"TotalAmount","ConditionOp":"LessOrEqual","Value":1900}]}
+```
+
+`Dashboard.Load` returns `InvoiceTotals`, `StockValue`, `FinanceBalances`, `TopCustomers`, `TopSuppliers`, `StockSnapshot` and `Metrics` in that order. Both operations return `JsonDataTable` packets with column definitions even when a query returns no rows.
 
 ## Data protection
 

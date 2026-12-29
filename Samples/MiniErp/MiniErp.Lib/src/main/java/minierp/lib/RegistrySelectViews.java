@@ -60,6 +60,11 @@ final class RegistrySelectViews {
             select.addFilter("FromDate", "InvoiceDate", DataFieldType.Date, BoolOp.And, ConditionOp.GreaterOrEqual, "From date");
             select.addFilter("ToDate", "InvoiceDate", DataFieldType.Date, BoolOp.And, ConditionOp.LessOrEqual, "To date");
         } else {
+            // Empty SQLite results cannot infer the types of COUNT and rounded sums.
+            select.setColumnType("DocumentCount", DataColumnType.Integer)
+                    .setColumnType("NetAmount", DataColumnType.Decimal)
+                    .setColumnType("TaxAmount", DataColumnType.Decimal)
+                    .setColumnType("TotalAmount", DataColumnType.Decimal);
             select.addFilter("PartnerCode", "PartnerCode", DataFieldType.String, BoolOp.And, ConditionOp.Contains, "Code");
             select.addFilter("PartnerName", "PartnerName", DataFieldType.String, BoolOp.And, ConditionOp.Contains, "Name");
             select.addFilter("TotalAmount", "TotalAmount", DataFieldType.Decimal, BoolOp.And, ConditionOp.GreaterOrEqual, "Minimum total");

@@ -8,28 +8,38 @@
 
 package minierp.webapi;
 
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
 import minierp.lib.MiniErpForms;
+import minierp.lib.TradeDataModule;
 import org.junit.jupiter.api.Test;
 import org.springframework.scheduling.config.FixedRateTask;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
 import tripous.CommandDef;
 import tripous.Json;
 import tripous.SysConfig;
+import tripous.UserContext;
 import tripous.UserLevel;
+import tripous.data.AppUserAccounts;
+import tripous.data.DataColumn;
+import tripous.data.DataFieldType;
 import tripous.data.DataRegistry;
+import tripous.data.DataTable;
 import tripous.data.Db;
 import tripous.data.DbConfig;
+import tripous.data.JsonDataTable;
 import tripous.data.SelectViewDef;
 import tripous.data.SqlStore;
 import tripous.samples.web.TokenResponse;
@@ -187,15 +197,18 @@ class ApiEndpointsTest extends ApiTestHost {
         assertEquals("false", setting(adminScopes.get("User"), "Ui.OpenDashboardOnStartup"));
     }
     /** Tests the session language, source protection and resource editing permissions. */
-    private void translations(String god, String regular) throws Exception {
+    private void translations(String god, String regular, SqlStore store) throws Exception {
+        String sql = "select Id from " + DbConfig.sysLangTableName() + " where Code=";
+        String english = store.stringResult(sql + "'EN'");
+        String greek = store.stringResult(sql + "'EL'");
         var resources = operation(regular, "App.GetStringResources", Map.of(), true);
         assertEquals("el-GR", resources.get("CultureCode"));
         assertEquals("User", resources.get("UserLevel"));
         assertEquals(false, resources.get("CanEditTranslations"));
-        assertEquals("Πελάτες", ((Map<?, ?>) resources.get("StringResources")).get("Customers"));
+        assertEquals("Ρυθμίσεις Εφαρμογής", ((Map<?, ?>) resources.get("StringResources")).get("ApplicationSettings"));
         assertEquals(true, operation(god, "App.GetStringResources", Map.of(), true).get("CanEditTranslations"));
         String prefix = "App.ResourceTranslations.";
-        var edit = Map.of("LanguageId", "ERP-EL", "ResKey", "TestKey", "ResValue", "Κείμενο");
+        var edit = Map.of("LanguageId", greek, "ResKey", "TestKey", "ResValue", "Κείμενο");
         for (String action : List.of("Load", "Save", "Delete"))
             operation(regular, prefix + action, edit, false);
         var data = operation(god, prefix + "Load", Map.of(), true);
@@ -205,9 +218,9 @@ class ApiEndpointsTest extends ApiTestHost {
         for (var item : languages) {
             var language = (Map<?, ?>) item;
             assertTrue(language.containsKey("ColumnName"));
-            assertEquals("ERP-EN".equals(language.get("LanguageId")), language.get("ReadOnly"));
+            assertEquals(english.equals(language.get("LanguageId")), language.get("ReadOnly"));
         }
-        for (String id : List.of("ERP-EN", "missing"))
+        for (String id : List.of(english, "missing"))
             operation(god, prefix + "Save", Map.of("LanguageId", id, "ResKey", "TestKey", "ResValue", "x"), false);
         operation(god, prefix + "Save", edit, true);
         var saved = operation(regular, "App.GetStringResources", Map.of(), true);
@@ -283,6 +296,80 @@ class ApiEndpointsTest extends ApiTestHost {
                         "ToggleCommands", "Logout"), commands);
         assertEquals(commands.size(), Json.deserialize(Json.serialize(response.get("Commands")), CommandDef[].class).length);
     }
+    /** Posts one EUR invoice using the normal document lifecycle. */
+    private void postInvoice(SqlStore store) throws Exception {
+        var connection = Db.getDefaultConnectionInfo();
+        String id = store.stringResult("select Id from " + DbConfig.sysAppUserTableName() + " where UserName='tester'");
+        var user = new AppUserAccounts(connection).findActiveProfile(id);
+        var context = new UserContext(user, store.stringResult("select CompanyId from Warehouse where Code='WH-000001'"));
+        try (var module = (TradeDataModule) DataRegistry.modules().get("SalesInvoice").create(context)) {
+            module.insert();
+            var row = module.currentRow();
+            row.set("PersonId", store.stringResult("select Id from Person where Code='CUST-ACME'"));
+            row.set("TradeDate", LocalDate.of(2026, 4, 1));
+            row.set("CurrencyId", store.stringResult("select Id from Currency where Code='EUR'"));
+            var line = module.getTable("TradeLine").addNewRow();
+            line.set("ProductId", store.stringResult("select Id from Product where Code='000003'"));
+            line.set("Quantity", BigDecimal.TWO);
+            line.set("UnitPrice", new BigDecimal("777"));
+            module.commit(true);
+            module.post();
+        }
+    }
+    /** Reads the same ordered table packets as a remote client. */
+    private JsonDataTable[] tables(String access, String name, Map<String, ?> params) throws Exception {
+        var result = operation(access, name, params, true);
+        var packets = Json.deserialize(Json.serialize(result.get("Tables")), JsonDataTable[].class);
+        for (var packet : packets) {
+            try (var tbl = new DataTable()) {
+                for (var col : packet.columns()) {
+                    var type = Arrays.stream(DataFieldType.values()).filter(item -> item.value() == col.dataType())
+                            .findFirst().orElseThrow().getJavaType();
+                    tbl.addColumn(new DataColumn<>(col.name(), type));
+                }
+                packet.rowsTo(tbl);
+                assertEquals(packet.rows().size(), tbl.rowCount(), packet.name());
+            }
+        }
+        return packets;
+    }
+    /** Checks named filters, operator filters, permissions and totals across both read operations. */
+    private void readModels(String god, String regular, SqlStore store) throws Exception {
+        String execute = "SelectView.Execute";
+        var restricted = Map.of("ViewName", "PurchasesByMonth");
+        operation(regular, execute, restricted, false);
+        assertEquals("PurchasesByMonth", tables(god, execute, restricted)[0].name());
+        operation(regular, execute, Map.of("ViewName", "Missing"), false);
+        for (var invalid : List.of(Map.of("Unknown", "x"), Map.of("TotalAmount", 5),
+                List.of(Map.of("Name", "TotalAmount", "ConditionOp", "Unknown", "Value", 5))))
+            operation(regular, execute, Map.of("ViewName", "SalesByCustomer", "Filters", invalid), false);
+        assertTrue(tables(regular, "Dashboard.Load", Map.of())[0].rows().isEmpty());
+        assertTrue(tables(regular, execute, Map.of("ViewName", "SalesByCustomer"))[0].rows().isEmpty());
+        postInvoice(store);
+        var filters = Map.of("FromDate", "2026-04-01", "ToDate", "2026-04-01", "CurrencyCode", "EUR");
+        var monthly = tables(regular, execute, Map.of("ViewName", "SalesByMonth", "Filters", filters));
+        assertEquals(1, monthly.length);
+        assertEquals("SalesByMonth", monthly[0].name());
+        assertEquals(1, monthly[0].rows().size());
+        assertEquals("2026-04", monthly[0].rows().getFirst().data()[0]);
+        var usd = Map.of("ViewName", "SalesByMonth", "Filters", Map.of("CurrencyCode", "USD"));
+        assertTrue(tables(regular, execute, usd)[0].rows().isEmpty());
+        var below = List.of(Map.of("Name", "TotalAmount", "ConditionOp", "LessOrEqual", "Value", 1900));
+        assertTrue(tables(regular, execute, Map.of("ViewName", "SalesByCustomer", "Filters", below))[0].rows().isEmpty());
+        var sales = tables(regular, execute, Map.of("ViewName", "SalesByCustomer"))[0];
+        assertEquals(1, sales.rows().size());
+        assertEquals("CUST-ACME", sales.rows().getFirst().data()[0]);
+        assertTrue(tables(regular, execute, Map.of("ViewName", "PurchasesBySupplier"))[0].rows().isEmpty());
+
+        var dashboard = tables(regular, "dashboard.load", Map.of());
+        assertEquals(List.of("InvoiceTotals", "StockValue", "FinanceBalances", "TopCustomers", "TopSuppliers",
+                "StockSnapshot", "Metrics"), Arrays.stream(dashboard).map(JsonDataTable::name).toList());
+        for (var packet : List.of(monthly[0], sales, dashboard[0], dashboard[3])) {
+            var values = packet.rows().getFirst().data();
+            var amount = new BigDecimal(values[values.length - 1].toString());
+            assertEquals(0, new BigDecimal("1926.96").compareTo(amount), packet.name());
+        }
+    }
     /** The next call sees an updated role, including the restriction on resetting God. */
     private void administrator(String access, SqlStore store) throws Exception {
         String table = DbConfig.sysAppUserTableName();
@@ -304,12 +391,6 @@ class ApiEndpointsTest extends ApiTestHost {
     }
     /** Exercises password whitespace, transaction rollback and session revocation over HTTPS. */
     private void operations(String god, SqlStore store) throws Exception {
-        String languages = DbConfig.sysLangTableName();
-        String resources = DbConfig.sysStrResTableName();
-        store.execSql("INSERT INTO " + languages + " (Id, Code, Name, CultureName, IsDefault, IsActive) VALUES ('ERP-EN', 'en', 'English', 'en-US', 1, 1)");
-        store.execSql("INSERT INTO " + languages + " (Id, Code, Name, CultureName, IsDefault, IsActive) VALUES ('ERP-EL', 'el', 'Greek', 'el-GR', 0, 1)");
-        store.execSql("INSERT INTO " + resources + " (Id, LanguageId, ResKey, ResValue) VALUES ('ERP-EN-CUSTOMERS', 'ERP-EN', 'Customers', 'Customers')");
-        store.execSql("INSERT INTO " + resources + " (Id, LanguageId, ResKey, ResValue) VALUES ('ERP-EL-CUSTOMERS', 'ERP-EL', 'Customers', 'Πελάτες')");
         String core = UUID.randomUUID().toString();
         String password = SPACES + core + SPACES;
         var create = Map.of("UserName", "regular", "FullName", "Regular User", "Password", password);
@@ -321,7 +402,7 @@ class ApiEndpointsTest extends ApiTestHost {
         operation(regular, "AppUser.Create", create, false);
         diagnostics(god, regular);
         settings(god, regular);
-        translations(god, regular);
+        translations(god, regular, store);
         var view = DataRegistry.selectViews().get("PurchasesByMonth");
         var previousLevel = view.securityLevel();
         try {
@@ -329,6 +410,7 @@ class ApiEndpointsTest extends ApiTestHost {
             desktopRegistry(god, UserLevel.God);
             administrator(regular, store);
             desktopRegistry(regular, UserLevel.User);
+            readModels(god, regular, store);
         } finally {
             view.setSecurityLevel(previousLevel);
         }
@@ -363,7 +445,7 @@ class ApiEndpointsTest extends ApiTestHost {
         Path path = folder.resolve("test.p12");
         var context = tls(path);
         SysConfig.setAppFolderPath(folder);
-        try (var server = host(path).run();
+        try (var server = host(path).run("--minierp.load-sample-data=true");
              var http = HttpClient.newBuilder().sslContext(context).connectTimeout(Duration.ofSeconds(5)).build()) {
             client = http;
             String port = server.getEnvironment().getRequiredProperty("local.server.port");
