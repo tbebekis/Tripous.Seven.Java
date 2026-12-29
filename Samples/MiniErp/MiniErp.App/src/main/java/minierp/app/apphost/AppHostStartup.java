@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.SQLException;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
@@ -21,13 +22,16 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import javafx.application.Platform;
 import javafx.stage.Modality;
+import javafx.stage.Stage;
 import minierp.app.StartupMainWindow;
 import minierp.desktop.DesktopFormRegistry;
 import minierp.lib.AppSettings;
 import minierp.lib.Registry;
+import minierp.lib.SampleData;
 import tripous.AppUser;
 import tripous.StartupInfo;
 import tripous.StartupStep;
@@ -47,6 +51,7 @@ import tripous.data.SysStrResLocalizer;
 import tripous.data.SystemSchema;
 import tripous.desktop.fx.DbConnectionEditDialog;
 import tripous.desktop.fx.FirstRunDialog;
+import tripous.desktop.fx.LogBox;
 import tripous.desktop.fx.LoginBoxData;
 import tripous.desktop.fx.LoginDialog;
 import tripous.desktop.fx.MessageBox;
@@ -65,17 +70,25 @@ final class AppHostStartup {
     //  ● Background work
     /** Runs blocking work off the UI thread and resumes on JavaFX even on failure. */
     private <T> CompletionStage<T> run(String message, Callable<T> work) {
+        return run(owner, message, work);
+    }
+    /** Keeps the progress dialog attached to the window that started the operation. */
+    private static <T> CompletionStage<T> run(Stage owner, String message, Callable<T> work) {
         var wait = new PleaseWaitDialog(message);
         wait.initOwner(owner);
         wait.initModality(Modality.WINDOW_MODAL);
         wait.show();
+        return background(work).whenCompleteAsync((value, error) -> wait.closeDialog(), Platform::runLater);
+    }
+    /** Performs database work without holding the JavaFX thread. */
+    private static <T> CompletionStage<T> background(Callable<T> work) {
         return CompletableFuture.supplyAsync(() -> {
             try {
                 return work.call();
             } catch (Exception failure) {
                 throw new CompletionException(failure);
             }
-        }).whenCompleteAsync((value, error) -> wait.closeDialog(), Platform::runLater);
+        });
     }
 
     //  ● Connection setup
@@ -210,7 +223,12 @@ final class AppHostStartup {
         }
         return run("Loading preferences.", () -> new Preferences(Ui.getConfiguredTheme(context),
                 Boolean.parseBoolean(Strings.trim(Config.getValue(AppSettings.OpenDashboardOnStartup, context)))))
-                .thenAccept(settings -> AppHost.signedIn(context, settings.theme(), settings.dashboard()));
+                .thenAccept(settings -> {
+                    AppHost.signedIn(context, settings.theme(), settings.dashboard());
+                    var window = AppHost.mainWindow();
+                    var connection = Db.getDefaultConnectionInfo();
+                    Ui.post(() -> offerSampleData(window, connection, user));
+                });
     }
     /** Preserves the user name and culture across attempts and clears each password. */
     private CompletionStage<Void> login(LoginBoxData login, int remaining) {
@@ -235,6 +253,55 @@ final class AppHostStartup {
     /** Lets the dialog finish closing before closing its owner on the next JavaFX turn. */
     private CompletionStage<Void> cancel() {
         return CompletableFuture.runAsync(owner::close, Platform::runLater);
+    }
+
+    //  ● Optional sample data
+    /** Offers only pending versions after the workspace opens. Declining leaves the version marker unchanged. */
+    private static CompletionStage<Void> offerSampleData(Stage window, DbConnectionInfo connection, AppUser user) {
+        if (!window.isShowing()) {
+            return CompletableFuture.completedStage(null);
+        }
+        return background(() -> SampleData.getPendingVersions(connection)).thenComposeAsync(pending -> {
+            if (pending.length == 0 || !window.isShowing()) {
+                return CompletableFuture.<Void>completedStage(null);
+            }
+            String versions = Arrays.stream(pending).mapToObj(Integer::toString).collect(Collectors.joining("\n"));
+            String missing = Texts.L("MissingSampleDataVersions", "The following versions of sample data are not added to the database yet.");
+            String confirm = Texts.L("ConfirmAddSampleDataVersions", "Do you want to add those versions of sample data to the database?");
+            // Let JavaFX finish hiding the question before opening a second modal window.
+            return MessageBox.yesNo(missing + "\n\n" + versions + "\n\n" + confirm, window).thenComposeAsync(yes -> {
+                if (!yes || !window.isShowing()) {
+                    return CompletableFuture.completedStage(null);
+                }
+                return installSampleData(window, connection, user);
+            }, Platform::runLater);
+        }, Platform::runLater).exceptionallyComposeAsync(error -> {
+            String message = startupMessage(error);
+            LogBox.appendLine(message);
+            return window.isShowing() ? MessageBox.error(message, window) : CompletableFuture.completedStage(null);
+        }, Platform::runLater);
+    }
+    /** Installs all pending versions atomically and requests a restart only after a successful commit. */
+    private static CompletionStage<Void> installSampleData(Stage window, DbConnectionInfo connection, AppUser user) {
+        String progress = Texts.L("AddingSampleDataPleaseWait", "Adding sample data. Please wait...");
+        LogBox.appendLine(progress);
+        return run(window, progress, () -> {
+            SampleData.load(connection, user.id());
+            return null;
+        }).thenCompose(ignored -> {
+            if (!window.isShowing()) {
+                return CompletableFuture.completedStage(null);
+            }
+            String message = Texts.L("Done", "DONE") + ".\n\n" + Texts.L("ApplicationWillTerminateRestart",
+                    "The application will now terminate. Please restart the application.");
+            LogBox.appendLine(message);
+            // Close the owner on a separate event turn after the native dialog has been released.
+            return MessageBox.info(message, window).thenRunAsync(() -> {
+                if (window.isShowing()) {
+                    window.close();
+                }
+            }, Platform::runLater);
+        });
     }
 
     //  ● Startup diagnostics

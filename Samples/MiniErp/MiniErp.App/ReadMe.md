@@ -8,7 +8,7 @@ Dashboard shows sales, purchases, inventory and finance summaries. Enable **Open
 
 Use JDK 25 and Maven. Build the application and its dependencies from the repository root with `mvn -pl :minierp-app -am package`. The default build uses the application folder `Tripous.MiniErp.Java`.
 
-Choose an existing database or accept the suggested SQLite file `mini-erp.db3`. The application saves the connection after both schemas are ready. Create the first administrator, then sign in with that account on later launches. The sample records remain optional.
+Choose an existing database or accept the suggested SQLite file `mini-erp.db3`. The application saves the connection after both schemas are ready. Create the first administrator, then sign in with that account on later launches. After sign-in, Mini ERP lists any missing sample data versions. Choose **No** to continue and receive the offer again on the next launch. Choose **Yes** to install all pending versions in one transaction. After installation, acknowledge the message and restart the application. If installation fails, the changes are rolled back and the application stays open.
 
 Set `TRIPOUS_MINI_ERP_JAVA_CONNECTION` to a SQLite file path to override the default Java connection. Use a separate database from the C# sample.
 

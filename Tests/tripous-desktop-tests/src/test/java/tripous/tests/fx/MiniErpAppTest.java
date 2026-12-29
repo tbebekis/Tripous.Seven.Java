@@ -51,6 +51,7 @@ import tripous.desktop.fx.DesktopRegistry;
 import tripous.desktop.fx.FirstRunDialog;
 import tripous.desktop.fx.LoginDialog;
 import tripous.desktop.fx.MessageBox;
+import tripous.desktop.fx.PleaseWaitDialog;
 import tripous.desktop.fx.Ui;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -115,6 +116,77 @@ class MiniErpAppTest {
         });
         awaitFx(() -> !dialog.isShowing(), "Dialog did not close");
     }
+
+    //  ● Sample data
+    /** Answers the actual workspace dialog after checking its owner and text. */
+    private static void answer(String title, String expected, String button) throws Exception {
+        awaitFx(() -> find(MessageBox.class) != null, title);
+        onFx(() -> {
+            var dialog = find(MessageBox.class);
+            assertSame(AppHost.mainWindow(), dialog.getOwner());
+            assertEquals(title, dialog.getTitle());
+            assertNull(find(PleaseWaitDialog.class));
+            var text = ((TextArea) dialog.getScene().lookup(".text-area")).getText();
+            assertTrue(text.contains(expected), title);
+            assertFalse(text.contains("synthetic-value"));
+            dialog.getScene().getRoot().lookupAll(".button").stream().filter(Button.class::isInstance)
+                    .map(Button.class::cast).filter(btn -> button.equals(btn.getText())).findFirst().orElseThrow().fire();
+            return null;
+        });
+    }
+    /** Fails on the final draft so both earlier versions must roll back together. */
+    private static void sampleData(String scenario) throws Exception {
+        var connection = Db.getDefaultConnectionInfo();
+        var store = AppHost.store();
+        assertArrayEquals(new int[]{1, 2}, SampleData.getPendingVersions(connection));
+        if (scenario.equals("close")) {
+            awaitFx(() -> find(MessageBox.class) != null, "Pending sample data");
+            onFx(() -> {
+                var dialog = find(MessageBox.class);
+                assertEquals("Question", dialog.getTitle());
+                // Queue closure before the confirmation continuation runs.
+                Platform.runLater(AppHost.mainWindow()::close);
+                dialog.getScene().getRoot().lookupAll(".button").stream().filter(Button.class::isInstance)
+                        .map(Button.class::cast).filter(btn -> "Yes".equals(btn.getText())).findFirst().orElseThrow().fire();
+                return null;
+            });
+            onFx(() -> {
+                assertFalse(AppHost.mainWindow().isShowing());
+                assertNull(find(PleaseWaitDialog.class));
+                assertNull(find(MessageBox.class));
+                return null;
+            });
+            assertArrayEquals(new int[]{1, 2}, SampleData.getPendingVersions(connection));
+            return;
+        }
+        boolean fail = scenario.equals("restart");
+        boolean install = scenario.equals("required");
+        if (fail) {
+            store.execSql("""
+                    create trigger RejectSample before insert on Trade
+                    begin
+                        select raise(abort, 'Password=synthetic-value');
+                    end
+                    """);
+        }
+        answer("Question", "\n1\n2\n", fail || install ? "Yes" : "No");
+        if (install) {
+            answer("Information", "Please restart", "Close");
+            awaitFx(() -> !AppHost.mainWindow().isShowing(), "Workspace still open after sample installation");
+            assertFalse(SampleData.isPending(connection));
+            assertEquals(AppHost.commandContext().currentUser().id(),
+                    store.stringResult("select CreatedBy from Trade where Code='DRAFT-SO-SAMPLE-001'"));
+            return;
+        }
+        if (fail) {
+            answer("Error", "sensitive details omitted", "Close");
+            store.execSql("drop trigger RejectSample");
+        }
+        assertTrue(onFx(() -> AppHost.mainWindow().isShowing()));
+        assertArrayEquals(new int[]{1, 2}, SampleData.getPendingVersions(connection));
+        assertEquals(0, store.integerResult("select count(*) from CustomerCategory", -1));
+    }
+
     //  ● Workspace
     /** Dispatches through the authenticated registry on the JavaFX thread. */
     private static Object execute(String name) throws Exception {
@@ -124,7 +196,10 @@ class MiniErpAppTest {
     private static void workspace(boolean admin) throws Exception {
         awaitFx(() -> AppHost.contentHandler() != null || find(MessageBox.class) != null, "Workspace startup");
         onFx(() -> {
-            assertNull(find(MessageBox.class));
+            var dialog = find(MessageBox.class);
+            if (dialog != null) {
+                assertEquals("Question", dialog.getTitle());
+            }
             assertNull(AppHost.startupMainWindow());
             assertSame(AppHost.mainWindow(), Ui.mainWindow());
             assertTrue(AppHost.mainWindow().isShowing());
@@ -242,6 +317,10 @@ class MiniErpAppTest {
         } else if (scenario.equals("user")) {
             submit(LoginDialog.class, "sample-test-2!", "second");
             workspace(false);
+            assertFalse(SampleData.isPending(Db.getDefaultConnectionInfo()));
+            assertEquals(1, AppHost.store().integerResult("select count(*) from Trade where Code='DRAFT-SO-SAMPLE-001'", 0));
+            forms();
+            assertNull(onFx(() -> find(MessageBox.class)));
             return;
         } else if (scenario.equals("reject")) {
             for (int i = 0; i < 3; i++) {
@@ -251,7 +330,7 @@ class MiniErpAppTest {
             awaitFx(() -> !Ui.mainWindow().isShowing(), "Startup still open");
             assertNull(AppHost.commandContext());
             return;
-        } else if (!development || scenario.equals("required") || scenario.equals("multiple")) {
+        } else if (!development || scenario.equals("close") || scenario.equals("required") || scenario.equals("multiple")) {
             submit(LoginDialog.class, "incorrect");
             submit(LoginDialog.class, "sample-test-1!");
         }
@@ -261,7 +340,7 @@ class MiniErpAppTest {
         assertEquals(development ? "Tripous.MiniErp.Java.Development" : "Tripous.MiniErp.Java", SysConfig.appName());
         assertEquals(72, DesktopRegistry.forms().size());
         assertEquals(4, DataRegistry.selectViews().size());
-        assertTrue(SampleData.isPending(Db.getDefaultConnectionInfo()));
+        sampleData(scenario);
         assertTrue(AppHost.store().integerResult("select count(*) from SYS_LOG where LogSource='MiniErp'", 0) > 0);
         assertTrue(context.currentUser().isGod());
         assertEquals("tester", context.currentUser().userName());
@@ -314,6 +393,7 @@ class MiniErpAppTest {
             launch("multiple", "");
             launch("named", "tester");
         }
+        launch("close", "");
         launch("required", "tester");
         launch("user", "");
     }
