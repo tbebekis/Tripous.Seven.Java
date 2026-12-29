@@ -14,4 +14,6 @@ module minierp.remapp {
     requires tripous.remoteops;
     requires java.net.http;
     requires javafx.fxml;
+
+    opens minierp.remapp to tripous, tools.jackson.databind;
 }
