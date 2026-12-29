@@ -34,7 +34,7 @@ final class AppHostForms {
     private CompletionStage<IDataModule> createDataSource(String name) {
         var form = registry.findForm(name);
         var module = form == null ? null : registry.findModule(form.module());
-        if (module == null || !supported(form) || !form.canAccess(context.currentUser()) || !module.canAccess(context.currentUser()))
+        if (module == null || !form.canAccess(context.currentUser()) || !module.canAccess(context.currentUser()))
             return CompletableFuture.failedStage(new IllegalStateException("Form unavailable: " + name));
         var client = new DataModuleRemClient(AppHost.api(), module.name(), registry);
         return RemoteFormDataModule.createAsync(client, module);
@@ -53,10 +53,6 @@ final class AppHostForms {
     }
 
     //  ● Navigation
-    /** Keeps account management out of the generic record editor, including reference dialogs. */
-    static boolean supported(FormDef form) {
-        return !"SysAppUsers".equalsIgnoreCase(form.module());
-    }
     /** Attaches the content pager when the main window opens. */
     void setContent(AppFormPagerHandler value) {
         content = value;

@@ -44,6 +44,24 @@ public final class AppHost {
     private static CompletableFuture<Void> logout;
     private static boolean signingOut;
 
+    //  ● API transport
+    /** Builds a desktop request for the active session. */
+    private static CompletionStage<Map<String, Object>> send(String name, Map<String, Object> parameters) {
+        var request = new RemoteRequest();
+        request.setId(UUID.randomUUID().toString());
+        request.setClientType(RemoteClientType.Desktop);
+        request.setOperationName(name);
+        parameters.forEach(request::setParam);
+        return api.executeAsync(request);
+    }
+    /** Preserves the business error supplied by the API. */
+    private static Map<String, Object> checked(Map<String, Object> result, String fallback) {
+        if (!Boolean.TRUE.equals(result.get("IsSuccess")))
+            throw new IllegalStateException(result.get("ErrorText") instanceof String message
+                    && !message.isBlank() ? message : fallback);
+        return result;
+    }
+
     //  ● Diagnostics
     /** Forwards SQL and application diagnostics when the desktop log is available. */
     static void log(String text) {
@@ -91,17 +109,7 @@ public final class AppHost {
     }
     /** Attaches structured parameters and preserves validation messages from the API. */
     static CompletionStage<Map<String, Object>> operation(String name, Map<String, Object> parameters) {
-        var request = new RemoteRequest();
-        request.setId(UUID.randomUUID().toString());
-        request.setClientType(RemoteClientType.Desktop);
-        request.setOperationName(name);
-        parameters.forEach(request::setParam);
-        return api.executeAsync(request).thenApply(result -> {
-            if (!Boolean.TRUE.equals(result.get("IsSuccess")))
-                throw new IllegalStateException(result.get("ErrorText") instanceof String message
-                        && !message.isBlank() ? message : "Could not execute " + name + ".");
-            return result;
-        });
+        return send(name, parameters).thenApply(result -> checked(result, "Could not execute " + name + "."));
     }
     /** Transfers ownership only after the session definitions and commands are ready. */
     static void signedIn(StartupMainWindow startup, AppHostUI ui, AppHostCommands commands) throws IOException {
@@ -126,6 +134,27 @@ public final class AppHost {
         }
         startup.setOnHiding(null);
         startup.close();
+    }
+
+    //  ● Accounts
+    /** Keeps transport and serialization details out of account dialogs and logs. */
+    static CompletionStage<Void> accountOperation(String name, Map<String, Object> parameters) {
+        return CompletableFuture.completedStage(name).thenCompose(operation -> send(operation, parameters))
+                .handle((result, failure) -> {
+                    if (failure != null)
+                        throw new IllegalStateException("The account operation could not reach the API.");
+                    checked(result, "The account operation failed.");
+                    return null;
+                });
+    }
+    /** Creates a standard user through the signed-in administrator's session. */
+    public static CompletionStage<Void> createUser(String userName, String fullName, String password) {
+        return accountOperation("AppUser.Create", Map.of(
+                "UserName", userName, "FullName", fullName, "Password", password));
+    }
+    /** Asks the API to reset the selected account and revoke its sessions. */
+    public static CompletionStage<Void> resetPassword(String userId, String password) {
+        return accountOperation("AppUser.ResetPassword", Map.of("UserId", userId, "NewPassword", password));
     }
 
     //  ● Shutdown

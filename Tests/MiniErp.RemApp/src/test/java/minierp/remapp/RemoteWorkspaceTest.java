@@ -9,8 +9,10 @@
 package minierp.remapp;
 
 import java.net.URI;
+import java.net.http.HttpClient;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.SSLContext;
 
@@ -33,15 +35,15 @@ import minierp.remapp.apphost.AppHost;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import tripous.CommandDef;
+import tripous.StartupStep;
 import tripous.SysConfig;
+import tripous.Texts;
 import tripous.UserLevel;
 import tripous.data.ConfigScope;
 import tripous.data.Db;
 import tripous.data.DbConfig;
 import tripous.data.SqlStore;
 import tripous.desktop.fx.*;
-import tripous.remoteops.RemoteClientType;
-import tripous.remoteops.RemoteRequest;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -81,7 +83,8 @@ class RemoteWorkspaceTest extends StartupFixture {
             assertEquals(admin, names.contains("SysLog"));
             assertEquals(admin, names.contains("SysLang"));
             assertEquals(admin, names.contains("ConnectionInfo"));
-            assertFalse(names.contains("SysAppUsers"));
+            assertEquals(admin, names.contains("SysAppUsers"));
+            assertTrue(names.contains("ChangePassword"));
             assertFalse(names.contains("StringResources"));
             assertTrue(names.contains("ApplicationSettings"));
             var bar = main.getScene().lookup("#pnlToolBar");
@@ -364,19 +367,121 @@ class RemoteWorkspaceTest extends StartupFixture {
         open(main, "SysLog");
     }
 
-    //  ● Sessions
-    /** Creates an ordinary account using the signed-in administrator. */
-    private static void createUser(String password) throws Exception {
-        var request = new RemoteRequest();
-        request.setId(UUID.randomUUID().toString());
-        request.setClientType(RemoteClientType.Desktop);
-        request.setOperationName("AppUser.Create");
-        request.setParam("UserName", "regular");
-        request.setParam("FullName", "Regular User");
-        request.setParam("Password", password);
-        var response = fx(AppHost::api).executeAsync(request).toCompletableFuture().get(10, TimeUnit.SECONDS);
-        assertEquals(true, response.get("IsSuccess"));
+    //  ● Account administration
+    /** Opens the real Home menu so the form rechecks the selected page and user. */
+    private static void home(RemoteAppUsersForm form, String caption) {
+        var button = form.lookupAll(".button").stream().filter(Button.class::isInstance).map(Button.class::cast)
+                .filter(item -> item.getContextMenu() != null && item.getContextMenu().getItems().stream()
+                        .anyMatch(command -> caption.equals(command.getText()))).findFirst().orElseThrow();
+        button.fire();
+        var menu = button.getContextMenu();
+        var item = menu.getItems().stream().filter(command -> caption.equals(command.getText()))
+                .findFirst().orElseThrow();
+        assertFalse(item.isDisable());
+        menu.hide();
+        item.fire();
     }
+    /** Submits an administrative reset or a personal password change. */
+    private static void passwordDialog(String current, String replacement, String expected) throws Exception {
+        var prompt = window(ChangePasswordDialog.class);
+        fx(() -> {
+            if (current != null)
+                editor(prompt, Texts.L("Current Password")).setText(current);
+            editor(prompt, Texts.L("New Password")).setText(replacement);
+            editor(prompt, Texts.L("Confirm Password")).setText(replacement);
+            press(prompt, "OK");
+            return null;
+        });
+        var result = window(MessageBox.class);
+        fx(() -> {
+            var text = ((TextArea) result.getScene().lookup(".text-area")).getText();
+            assertFalse(text.contains(replacement));
+            if (current != null)
+                assertFalse(text.contains(current));
+            assertEquals(expected, text);
+            press(result, "Close");
+            return null;
+        });
+        until(() -> result.isShowing() ? null : Boolean.TRUE);
+    }
+    /** Confirms server-side revocation while the other client still holds its access token. */
+    private static void assertRevoked(WebApiClient probe) {
+        var rejection = assertThrows(ExecutionException.class,
+                () -> probe.getStartupInfo(true).toCompletableFuture().get(10, TimeUnit.SECONDS));
+        assertTrue(rejection.getCause().getMessage().contains("HTTP 401"));
+    }
+    /** Selects a remote profile and invokes the reset command on its item page. */
+    private static void reset(RemoteAppUsersForm users, String name, String password, String expected) throws Exception {
+        var row = until(() -> users.canExecute(DataFormAction.Home)
+                ? users.dataFormContext().dataSource().listTable().findRow("UserName", name) : null);
+        fx(() -> {
+            users.dataFormContext().dataSource().listTable().setCurrentRow(row);
+            return users.execute(DataFormAction.Edit);
+        }).toCompletableFuture().get(10, TimeUnit.SECONDS);
+        fx(() -> {
+            assertEquals(name, users.currentRow().get("UserName"));
+            home(users, Texts.L("Change Password"));
+            return null;
+        });
+        passwordDialog(null, password, expected);
+    }
+    /** Creates a standard user via the shared profile tab and checks revocation after reset. */
+    private static void createAndReset(MainWindow main, WebApiClient probe, String password) throws Exception {
+        var users = assertInstanceOf(RemoteAppUsersForm.class, open(main, "SysAppUsers"));
+        fx(() -> {
+            assertNull(users.module());
+            assertFalse(users.canExecute(DataFormAction.Insert));
+            assertFalse(users.canExecute(DataFormAction.Delete));
+            home(users, Texts.L("Create User"));
+            return null;
+        });
+        String original = UUID.randomUUID().toString();
+        var create = window(FirstRunDialog.class);
+        fx(() -> {
+            editor(create, Texts.L("Full Name")).setText("Regular User");
+            editor(create, Texts.L("User Name")).setText("regular");
+            editor(create, Texts.L("Password")).setText(original);
+            editor(create, Texts.L("Confirm Password")).setText(original);
+            press(create, "OK");
+            return null;
+        });
+        until(() -> users.canExecute(DataFormAction.Home)
+                ? users.dataFormContext().dataSource().listTable().findRow("UserName", "regular") : null);
+        assertTrue(probe.signInAsync("regular", original).toCompletableFuture().get(10, TimeUnit.SECONDS));
+        reset(users, "regular", password, Texts.L("Password changed."));
+        assertRevoked(probe);
+        assertFalse(probe.signInAsync("regular", original).toCompletableFuture().get(10, TimeUnit.SECONDS));
+    }
+    /** Invokes the personal password command independently of the current data tab. */
+    private static void personalPassword(MainWindow main, String current, String replacement, String expected)
+            throws Exception {
+        fx(() -> {
+            select(main, "ChangePassword");
+            return null;
+        });
+        passwordDialog(current, replacement, expected);
+    }
+    /** Rejected changes retain both sessions and a successful change retains only the caller. */
+    private static void changePassword(MainWindow main, WebApiClient probe, String password, String replacement,
+                                       RemoteStartupTest.StartupOperations operations) throws Exception {
+        assertTrue(probe.signInAsync("regular", password).toCompletableFuture().get(10, TimeUnit.SECONDS));
+        operations.reject = "AppUser.ChangePassword";
+        try {
+            personalPassword(main, password, replacement, "The account operation could not reach the API.");
+        } finally {
+            operations.reject = null;
+        }
+        personalPassword(main, password.trim(), replacement, "The current password is incorrect.");
+        assertEquals(StartupStep.Ready,
+                probe.getStartupInfo(true).toCompletableFuture().get(10, TimeUnit.SECONDS).step());
+        personalPassword(main, password, replacement, Texts.L("Password changed."));
+        assertRevoked(probe);
+        assertEquals(StartupStep.Ready,
+                fx(AppHost::api).getStartupInfo(true).toCompletableFuture().get(10, TimeUnit.SECONDS).step());
+        assertFalse(probe.signInAsync("regular", password).toCompletableFuture().get(10, TimeUnit.SECONDS));
+    }
+
+    //  ● Sessions
     /** Exercises each role against a private HTTPS service and temporary SQLite installation. */
     @Test
     @Timeout(120)
@@ -389,14 +494,19 @@ class RemoteWorkspaceTest extends StartupFixture {
         String password = UUID.randomUUID().toString();
         var application = host(path);
         application.addPrimarySources(Set.of(RemoteStartupTest.SessionFilter.class, RemoteStartupTest.StartupOperations.class));
-        try (var server = application.run("--minierp.load-sample-data=true",
+        String resetPassword = " " + UUID.randomUUID() + " ";
+        String replacement = UUID.randomUUID().toString();
+        try (var http = HttpClient.newHttpClient();
+             var server = application.run("--minierp.load-sample-data=true",
                 "--minierp.connection-string=Data Source=" + folder.resolve("workspace.db3"),
                 "--minierp.bootstrap.user-name=tester", "--minierp.bootstrap.full-name=Test User",
                 "--minierp.bootstrap.password=" + password)) {
             var root = URI.create("https://127.0.0.1:" + server.getEnvironment().getRequiredProperty("local.server.port") + "/");
             new RemoteConnectionSettings(root.toString()).save(root);
             var app = new App();
+            var probe = new WebApiClient(http, root);
             var store = new SqlStore(Db.getDefaultConnectionInfo());
+            var operations = server.getBean(RemoteStartupTest.StartupOperations.class);
             var logouts = server.getBean(RemoteStartupTest.SessionFilter.class).logouts;
             int expected = 0;
             for (var level : new UserLevel[] {UserLevel.God, UserLevel.User, UserLevel.Admin}) {
@@ -407,7 +517,11 @@ class RemoteWorkspaceTest extends StartupFixture {
                 var dialog = window(LoginDialog.class);
                 fx(() -> {
                     editor(dialog, "User Name").setText(name);
-                    editor(dialog, "Password").setText(password);
+                    editor(dialog, "Password").setText(switch (level) {
+                        case God -> password;
+                        case User -> resetPassword;
+                        default -> replacement;
+                    });
                     var cboLanguage = (ComboBox<?>) dialog.getScene().lookup(".combo-box");
                     cboLanguage.getSelectionModel().select(cboLanguage.getItems().indexOf("el-GR"));
                     press(dialog, "OK");
@@ -416,8 +530,7 @@ class RemoteWorkspaceTest extends StartupFixture {
                 var main = ready(owner);
                 navigation(main, name, level);
                 if (level == UserLevel.God) {
-                    preferences(main, root, server.getBean(RemoteStartupTest.StartupOperations.class));
-                    createUser(password);
+                    preferences(main, root, operations);
                 } else if (level == UserLevel.User) {
                     var preferences = settings(main);
                     var cboEdit = themeEditor(preferences);
@@ -437,12 +550,18 @@ class RemoteWorkspaceTest extends StartupFixture {
                     theme(main, "Slate");
                 }
                 countries(main, store, level);
-                if (level == UserLevel.God)
+                if (level == UserLevel.God) {
+                    createAndReset(main, probe, resetPassword);
                     generalCommands(main);
-                if (level == UserLevel.Admin)
-                    diagnostics(main);
-                if (level == UserLevel.God)
                     pendingChanges(main);
+                } else if (level == UserLevel.User) {
+                    changePassword(main, probe, resetPassword, replacement, operations);
+                } else {
+                    diagnostics(main);
+                    var users = assertInstanceOf(RemoteAppUsersForm.class, open(main, "SysAppUsers"));
+                    reset(users, "tester", UUID.randomUUID().toString(),
+                            "Only a God user can reset a God account's password.");
+                }
                 assertEquals(expected, logouts.get());
                 fx(() -> {
                     if (level == UserLevel.Admin) {

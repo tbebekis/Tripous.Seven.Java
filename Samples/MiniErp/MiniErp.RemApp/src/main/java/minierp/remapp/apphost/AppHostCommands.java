@@ -15,10 +15,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 
 import javafx.application.Platform;
 import minierp.desktop.common.MainWindow;
+import minierp.remapp.RemoteAppUsersForm;
 import minierp.remapp.RemoteDataForm;
 import tripous.*;
 import tripous.data.DbServerType;
@@ -34,6 +36,22 @@ final class AppHostCommands {
     private final List<CommandDef> menu = new ArrayList<>();
 
     //  ● Server actions
+    /** Changes the signed-in user's password while retaining the initiating session. */
+    private CompletionStage<Void> changePassword(MainWindow main) {
+        return ChangePasswordDialog.showModal(context.currentUser().userName(), main).thenCompose(dialog -> {
+            if (!dialog.result())
+                return CompletableFuture.completedStage(null);
+            return AppHost.accountOperation("AppUser.ChangePassword", Map.of(
+                    "CurrentPassword", dialog.currentPassword(), "NewPassword", dialog.newPassword()))
+                    .handle((ignored, failure) -> failure instanceof CompletionException ? failure.getCause() : failure)
+                    .thenComposeAsync(error -> {
+                        if (!main.isShowing() || main.getScene().getRoot().isDisabled())
+                            return CompletableFuture.completedStage(null);
+                        return error == null ? MessageBox.info(Texts.L("Password changed."), main)
+                                : MessageBox.error(error.getMessage(), main);
+                    }, Platform::runLater);
+        });
+    }
     /** Shows only the connection metadata returned by the API. */
     private CompletionStage<Void> connectionInfo(MainWindow main) {
         return AppHost.operation("App.ConnectionInfo").thenComposeAsync(result -> {
@@ -59,6 +77,7 @@ final class AppHostCommands {
     private void register(MainWindow main, AppHostForms forms, AppHostUI ui) {
         registry.register(definitions.get("ShowAppFolder").setSync(false).setAsync(true), user -> main.showAppFolder());
         registry.register(definitions.get("ApplicationSettings"), user -> ui.showApplicationSettings(main));
+        registry.register(definitions.get("ChangePassword"), user -> changePassword(main));
         registry.register(definitions.get("ToggleLog"), main::toggleLog);
         registry.register(definitions.get("ClearLog"), LogBox::clear);
         registry.register(definitions.get("ToggleCommands"), main::toggleLeftSidebar);
@@ -74,8 +93,6 @@ final class AppHostCommands {
                         "Explore sales, purchases, inventory and accounting workflows.", AppHost.class));
         definitions.insertBefore("Logout", about.setGroup("General"));
         for (var form : desktop.forms()) {
-            if (!AppHostForms.supported(form))
-                continue;
             var command = form.createShowCommand("book_open.png").setPlaceIn(CommandPlace.TreeView)
                     .setGroup(form.group()).setSync(false).setAsync(true);
             definitions.add(registry.register(command, user -> forms.open(form.name())));
@@ -125,7 +142,11 @@ final class AppHostCommands {
             definitions.add(command);
         for (var form : desktop.forms()) {
             var module = desktop.findModule(form.module());
-            var type = "SysLang".equalsIgnoreCase(module.name()) ? SysLanguagesForm.class : RemoteDataForm.class;
+            var type = switch (module.name().toUpperCase(Locale.ROOT)) {
+                case "SYSAPPUSERS" -> RemoteAppUsersForm.class;
+                case "SYSLANG" -> SysLanguagesForm.class;
+                default -> RemoteDataForm.class;
+            };
             form.setClassName(type.getName());
             var structure = module.factBoxes().find("Structure");
             if (structure != null)
@@ -142,6 +163,7 @@ final class AppHostCommands {
     AppHostForms bind(MainWindow main, AppHostUI ui) {
         TypeStore.register(RemoteDataForm.class);
         TypeStore.register(SysLanguagesForm.class);
+        TypeStore.register(RemoteAppUsersForm.class);
         var forms = new AppHostForms(main, desktop, context);
         register(main, forms, ui);
         buildNavigation(definitions);
