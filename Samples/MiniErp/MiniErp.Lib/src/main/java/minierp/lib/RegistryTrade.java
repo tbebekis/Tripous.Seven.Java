@@ -37,6 +37,14 @@ final class RegistryTrade {
         select.addFilter("ModifiedBy", "ModifiedBy", DataFieldType.String);
         select.addFilter("PostedBy", "PostedBy", DataFieldType.String);
         select.addFilter("CancelledBy", "CancelledBy", DataFieldType.String);
+        for (String group : List.of("Billing", "Shipping")) {
+            select.displayLabels().put(group + "Name", group + " Name");
+            select.displayLabels().put(group + "AddressLine1", group + " Address Line 1");
+            select.displayLabels().put(group + "AddressLine2", group + " Address Line 2");
+            select.displayLabels().put(group + "City", group + " City");
+            select.displayLabels().put(group + "Region", group + " Region");
+            select.displayLabels().put(group + "PostalCode", group + " Postal Code");
+        }
         select.columnTypes().put("Id", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("DocumentTypeId", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Code", EnumSet.of(DataColumnType.Text));

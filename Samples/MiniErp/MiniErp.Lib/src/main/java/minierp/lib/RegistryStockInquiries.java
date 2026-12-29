@@ -221,8 +221,12 @@ final class RegistryStockInquiries {
         select.addFilter("TradeType", "TradeType", DataFieldType.String);
         select.addFilter("UnitCost", "UnitCost", DataFieldType.Decimal);
         select.addFilter("UnitOfMeasure__Code", "UnitOfMeasure__Code", DataFieldType.String);
-        select.addFilter("UnitOfMeasure__Name", "UnitOfMeasure__Name", DataFieldType.String);
-        select.addFilter("UnitOfMeasureName", "UnitOfMeasureName", DataFieldType.String);
+        select.displayLabels().put("UnitOfMeasure__Name", "Current Unit");
+        select.addFilter("UnitOfMeasure__Name", "UnitOfMeasure__Name", DataFieldType.String)
+                .setTitleKey(select.displayLabels().get("UnitOfMeasure__Name"));
+        select.displayLabels().put("UnitOfMeasureName", "Recorded Unit");
+        select.addFilter("UnitOfMeasureName", "UnitOfMeasureName", DataFieldType.String)
+                .setTitleKey(select.displayLabels().get("UnitOfMeasureName"));
         select.addFilter("UnitRatio", "UnitRatio", DataFieldType.Decimal);
         select.addFilter("Warehouse__Code", "Warehouse__Code", DataFieldType.String);
         select.addFilter("Warehouse__Name", "Warehouse__Name", DataFieldType.String);
