@@ -1,0 +1,7 @@
+<component name="ProjectRunConfigurationManager">
+    <configuration default="false" name="Mini ERP Remote" type="CompoundRunConfigurationType">
+        <toRun name="Mini ERP Web API - Development" type="MavenRunConfiguration" />
+        <toRun name="Mini ERP RemApp - Development" type="MavenRunConfiguration" />
+        <method v="2" />
+    </configuration>
+</component>

@@ -14,7 +14,7 @@
             </option>
         </MavenSettings>
         <method v="2">
-            <option name="Maven.BeforeRunTask" enabled="true" file="$PROJECT_DIR$/pom.xml" goal="-pl :samples-shared-web,:minierp-lib,:tripous-logging,:tripous-remoteops -am -P!development install -DskipTests" />
+            <option name="Maven.BeforeRunTask" enabled="true" file="$PROJECT_DIR$/pom.xml" goal="-pl :samples-shared-web,:minierp-lib,:tripous-logging,:tripous-remoteops,:minierp-remapp -am -P!development install -DskipTests" />
         </method>
     </configuration>
 </component>

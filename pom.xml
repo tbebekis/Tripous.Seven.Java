@@ -44,6 +44,19 @@
                 <module>Tests/tripous-desktop-tests</module>
             </modules>
         </profile>
+        <!-- The compound launch builds the API and client concurrently from the same checkout. -->
+        <profile>
+            <id>minierp-remapp-output</id>
+            <activation>
+                <property>
+                    <name>minierp.remapp.run</name>
+                    <value>true</value>
+                </property>
+            </activation>
+            <build>
+                <directory>${project.basedir}/target/remapp-run</directory>
+            </build>
+        </profile>
     </profiles>
 
     <properties>
