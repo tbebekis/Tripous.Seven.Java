@@ -43,6 +43,8 @@ final class RegistryJournalEntry {
         select.addFilter("TotalDebit", "TotalDebit", DataFieldType.Decimal);
         select.addFilter("TradeStatus", "TradeStatus", DataFieldType.String);
         select.addFilter("TradeType", "TradeType", DataFieldType.String);
+        select.addFilter("CancelledDocument__Code", "CancelledDocument__Code", DataFieldType.String);
+        select.addFilter("CancellationDocument__Code", "CancellationDocument__Code", DataFieldType.String);
         select.columnTypes().put("Id", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Code", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("DocumentTypeId", EnumSet.of(DataColumnType.Text));
@@ -61,7 +63,9 @@ final class RegistryJournalEntry {
         select.columnTypes().put("SourceId", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("DocumentCode", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("CancelledDocumentId", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("CancelledDocument__Code", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("CancellationDocumentId", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("CancellationDocument__Code", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("CreatedAt", EnumSet.of(DataColumnType.DateTime));
         select.columnTypes().put("CreatedBy", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("ModifiedAt", EnumSet.of(DataColumnType.DateTime));
@@ -161,9 +165,13 @@ final class RegistryJournalEntry {
                    JournalEntry.CancelledAt,
                    CancelledBy.UserName as CancelledBy,
                    DocumentType.Code as DocumentType__Code,
-                   DocumentType.Name as DocumentType__Name
+                   DocumentType.Name as DocumentType__Name,
+                   COALESCE(CancelledDocument.Code, '') as CancelledDocument__Code,
+                   COALESCE(CancellationDocument.Code, '') as CancellationDocument__Code
                 from
                   JournalEntry
+                    left join JournalEntry CancelledDocument on CancelledDocument.Id = JournalEntry.CancelledDocumentId
+                    left join JournalEntry CancellationDocument on CancellationDocument.Id = JournalEntry.CancellationDocumentId
                     left join DocumentType DocumentType on DocumentType.Id = JournalEntry.DocumentTypeId
                     left join %1$s CreatedBy on CreatedBy.Id = JournalEntry.CreatedBy
                     left join %1$s ModifiedBy on ModifiedBy.Id = JournalEntry.ModifiedBy

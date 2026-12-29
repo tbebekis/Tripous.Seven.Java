@@ -33,6 +33,8 @@ final class RegistryStockCount {
         select.addFilter("TradeType", "TradeType", DataFieldType.String);
         select.addFilter("Warehouse__Code", "Warehouse__Code", DataFieldType.String);
         select.addFilter("Warehouse__Name", "Warehouse__Name", DataFieldType.String);
+        select.addFilter("CancelledDocument__Code", "CancelledDocument__Code", DataFieldType.String);
+        select.addFilter("CancellationDocument__Code", "CancellationDocument__Code", DataFieldType.String);
         select.columnTypes().put("Id", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("DocumentTypeId", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Code", EnumSet.of(DataColumnType.Text));
@@ -43,7 +45,9 @@ final class RegistryStockCount {
         select.columnTypes().put("WarehouseId", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("CountDate", EnumSet.of(DataColumnType.Date));
         select.columnTypes().put("CancelledDocumentId", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("CancelledDocument__Code", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("CancellationDocumentId", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("CancellationDocument__Code", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("CreatedAt", EnumSet.of(DataColumnType.DateTime));
         select.columnTypes().put("CreatedBy", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("ModifiedAt", EnumSet.of(DataColumnType.DateTime));
@@ -120,9 +124,13 @@ final class RegistryStockCount {
                    COALESCE(DocumentType.Code, '') as DocumentType__Code,
                    COALESCE(DocumentType.Name, '') as DocumentType__Name,
                    COALESCE(Warehouse.Code, '') as Warehouse__Code,
-                   COALESCE(Warehouse.Name, '') as Warehouse__Name
+                   COALESCE(Warehouse.Name, '') as Warehouse__Name,
+                   COALESCE(CancelledDocument.Code, '') as CancelledDocument__Code,
+                   COALESCE(CancellationDocument.Code, '') as CancellationDocument__Code
                 from
                   StockCount
+                    left join StockCount CancelledDocument on CancelledDocument.Id = StockCount.CancelledDocumentId
+                    left join StockCount CancellationDocument on CancellationDocument.Id = StockCount.CancellationDocumentId
                     left join DocumentType DocumentType on DocumentType.Id = StockCount.DocumentTypeId
                     left join Warehouse Warehouse on Warehouse.Id = StockCount.WarehouseId
                     left join %1$s CreatedBy on CreatedBy.Id = StockCount.CreatedBy

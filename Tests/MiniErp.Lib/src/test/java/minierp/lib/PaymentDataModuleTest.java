@@ -84,8 +84,8 @@ class PaymentDataModuleTest extends RegistryVersion2Fixture {
                     .getField("FinanceMovementId").locator());
             try (var module = payment(names.get(i))) {
                 assertEquals(0, module.listSelect(select));
-                assertEquals(46, select.columnTypes().size());
-                assertEquals(6, module.getListFilterDefinitions(select).size());
+                assertEquals(48, select.columnTypes().size());
+                assertEquals(8, module.getListFilterDefinitions(select).size());
                 module.insert();
                 var row = module.currentRow();
                 assertEquals(TradeType.Financial.value(), row.get("TradeTypeId"));
@@ -465,8 +465,18 @@ class PaymentDataModuleTest extends RegistryVersion2Fixture {
                 where M.SourceId=:Original and R.SourceId=:Cancellation and M.TradeTypeId=R.TradeTypeId
                     and M.Amount=R.Amount and M.Direction=-R.Direction
                 """, -1, links));
+        // The partner and cash movements share document codes but point to distinct rows.
+        var movements = store().select("""
+                select Id, DocumentCode, CancellationMovementId from FinanceMovement where SourceId=:Original
+                """, new SqlParams().add("Original", originalId));
+        assertEquals(2, movements.rowCount());
+        for (var movement : movements.rows()) {
+            checkListLink("FinanceMovement", movement.get("CancellationMovementId"), "CancelledMovement",
+                    movement.get("Id"), movement.get("DocumentCode"));
+        }
         var entry = store().selectResults("""
-                select J.StatusId, J.CancelledAt, J.CancelledBy, P.CancelledAt as PaymentCancelledAt,
+                select J.Id, J.Code, R.Id as ReversalId, R.Code as ReversalCode,
+                       J.StatusId, J.CancelledAt, J.CancelledBy, P.CancelledAt as PaymentCancelledAt,
                        P.CancelledBy as PaymentCancelledBy
                 from JournalEntry J join JournalEntry R
                     on J.CancellationDocumentId=R.Id and R.CancelledDocumentId=J.Id
@@ -475,6 +485,8 @@ class PaymentDataModuleTest extends RegistryVersion2Fixture {
                 where P.Id=:Original and C.Id=:Cancellation and J.IsCancelled=1 and P.IsCancelled=1
                 """, links);
         assertNotNull(entry);
+        checkListLink("JournalEntry", entry.get("Id"), "CancellationDocument", entry.get("ReversalId"), entry.get("ReversalCode"));
+        checkListLink("JournalEntry", entry.get("ReversalId"), "CancelledDocument", entry.get("Id"), entry.get("Code"));
         assertEquals(TradeStatus.Cancelled.value(), ((Number) entry.get("StatusId")).intValue());
         assertNotNull(entry.get("CancelledAt"));
         assertEquals(entry.get("CancelledAt"), entry.get("PaymentCancelledAt"));
@@ -514,6 +526,8 @@ class PaymentDataModuleTest extends RegistryVersion2Fixture {
                 checkMovement(code, accountField, accountId, TradeType.Financial, receipt ? -1 : 1, "0");
                 checkJournal(code, id, receipt ? "10-3000" : "10-1000", receipt ? "10-2000" : "20-1000");
                 checkReversal(sourceId, id);
+                checkListLink(name, sourceId, "CancellationPayment", id, code);
+                checkListLink(name + "Cancellation", id, "CancelledPayment", sourceId, source.currentRow().get("Code"));
                 assertTrue(reversal.edit(id));
                 assertTrue(reversal.isPosted());
                 assertFalse(reversal.canCreateCancellation());

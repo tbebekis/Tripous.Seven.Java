@@ -113,19 +113,31 @@ class RegistryInquiryTest extends RegistryVersion2Fixture {
                 select 'balance', TradeTypeId, CurrencyId, PersonId, 0, MovementDate, Id
                 from FinanceMovement where Id='cancel'
                 """);
-        var balance = query("FinanceBalance", 1, 12, "TradeType", "Sales");
+        checkListLink("FinanceBalance", "balance", "LastMovement", "cancel", "CAN-001");
+        checkListLink("FinanceMovement", "sale", "CancellationMovement", "cancel", "CAN-001");
+        checkListLink("FinanceMovement", "cancel", "CancelledMovement", "sale", "SAL-001");
+        var balance = query("FinanceBalance", 1, 13, "TradeType", "Sales");
         assertEquals("CAN-001", balance.get("LastMovement__DocumentCode"));
-        var sale = query("FinanceMovement", 2, 23, "DocumentCode", "SAL-001");
+        var sale = query("FinanceMovement", 2, 25, "DocumentCode", "SAL-001");
         assertEquals("CAN-001", sale.get("CancellationMovement__DocumentCode"));
-        var cancellation = query("FinanceMovement", 2, 23, "DocumentCode", "CAN-001");
+        var cancellation = query("FinanceMovement", 2, 25, "DocumentCode", "CAN-001");
         assertEquals("SAL-001", cancellation.get("CancelledMovement__DocumentCode"));
+        store.execSql("update FinanceBalance set LastMovementId=null");
+        try (var module = DataRegistry.modules().get("FinanceBalance").create(context)) {
+            assertEquals(1, module.listSelect(module.moduleDef().selectList().getFirst()));
+            var row = module.listTable().rows().getFirst();
+            assertTrue(row.isNull("LastMovementId"));
+            assertEquals("", row.get("LastMovement__DocumentCode"));
+        }
     }
     /** Verifies the product, movement and unit snapshot on populated stock tables. */
     @Test
     void stock() throws SQLException {
-        var balance = query("StockBalance", 16, 8, "Product__Code", "000001");
+        var balance = query("StockBalance", 16, 9, "Product__Code", "000001");
         assertEquals("Coffee Machine", balance.get("Product__Name"));
         assertEquals("Piece", balance.get("LastMovement__UnitOfMeasureName"));
+        checkListLink("StockBalance", balance.get("Id"), "LastMovement", balance.get("LastMovementId"),
+                balance.get("LastMovement__DocumentCode"));
         var movement = query("StockMovement", 16, 23, "Product__Code", "000001");
         assertEquals("Piece", movement.get("UnitOfMeasureName"));
         assertEquals("UnitOfMeasure.Name", DataRegistry.modules().get("StockMovement").table()

@@ -30,6 +30,9 @@ final class RegistryTrade {
         select.addFilter("TradeStatus", "TradeStatus", DataFieldType.String);
         select.addFilter("ExternalRef", "ExternalRef", DataFieldType.String);
         select.addFilter("TotalAmount", "TotalAmount", DataFieldType.Decimal);
+        select.addFilter("Source__Code", "Source__Code", DataFieldType.String);
+        select.addFilter("CancelsTrade__Code", "CancelsTrade__Code", DataFieldType.String);
+        select.addFilter("CancelledByTrade__Code", "CancelledByTrade__Code", DataFieldType.String);
         select.columnTypes().put("Id", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("DocumentTypeId", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Code", EnumSet.of(DataColumnType.Text));
@@ -73,8 +76,11 @@ final class RegistryTrade {
         select.columnTypes().put("ShippingPostalCode", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("ShippingCountryId", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("SourceId", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("Source__Code", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("CancelsTradeId", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("CancelsTrade__Code", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("CancelledByTradeId", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("CancelledByTrade__Code", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("LinesAmount", EnumSet.of(DataColumnType.Currency));
         select.columnTypes().put("DiscountPercent", EnumSet.of(DataColumnType.Decimal));
         select.columnTypes().put("DiscountAmount", EnumSet.of(DataColumnType.Currency));
@@ -243,9 +249,15 @@ final class RegistryTrade {
                    COALESCE(BillingCountry.Code, '') as BillingCountry__Code,
                    COALESCE(BillingCountry.Name, '') as BillingCountry__Name,
                    COALESCE(ShippingCountry.Code, '') as ShippingCountry__Code,
-                   COALESCE(ShippingCountry.Name, '') as ShippingCountry__Name
+                   COALESCE(ShippingCountry.Name, '') as ShippingCountry__Name,
+                   COALESCE(SourceTrade.Code, '') as Source__Code,
+                   COALESCE(CancelsTrade.Code, '') as CancelsTrade__Code,
+                   COALESCE(CancelledByTrade.Code, '') as CancelledByTrade__Code
                 from
                   Trade
+                    left join Trade SourceTrade on SourceTrade.Id = Trade.SourceId
+                    left join Trade CancelsTrade on CancelsTrade.Id = Trade.CancelsTradeId
+                    left join Trade CancelledByTrade on CancelledByTrade.Id = Trade.CancelledByTradeId
                     left join DocumentType DocumentType on DocumentType.Id = Trade.DocumentTypeId
                     left join Person Person on Person.Id = Trade.PersonId
                     left join TaxBusinessGroup TaxBusinessGroup on TaxBusinessGroup.Id = Trade.TaxBusinessGroupId

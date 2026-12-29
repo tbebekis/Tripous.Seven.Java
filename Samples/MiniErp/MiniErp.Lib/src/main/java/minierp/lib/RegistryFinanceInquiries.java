@@ -51,7 +51,8 @@ final class RegistryFinanceInquiries {
                    CashAccount.Code as CashAccount__Code,
                    CashAccount.Name as CashAccount__Name,
                    CompanyBankAccount.Code as CompanyBankAccount__Code,
-                   CompanyBankAccount.Name as CompanyBankAccount__Name
+                   CompanyBankAccount.Name as CompanyBankAccount__Name,
+                   COALESCE(LastMovement.DocumentCode, '') as LastMovement__DocumentCode
                 from
                   FinanceBalance
                     left join Currency Currency on Currency.Id = FinanceBalance.CurrencyId
@@ -98,6 +99,7 @@ final class RegistryFinanceInquiries {
         select.addFilter("Person__Name", "Person__Name", DataFieldType.String);
         select.addFilter("Person__Title", "Person__Title", DataFieldType.String);
         select.addFilter("TradeType", "TradeType", DataFieldType.String);
+        select.addFilter("LastMovement__DocumentCode", "LastMovement__DocumentCode", DataFieldType.String);
         select.columnTypes().put("Id", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("TradeTypeId", EnumSet.of(DataColumnType.Integer));
         select.columnTypes().put("TradeType", EnumSet.of(DataColumnType.Text));
@@ -108,6 +110,7 @@ final class RegistryFinanceInquiries {
         select.columnTypes().put("Balance", EnumSet.of(DataColumnType.Currency));
         select.columnTypes().put("LastMovementDate", EnumSet.of(DataColumnType.Date));
         select.columnTypes().put("LastMovementId", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("LastMovement__DocumentCode", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Currency__Code", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Currency__Name", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Person__Code", EnumSet.of(DataColumnType.Text));
@@ -162,9 +165,13 @@ final class RegistryFinanceInquiries {
                    Currency.Code as Currency__Code,
                    Currency.Name as Currency__Name,
                    DocumentType.Code as DocumentType__Code,
-                   DocumentType.Name as DocumentType__Name
+                   DocumentType.Name as DocumentType__Name,
+                   COALESCE(CancelledMovement.DocumentCode, '') as CancelledMovement__DocumentCode,
+                   COALESCE(CancellationMovement.DocumentCode, '') as CancellationMovement__DocumentCode
                 from
                   FinanceMovement
+                    left join FinanceMovement CancelledMovement on CancelledMovement.Id = FinanceMovement.CancelledMovementId
+                    left join FinanceMovement CancellationMovement on CancellationMovement.Id = FinanceMovement.CancellationMovementId
                     left join Person Person on Person.Id = FinanceMovement.PersonId
                     left join CashAccount CashAccount on CashAccount.Id = FinanceMovement.CashAccountId
                     left join CompanyBankAccount CompanyBankAccount on CompanyBankAccount.Id = FinanceMovement.CompanyBankAccountId
@@ -248,6 +255,8 @@ final class RegistryFinanceInquiries {
         select.addFilter("SourceModule", "SourceModule", DataFieldType.String);
         select.addFilter("SourceTable", "SourceTable", DataFieldType.String);
         select.addFilter("TradeType", "TradeType", DataFieldType.String);
+        select.addFilter("CancelledMovement__DocumentCode", "CancelledMovement__DocumentCode", DataFieldType.String);
+        select.addFilter("CancellationMovement__DocumentCode", "CancellationMovement__DocumentCode", DataFieldType.String);
         select.columnTypes().put("Id", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("TradeTypeId", EnumSet.of(DataColumnType.Integer));
         select.columnTypes().put("TradeType", EnumSet.of(DataColumnType.Text));
@@ -266,7 +275,9 @@ final class RegistryFinanceInquiries {
         select.columnTypes().put("SourceTable", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("SourceId", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("CancelledMovementId", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("CancelledMovement__DocumentCode", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("CancellationMovementId", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("CancellationMovement__DocumentCode", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Remarks", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("CreatedAt", EnumSet.of(DataColumnType.DateTime));
         select.columnTypes().put("CreatedBy", EnumSet.of(DataColumnType.Text));

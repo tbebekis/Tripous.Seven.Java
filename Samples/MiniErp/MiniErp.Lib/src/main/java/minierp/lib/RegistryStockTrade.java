@@ -46,6 +46,8 @@ final class RegistryStockTrade {
         select.addFilter("TradeType", "TradeType", DataFieldType.String);
         select.addFilter("Warehouse__Code", "Warehouse__Code", DataFieldType.String);
         select.addFilter("Warehouse__Name", "Warehouse__Name", DataFieldType.String);
+        select.addFilter("CancelsStockTrade__Code", "CancelsStockTrade__Code", DataFieldType.String);
+        select.addFilter("CancelledByStockTrade__Code", "CancelledByStockTrade__Code", DataFieldType.String);
         select.columnTypes().put("Id", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("DocumentTypeId", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Code", EnumSet.of(DataColumnType.Text));
@@ -64,7 +66,9 @@ final class RegistryStockTrade {
         select.columnTypes().put("TotalCostAmount", EnumSet.of(DataColumnType.Currency));
         select.columnTypes().put("Remarks", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("CancelsStockTradeId", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("CancelsStockTrade__Code", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("CancelledByStockTradeId", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("CancelledByStockTrade__Code", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("CreatedAt", EnumSet.of(DataColumnType.DateTime));
         select.columnTypes().put("CreatedBy", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("ModifiedAt", EnumSet.of(DataColumnType.DateTime));
@@ -172,9 +176,13 @@ final class RegistryStockTrade {
                    COALESCE(Warehouse.Code, '') as Warehouse__Code,
                    COALESCE(Warehouse.Name, '') as Warehouse__Name,
                    COALESCE(ToWarehouse.Code, '') as ToWarehouse__Code,
-                   COALESCE(ToWarehouse.Name, '') as ToWarehouse__Name
+                   COALESCE(ToWarehouse.Name, '') as ToWarehouse__Name,
+                   COALESCE(CancelsStockTrade.Code, '') as CancelsStockTrade__Code,
+                   COALESCE(CancelledByStockTrade.Code, '') as CancelledByStockTrade__Code
                 from
                   StockTrade
+                    left join StockTrade CancelsStockTrade on CancelsStockTrade.Id = StockTrade.CancelsStockTradeId
+                    left join StockTrade CancelledByStockTrade on CancelledByStockTrade.Id = StockTrade.CancelledByStockTradeId
                     left join DocumentType DocumentType on DocumentType.Id = StockTrade.DocumentTypeId
                     left join Warehouse Warehouse on Warehouse.Id = StockTrade.WarehouseId
                     left join Warehouse ToWarehouse on ToWarehouse.Id = StockTrade.ToWarehouseId

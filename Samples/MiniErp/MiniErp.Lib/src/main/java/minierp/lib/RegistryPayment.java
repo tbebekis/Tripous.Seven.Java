@@ -27,6 +27,8 @@ final class RegistryPayment {
         select.addFilter("Person__Name", "Person__Name", DataFieldType.String);
         select.addFilter("TradeStatus", "TradeStatus", DataFieldType.String);
         select.addFilter("Amount", "Amount", DataFieldType.Decimal);
+        select.addFilter("CancelledPayment__Code", "CancelledPayment__Code", DataFieldType.String);
+        select.addFilter("CancellationPayment__Code", "CancellationPayment__Code", DataFieldType.String);
         select.columnTypes().put("Id", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("DocumentTypeId", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Code", EnumSet.of(DataColumnType.Text));
@@ -51,7 +53,9 @@ final class RegistryPayment {
         select.columnTypes().put("UnappliedAmount", EnumSet.of(DataColumnType.Currency));
         select.columnTypes().put("ExternalRef", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("CancelledPaymentId", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("CancelledPayment__Code", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("CancellationPaymentId", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("CancellationPayment__Code", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("CreatedAt", EnumSet.of(DataColumnType.DateTime));
         select.columnTypes().put("CreatedBy", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("ModifiedAt", EnumSet.of(DataColumnType.DateTime));
@@ -160,9 +164,13 @@ final class RegistryPayment {
                    COALESCE(CompanyBankAccount.Code, '') as CompanyBankAccount__Code,
                    COALESCE(CompanyBankAccount.Name, '') as CompanyBankAccount__Name,
                    COALESCE(Currency.Code, '') as Currency__Code,
-                   COALESCE(Currency.Name, '') as Currency__Name
+                   COALESCE(Currency.Name, '') as Currency__Name,
+                   COALESCE(CancelledPayment.Code, '') as CancelledPayment__Code,
+                   COALESCE(CancellationPayment.Code, '') as CancellationPayment__Code
                 from
                   Payment
+                    left join Payment CancelledPayment on CancelledPayment.Id = Payment.CancelledPaymentId
+                    left join Payment CancellationPayment on CancellationPayment.Id = Payment.CancellationPaymentId
                     left join DocumentType DocumentType on DocumentType.Id = Payment.DocumentTypeId
                     left join Person Person on Person.Id = Payment.PersonId
                     left join PaymentMethod PaymentMethod on PaymentMethod.Id = Payment.PaymentMethodId

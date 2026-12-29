@@ -55,13 +55,36 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
                 var type = store().stringResult("select Id from DocumentType where Code='" + code + "'");
                 int expected = store().integerResult("select count(*) from Trade where DocumentTypeId='" + type + "'", -1);
                 assertEquals(expected, module.listSelect(select));
-                assertEquals(97, select.columnTypes().size());
-                assertEquals(7, module.getListFilterDefinitions(select).size());
+                assertEquals(100, select.columnTypes().size());
+                assertEquals(10, module.getListFilterDefinitions(select).size());
                 for (var row : module.listTable().rows()) {
                     assertEquals(type, row.get("DocumentTypeId"));
                 }
                 assertSame(module.itemTable(), module.getTable("TradeTax").master());
                 assertSame(module.getTable("TradeLine"), module.getTable("TradeLineTax").master());
+            }
+        }
+    }
+    /** Every sales and purchase list retains documents with no source or cancellation. */
+    @Test
+    void listLinks() throws SQLException {
+        for (String family : List.of("Sales", "Purchase")) {
+            for (String kind : List.of("Order", "DeliveryNote", "Invoice", "CreditNote", "Cancellation", "Return")) {
+                String name = family + kind;
+                try (var module = open(name)) {
+                    var select = module.moduleDef().selectList().getFirst();
+                    assertEquals(name.equals("SalesOrder") ? 1 : 0, module.listSelect(select), name);
+                    var filters = module.getListFilterDefinitions(select);
+                    for (String alias : List.of("Source", "CancelsTrade", "CancelledByTrade")) {
+                        String field = alias + "__Code";
+                        assertNotNull(module.listTable().findColumn(field), name);
+                        assertEquals(DataFieldType.String, filters.get(field).filterDataType());
+                        for (var row : module.listTable().rows()) {
+                            assertTrue(row.isNull(alias + "Id"));
+                            assertEquals("", row.get(field));
+                        }
+                    }
+                }
             }
         }
     }
@@ -1061,8 +1084,9 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
                 assertTrue(delivery.edit(id));
                 try (var invoice = delivery.createTransformedDocument(family + "Invoice", "InvoicedQuantity")) {
                     assertEquals(delivery.currentRow().get("PersonId"), invoice.currentRow().get("PersonId"));
-                    invoice.commit(true);
+                    var invoiceId = invoice.commit(true);
                     invoice.post();
+                    checkListLink(family + "Invoice", invoiceId, "Source", id, delivery.currentRow().get("Code"));
                 }
                 assertThrows(IllegalStateException.class,
                         () -> delivery.createTransformedDocument(family + "Invoice", "InvoicedQuantity"));
@@ -1264,8 +1288,10 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
                             undo.post();
                         }
                         assertTrue(invoice.canCancelInvoice());
-                        reversal.post();
+                        var reversalCode = reversal.post();
                         assertTrue(invoice.edit(id));
+                        checkListLink(family + "Invoice", id, "CancelledByTrade", reversalId, reversalCode);
+                        checkListLink(target, reversalId, "CancelsTrade", id, invoice.currentRow().get("Code"));
                         assertEquals(TradeStatus.Cancelled, invoice.status());
                         assertEquals(reversalId, invoice.currentRow().get("CancelledByTradeId"));
                         assertFalse(invoice.canCancelInvoice());

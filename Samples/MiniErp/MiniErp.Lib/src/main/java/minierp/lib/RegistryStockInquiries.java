@@ -48,7 +48,8 @@ final class RegistryStockInquiries {
                    Product.Code as Product__Code,
                    Product.Name as Product__Name,
                    Warehouse.Code as Warehouse__Code,
-                   Warehouse.Name as Warehouse__Name
+                   Warehouse.Name as Warehouse__Name,
+                   COALESCE(LastMovement.DocumentCode, '') as LastMovement__DocumentCode
                 from
                   StockBalance
                     left join Product Product on Product.Id = StockBalance.ProductId
@@ -90,6 +91,7 @@ final class RegistryStockInquiries {
         select.addFilter("TotalCostAmount", "TotalCostAmount", DataFieldType.Decimal);
         select.addFilter("Warehouse__Code", "Warehouse__Code", DataFieldType.String);
         select.addFilter("Warehouse__Name", "Warehouse__Name", DataFieldType.String);
+        select.addFilter("LastMovement__DocumentCode", "LastMovement__DocumentCode", DataFieldType.String);
         select.columnTypes().put("Id", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("ProductId", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("WarehouseId", EnumSet.of(DataColumnType.Text));
@@ -98,6 +100,7 @@ final class RegistryStockInquiries {
         select.columnTypes().put("AverageUnitCost", EnumSet.of(DataColumnType.Decimal));
         select.columnTypes().put("LastMovementDate", EnumSet.of(DataColumnType.Date));
         select.columnTypes().put("LastMovementId", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("LastMovement__DocumentCode", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Product__Code", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Product__Name", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Warehouse__Code", EnumSet.of(DataColumnType.Text));

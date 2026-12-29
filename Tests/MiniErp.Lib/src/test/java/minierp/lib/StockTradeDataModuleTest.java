@@ -97,8 +97,8 @@ class StockTradeDataModuleTest extends RegistryVersion2Fixture {
             assertFalse(module.hasChanges());
             var select = module.moduleDef().selectList().getFirst();
             assertEquals(1, module.listSelect(select));
-            assertEquals(24, module.getListFilterDefinitions(select).size());
-            assertEquals(33, select.columnTypes().size());
+            assertEquals(26, module.getListFilterDefinitions(select).size());
+            assertEquals(35, select.columnTypes().size());
         }
     }
     /** Checks rounding order, alternate units, totals and remote calculations. */
@@ -377,6 +377,8 @@ class StockTradeDataModuleTest extends RegistryVersion2Fixture {
                 var reversalId = reversal.commit(true);
                 competing.commit(true);
                 var code = reversal.post();
+                checkListLink("StockTrade", source.id(), "CancelledByStockTrade", reversalId, code);
+                checkListLink("StockTrade", reversalId, "CancelsStockTrade", source.id(), source.currentRow().get("Code"));
                 var movement = balance(warehouse, "24", "192", "8");
                 assertEquals(code, movement.get("DocumentCode"));
                 amount(movement, "UnitCost", "4");

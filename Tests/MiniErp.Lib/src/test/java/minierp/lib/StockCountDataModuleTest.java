@@ -99,8 +99,23 @@ class StockCountDataModuleTest extends RegistryVersion2Fixture {
             module.commit(true);
             var select = module.moduleDef().selectList().getFirst();
             assertEquals(1, module.listSelect(select));
-            assertEquals(12, module.getListFilterDefinitions(select).size());
-            assertEquals(19, select.columnTypes().size());
+            assertEquals(14, module.getListFilterDefinitions(select).size());
+            assertEquals(21, select.columnTypes().size());
+        }
+    }
+    /** Exercises both list references with a linked pair of saved counts. */
+    @Test
+    void relatedCounts() throws SQLException {
+        try (var first = count(); var second = count()) {
+            draft(first, 9);
+            var original = first.commit(true);
+            draft(second, 10);
+            var reversal = second.commit(true);
+            var params = new SqlParams().add("Original", original).add("Reversal", reversal);
+            store().execSql("update StockCount set CancellationDocumentId=:Reversal where Id=:Original", params);
+            store().execSql("update StockCount set CancelledDocumentId=:Original where Id=:Reversal", params);
+            checkListLink("StockCount", original, "CancellationDocument", reversal, second.currentRow().get("Code"));
+            checkListLink("StockCount", reversal, "CancelledDocument", original, first.currentRow().get("Code"));
         }
     }
     /** Rejects duplicate products and negative counts or prices. */

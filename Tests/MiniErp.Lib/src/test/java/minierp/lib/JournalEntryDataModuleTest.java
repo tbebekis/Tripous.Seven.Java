@@ -111,8 +111,8 @@ class JournalEntryDataModuleTest extends RegistryVersion2Fixture {
             assertThrows(IllegalStateException.class, () -> module.delete(id));
             var select = def.selectList().getFirst();
             assertEquals(1, module.listSelect(select));
-            assertEquals(22, module.getListFilterDefinitions(select).size());
-            assertEquals(29, select.columnTypes().size());
+            assertEquals(24, module.getListFilterDefinitions(select).size());
+            assertEquals(31, select.columnTypes().size());
             for (var field : select.columnTypes().keySet()) {
                 assertNotNull(module.listTable().findColumn(field), field);
             }
