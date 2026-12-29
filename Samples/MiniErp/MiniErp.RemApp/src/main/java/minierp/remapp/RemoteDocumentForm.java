@@ -8,13 +8,17 @@
 
 package minierp.remapp;
 
+import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.function.BiFunction;
 
 import javafx.application.Platform;
 import javafx.scene.control.Button;
+import javafx.scene.control.ContextMenu;
+import javafx.scene.control.MenuItem;
 import javafx.scene.control.TextInputControl;
 import minierp.common.TradeStatus;
 import tripous.Strings;
@@ -22,22 +26,24 @@ import tripous.data.DataRow;
 import tripous.data.DataRowState;
 import tripous.desktop.fx.*;
 
-/** Previews and posts remote drafts and protects finalized documents. */
+/** Previews and posts remote drafts and creates related documents from posted items. */
 public final class RemoteDocumentForm extends RemoteDataForm {
     private Button btnCalculate;
     private Button btnPost;
+    private Button btnTransform;
     private Button btnEditProductName;
     private boolean calculating;
-    private boolean posting;
+    private boolean runningAction;
     private String postedId;
 
     //  ● Document state
     /** Reads the status from the current master, including payment and stock documents. */
-    private boolean isDraft() {
+    private boolean hasStatus(TradeStatus expected) {
         var row = currentRow();
         String field = isTrade() ? "TradeStatusId" : "StatusId";
-        return row != null && row.get(field) instanceof Number status && status.intValue() == TradeStatus.Draft.value()
-                && (postedId == null || !postedId.equals(row.get(moduleDef().table().keyField())));
+        if (row == null || !(row.get(field) instanceof Number status) || status.intValue() != expected.value())
+            return false;
+        return expected != TradeStatus.Draft || postedId == null || !postedId.equals(row.get(moduleDef().table().keyField()));
     }
     /** Identifies commercial documents independently of the registry name. */
     private boolean isTrade() {
@@ -46,11 +52,11 @@ public final class RemoteDocumentForm extends RemoteDataForm {
     /** Checks whether the editor still belongs to an active opening. */
     private boolean isActiveDraft() {
         return !isDisposed() && !isClosing() && isEditableForm()
-                && (formState() == DataFormState.Insert || formState() == DataFormState.Edit) && isDraft();
+                && (formState() == DataFormState.Insert || formState() == DataFormState.Edit) && hasStatus(TradeStatus.Draft);
     }
     /** Prevents overlapping document requests. */
     private boolean canEditDraft() {
-        return !calculating && !posting && !isDisabled() && isActiveDraft();
+        return !calculating && !runningAction && !isDisabled() && isActiveDraft();
     }
     /** Reports failures only to a live owner. */
     private CompletionStage<Void> showError(Throwable failure) {
@@ -81,36 +87,123 @@ public final class RemoteDocumentForm extends RemoteDataForm {
                 }, Platform::runLater);
     }
 
-    //  ● Posting
-    /** Confirms a clean saved draft, then reloads its final number and status. */
-    private CompletionStage<Void> post() {
-        if (!canEditDraft() || formState() != DataFormState.Edit)
+    //  ● Saved documents
+    /** Allows one saved action at a time on an editable opening with the required status. */
+    private boolean canRunSavedAction(TradeStatus status) {
+        return !calculating && !runningAction && !isDisabled() && !isDisposed() && !isClosing()
+                && isEditableForm() && formState() == DataFormState.Edit && hasStatus(status);
+    }
+    /** Checks the original row before resuming after a dialog or remote request. */
+    private boolean isCurrent(DataRow row) {
+        return !isDisposed() && !isClosing() && currentRow() == row;
+    }
+    /** Keeps the source locked until the command and its refresh have both completed. */
+    private CompletionStage<Void> runSavedAction(TradeStatus status,
+            BiFunction<RemoteFormDataModule, String, CompletionStage<Void>> action) {
+        if (!canRunSavedAction(status))
             return CompletableFuture.completedStage(null);
         if (hasItemChanges())
             return MessageBox.error("Save the current document before running this action.", this);
         var source = (RemoteFormDataModule) dataFormContext().dataSource();
-        var row = currentRow();
-        String id = row.get(moduleDef().table().keyField()).toString();
-        posting = true;
+        String id = currentRow().get(moduleDef().table().keyField()).toString();
+        runningAction = true;
         setDisable(true);
-        return CompletableFuture.completedStage(null).thenCompose(ignored ->
-                confirm("Post " + row.get("Code") + "?")).thenCompose(yes -> {
-            if (!yes || !isActiveDraft() || row != currentRow() || hasItemChanges())
-                return CompletableFuture.<Void>completedStage(null);
-            return source.postAsync(id).thenComposeAsync(code -> {
-                if (isDisposed() || isClosing() || row != currentRow())
+        return CompletableFuture.completedStage(null).thenCompose(ignored -> action.apply(source, id))
+                .exceptionallyComposeAsync(this::showError, Platform::runLater)
+                .whenCompleteAsync((ignored, error) -> {
+                    runningAction = false;
+                    setDisable(false);
+                    updateUi();
+                }, Platform::runLater);
+    }
+    /** Confirms a clean saved draft, then reloads its final number and status. */
+    private CompletionStage<Void> post() {
+        return runSavedAction(TradeStatus.Draft, (source, id) -> {
+            var row = currentRow();
+            return confirm("Post " + row.get("Code") + "?").thenCompose(yes -> {
+                if (!yes || !isCurrent(row) || !isActiveDraft() || hasItemChanges())
                     return CompletableFuture.completedStage(null);
-                // Keep the confirmed document locked even if the follow-up read fails.
-                postedId = id;
-                listIsDirty = true;
-                Ui.successNote("Posted " + code);
-                return executeRefresh();
+                return source.postAsync(id).thenComposeAsync(code -> {
+                    if (!isCurrent(row))
+                        return CompletableFuture.completedStage(null);
+                    // Keep the confirmed document locked even if the follow-up read fails.
+                    postedId = id;
+                    listIsDirty = true;
+                    Ui.successNote("Posted " + code);
+                    return executeRefresh();
+                }, Platform::runLater);
+            });
+        });
+    }
+
+    //  ● Transformations
+    /** Keeps reference lookups in the same remote session and refreshes the source even on cancellation. */
+    private CompletionStage<Void> openDraft(String name, RemoteFormDataModule target, DataRow row) {
+        var context = DataFormContext.createWithDataSource(name, target, this, dataFormContext().registryFinder());
+        context.setUserContext(dataFormContext().userContext());
+        context.setReferenceDataSourceFactory(dataFormContext().referenceDataSourceFactory());
+        context.setStartAction(DataFormAction.Insert);
+        return AppFormDialog.showModalDataForm(context).thenComposeAsync(result ->
+                isCurrent(row) ? executeRefresh() : CompletableFuture.completedStage(null), Platform::runLater);
+    }
+    /** Prepares an independent target source before requesting its initial draft. */
+    private CompletionStage<Void> transform(String name) {
+        return runSavedAction(TradeStatus.Posted, (source, id) -> {
+            var row = currentRow();
+            var factory = dataFormContext().referenceDataSourceFactory();
+            if (factory == null)
+                return CompletableFuture.failedStage(new IllegalStateException("Could not open " + name + "."));
+            return factory.apply(name).thenComposeAsync(module -> {
+                if (!isCurrent(row) || getScene() == null)
+                    return CompletableFuture.completedStage(null);
+                if (!(module instanceof RemoteFormDataModule target))
+                    return CompletableFuture.failedStage(new IllegalStateException("Could not open " + name + "."));
+                return source.transformAsync(id, name).thenComposeAsync(draft -> {
+                    if (!isCurrent(row) || getScene() == null)
+                        return CompletableFuture.completedStage(null);
+                    target.setInitialDraft(draft);
+                    return openDraft(name, target, row);
+                }, Platform::runLater);
             }, Platform::runLater);
-        }).exceptionallyComposeAsync(this::showError, Platform::runLater).whenCompleteAsync((ignored, error) -> {
-            posting = false;
-            setDisable(false);
-            updateUi();
-        }, Platform::runLater);
+        });
+    }
+    /** Includes only target forms supplied by the session registry. */
+    private void addTarget(ContextMenu menu, String name, String caption) {
+        if (dataFormContext().registryFinder().findForm(name) == null)
+            return;
+        var item = new MenuItem(caption);
+        item.setOnAction(event -> DesktopExceptionHandler.observe(transform(name)));
+        menu.getItems().add(item);
+    }
+    /** Builds the ordered target list for this particular document type. */
+    private ContextMenu transformationMenu() {
+        var menu = new ContextMenu();
+        switch (dataFormContext().registryName().toUpperCase(Locale.ROOT)) {
+            case "SALESORDER" -> addTarget(menu, "SalesDeliveryNote", "Create Delivery Note");
+            case "SALESDELIVERYNOTE" -> {
+                addTarget(menu, "SalesInvoice", "Create Invoice");
+                addTarget(menu, "SalesReturn", "Create Return");
+            }
+            case "SALESINVOICE" -> {
+                addTarget(menu, "CustomerReceipt", "Create Receipt");
+                addTarget(menu, "SalesCreditNote", "Create Credit Note");
+                addTarget(menu, "SalesCancellation", "Create Invoice Cancellation");
+            }
+            case "CUSTOMERRECEIPT" -> addTarget(menu, "CustomerReceiptCancellation", "Create Receipt Cancellation");
+            case "PURCHASEORDER" -> addTarget(menu, "PurchaseDeliveryNote", "Create Delivery Note");
+            case "PURCHASEDELIVERYNOTE" -> {
+                addTarget(menu, "PurchaseInvoice", "Create Invoice");
+                addTarget(menu, "PurchaseReturn", "Create Return");
+            }
+            case "PURCHASEINVOICE" -> {
+                addTarget(menu, "SupplierPayment", "Create Payment");
+                addTarget(menu, "PurchaseCreditNote", "Create Credit Note");
+                addTarget(menu, "PurchaseCancellation", "Create Invoice Cancellation");
+            }
+            case "SUPPLIERPAYMENT" -> addTarget(menu, "SupplierPaymentCancellation", "Create Payment Cancellation");
+            case "STOCKTRADE" -> addTarget(menu, "StockTrade", "Create Stock Transaction Cancellation");
+        }
+        return menu;
     }
 
     //  ● Product name
@@ -165,25 +258,32 @@ public final class RemoteDocumentForm extends RemoteDataForm {
         btnPost = toolBar.addButton("document_mark_as_final.png", "Post", this::post);
         btnPost.setFocusTraversable(false);
         toolBar.placeControlAfter(btnCalculate, btnPost);
+        var menu = transformationMenu();
+        if (!menu.getItems().isEmpty()) {
+            btnTransform = toolBar.addDropDownButton(null, "Create…", menu);
+            toolBar.placeControlAfter(btnPost, btnTransform);
+        }
         if (isTrade()) {
             btnEditProductName = toolBar.addButton("table_edit.png", "Edit Product Name", this::executeEditProductName);
-            toolBar.placeControlAfter(btnPost, btnEditProductName);
+            toolBar.placeControlAfter(btnTransform == null ? btnPost : btnTransform, btnEditProductName);
         }
         return true;
     }
     /** Enforces the same Save policy for keyboard and toolbar commands. */
     @Override
     protected boolean supportsAction(DataFormAction action) {
-        return super.supportsAction(action) && (action != DataFormAction.Save || isDraft());
+        return super.supportsAction(action) && (action != DataFormAction.Save || hasStatus(TradeStatus.Draft));
     }
-    /** Limits posting to persisted drafts and calculation to editable drafts. */
+    /** Enables each document command only in its permitted state. */
     @Override
     protected void enableCommands() {
         super.enableCommands();
         if (btnCalculate == null)
             return;
         btnCalculate.setDisable(!canEditDraft());
-        btnPost.setDisable(!canEditDraft() || formState() != DataFormState.Edit);
+        btnPost.setDisable(!canRunSavedAction(TradeStatus.Draft));
+        if (btnTransform != null)
+            btnTransform.setDisable(!canRunSavedAction(TradeStatus.Posted) || hasItemChanges());
         if (btnEditProductName != null)
             btnEditProductName.setDisable(!canEditDraft());
     }
@@ -191,7 +291,7 @@ public final class RemoteDocumentForm extends RemoteDataForm {
     @Override
     protected void enableControls() {
         super.enableControls();
-        if (!isInListState() && !isDraft() && !itemPage.isReadOnly())
+        if (!isInListState() && !hasStatus(TradeStatus.Draft) && !itemPage.isReadOnly())
             itemPage.setReadOnly(true);
     }
 }

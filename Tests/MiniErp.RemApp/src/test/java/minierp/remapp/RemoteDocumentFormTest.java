@@ -10,6 +10,7 @@ package minierp.remapp;
 
 import java.math.BigDecimal;
 import java.net.URI;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -17,6 +18,7 @@ import javax.net.ssl.SSLContext;
 
 import javafx.application.Platform;
 import javafx.scene.control.Button;
+import javafx.scene.control.MenuItem;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TextField;
 import minierp.common.TradeStatus;
@@ -71,6 +73,7 @@ class RemoteDocumentFormTest extends StartupFixture {
             var grid = form.itemPage().getDetailInfo("TradeLine").grid();
             grid.getSelectionModel().clearAndSelect(0, grid.getColumns().getFirst());
             assertFalse(button("Post").isDisabled());
+            assertTrue(button("Create…").isDisabled());
             button("Edit Product Name").fire();
             return grid.getItems().getFirst();
         });
@@ -164,9 +167,107 @@ class RemoteDocumentFormTest extends StartupFixture {
         execute(DataFormAction.Save);
         assertFalse(operations.names.subList(count, operations.names.size()).contains("DataModule.Commit"));
     }
+
+    //  ● Transformations
+    /** Verifies the ordered actions supplied by the session for each document family. */
+    private void menu(MainWindow main, String name, String... captions) throws Exception {
+        open(main, name);
+        fx(() -> {
+            if (captions.length == 0) {
+                assertFalse(form.lookupAll(".button").stream().anyMatch(btn -> "Create…".equals(btn.getAccessibleText())));
+            } else {
+                var btnCreate = button("Create…");
+                assertTrue(btnCreate.isDisabled());
+                assertEquals(List.of(captions), btnCreate.getContextMenu().getItems().stream().map(MenuItem::getText).toList());
+            }
+            return null;
+        });
+    }
+    /** Fires the actual menu twice to exercise the guard against a duplicate action. */
+    private void createDelivery() throws Exception {
+        fx(() -> {
+            var btnCreate = button("Create…");
+            assertFalse(btnCreate.isDisabled());
+            btnCreate.fire();
+            var menu = btnCreate.getContextMenu();
+            assertTrue(menu.isShowing());
+            var item = menu.getItems().getFirst();
+            menu.hide();
+            item.fire();
+            assertTrue(form.isDisabled());
+            item.fire();
+            return null;
+        });
+    }
+    /** Verifies failure recovery and closes one unsaved and one saved modal delivery. */
+    private void deliveries(MainWindow main) throws Exception {
+        fx(() -> {
+            form.dataFormContext().setForceReadOnly(true);
+            form.updateUi();
+            assertTrue(button("Create…").isDisabled());
+            form.dataFormContext().setForceReadOnly(false);
+            form.currentRow().set("Code", "UNSAVED");
+            form.updateUi();
+            assertTrue(button("Create…").isDisabled());
+            source.cancel();
+            form.updateUi();
+            assertFalse(button("Create…").isDisabled());
+            return null;
+        });
+        operations.reject = "Document.Transform";
+        createDelivery();
+        click(window(MessageBox.class), "Close");
+        operations.reject = null;
+        until(() -> !form.isDisabled() ? Boolean.TRUE : null);
+        for (boolean save : new boolean[] {false, true}) {
+            var order = fx(form::currentRow);
+            var orderId = fx(() -> order.get("Id"));
+            int start = operations.names.size();
+            createDelivery();
+            var dialog = window(AppFormDialog.class);
+            var delivery = until(() -> dialog.context().form() instanceof RemoteDocumentForm target
+                    && target.canExecute(DataFormAction.Save) ? target : null);
+            fx(() -> {
+                assertSame(main, dialog.ownerWindow());
+                assertTrue(form.isDisabled());
+                assertEquals("SalesDeliveryNote", delivery.formDef().name());
+                assertEquals(DataFormState.Insert, delivery.formState());
+                assertNotNull(delivery.dataFormContext().userContext());
+                assertSame(form.dataFormContext().userContext(), delivery.dataFormContext().userContext());
+                assertSame(form.dataFormContext().referenceDataSourceFactory(),
+                        delivery.dataFormContext().referenceDataSourceFactory());
+                var target = delivery.dataFormContext().dataSource();
+                assertNotSame(source, target);
+                assertEquals(source.getTable("TradeLine").rowCount(), target.getTable("TradeLine").rowCount());
+                assertTrue(target.hasChanges());
+                return null;
+            });
+            if (save) {
+                fx(() -> delivery.execute(DataFormAction.Save)).toCompletableFuture().get(15, TimeUnit.SECONDS);
+                assertEquals(DataFormState.Edit, fx(delivery::formState));
+                assertNotNull(fx(() -> delivery.dataFormContext().dataSource().lastCommittedId()));
+            }
+            var cancel = fx(() -> delivery.execute(DataFormAction.Cancel));
+            if (!save)
+                click(window(MessageBox.class), "Yes");
+            cancel.toCompletableFuture().get(15, TimeUnit.SECONDS);
+            until(() -> !dialog.isShowing() && !form.isDisabled() ? Boolean.TRUE : null);
+            fx(() -> {
+                assertNotSame(order, form.currentRow());
+                assertEquals(orderId, form.currentRow().get("Id"));
+                assertEquals(save ? 1 : 0, operations.names.subList(start, operations.names.size()).stream()
+                        .filter("DataModule.Commit"::equals).count());
+                assertTrue(form.itemPage().isReadOnly());
+                return null;
+            });
+        }
+        assertEquals(3, operations.names.stream().filter("Document.Transform"::equals).count());
+    }
+
+    //  ● Stock count
     /** Checks the other status column and the absence of commercial line actions. */
     private void stock(MainWindow main) throws Exception {
-        open(main, "StockCount");
+        menu(main, "StockCount");
         execute(DataFormAction.Insert);
         fx(() -> {
             assertEquals(TradeStatus.Draft.value(), form.currentRow().get("StatusId"));
@@ -204,12 +305,20 @@ class RemoteDocumentFormTest extends StartupFixture {
             login(window(LoginDialog.class), password, false);
             operations = server.getBean(RemoteStartupTest.StartupOperations.class);
             var main = ready(owner);
-            open(main, "SalesOrder");
+            menu(main, "SalesOrder", "Create Delivery Note");
             draft();
             pendingCell();
             post();
-            for (String name : new String[] {"CustomerReceipt", "StockTrade", "JournalEntry"})
-                open(main, name);
+            deliveries(main);
+            menu(main, "SalesDeliveryNote", "Create Invoice", "Create Return");
+            menu(main, "SalesInvoice", "Create Receipt", "Create Credit Note", "Create Invoice Cancellation");
+            menu(main, "CustomerReceipt", "Create Receipt Cancellation");
+            menu(main, "PurchaseOrder", "Create Delivery Note");
+            menu(main, "PurchaseDeliveryNote", "Create Invoice", "Create Return");
+            menu(main, "PurchaseInvoice", "Create Payment", "Create Credit Note", "Create Invoice Cancellation");
+            menu(main, "SupplierPayment", "Create Payment Cancellation");
+            menu(main, "StockTrade", "Create Stock Transaction Cancellation");
+            menu(main, "JournalEntry");
             stock(main);
             stop(app, owner);
         } finally {
