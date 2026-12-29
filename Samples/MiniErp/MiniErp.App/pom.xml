@@ -36,6 +36,31 @@
                 </plugins>
             </build>
         </profile>
+        <!-- Launch only this module while Maven builds its dependencies in the same reactor. -->
+        <profile>
+            <id>run-minierp</id>
+            <activation>
+                <property>
+                    <name>minierp.run</name>
+                    <value>true</value>
+                </property>
+            </activation>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.openjfx</groupId>
+                        <artifactId>javafx-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>run-minierp</id>
+                                <phase>package</phase>
+                                <goals><goal>run</goal></goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
     </profiles>
 
     <dependencies>

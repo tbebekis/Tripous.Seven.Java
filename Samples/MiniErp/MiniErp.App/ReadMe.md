@@ -4,6 +4,10 @@ MiniErp.App is the direct JavaFX host for Mini ERP. After authentication the mai
 
 Dashboard shows sales, purchases, inventory and finance summaries. Enable **Open Dashboard on Startup** in Application Settings to open it automatically for the current user. The Views group provides four filterable reports by customer, supplier or month.
 
+## Run from IntelliJ IDEA
+
+Open the root Maven project with JDK 25. Select **Mini ERP - Release** or **Mini ERP - Development** in the run configuration list and click Run. Each configuration builds the application and its dependencies together before launching JavaFX.
+
 ## First run
 
 Use JDK 25 and Maven. Build the application and its dependencies from the repository root with `mvn -pl :minierp-app -am package`. The default build uses the application folder `Tripous.MiniErp.Java`.
