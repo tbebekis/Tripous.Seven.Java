@@ -25,6 +25,7 @@ import minierp.remapp.StartupMainWindow;
 import tripous.StartupInfo;
 import tripous.StartupStep;
 import tripous.Strings;
+import tripous.Texts;
 import tripous.data.DbConfig;
 import tripous.data.DbConnectionInfo;
 import tripous.data.DbServerType;
@@ -215,8 +216,14 @@ final class AppHostStartup {
                 throw new CancellationException();
             if (info.step() != StartupStep.Ready)
                 throw new IllegalStateException("The API did not accept the signed-in session.");
-            failureMessage = "Could not load the Mini ERP desktop registry.";
             owner.setStatus("Loading the Mini ERP workspace…");
+            failureMessage = "Could not load the Mini ERP string resources.";
+            return AppHost.operation("App.GetStringResources").thenApplyAsync(SessionLocalizer::new);
+        }, Platform::runLater).thenComposeAsync(localizer -> {
+            if (cancelled)
+                throw new CancellationException();
+            Texts.setCurrent(localizer);
+            failureMessage = "Could not load the Mini ERP desktop registry.";
             return AppHost.operation("App.GetDesktopRegistry")
                     .thenApplyAsync(packet -> new AppHostCommands(login.userName(), packet));
         }, Platform::runLater).thenAcceptAsync(commands -> {

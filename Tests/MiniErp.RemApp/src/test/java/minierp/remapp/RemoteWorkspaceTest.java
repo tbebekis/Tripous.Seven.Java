@@ -109,7 +109,7 @@ class RemoteWorkspaceTest extends StartupFixture {
             ((Button) about).fire();
             return null;
         });
-        click(window(TripousAboutDialog.class), "Close");
+        click(window(TripousAboutDialog.class), "Κλείσιμο");
         assertInstanceOf(RemoteDataForm.class, open(main, "Product"));
         assertInstanceOf(RemoteDataForm.class, open(main, "SalesOrder"));
         assertInstanceOf(SysLanguagesForm.class, open(main, "SysLang"));
@@ -124,7 +124,7 @@ class RemoteWorkspaceTest extends StartupFixture {
         });
         var info = until(() -> Window.getWindows().stream().filter(DbConnectionEditDialog.class::isInstance)
                 .map(DbConnectionEditDialog.class::cast).findFirst().orElse(null));
-        click(info, "Close");
+        click(info, "Κλείσιμο");
         for (boolean enabled : new boolean[] {true, false}) {
             fx(() -> {
                 main.getScene().lookup("#pnlToolBar").lookupAll(".toggle-button").stream()

@@ -25,6 +25,7 @@ import javafx.stage.WindowEvent;
 import minierp.desktop.common.MainWindow;
 import minierp.remapp.apphost.AppHost;
 import minierp.webapi.ApiTestHost;
+import tripous.Texts;
 import tripous.desktop.fx.*;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -128,6 +129,7 @@ abstract class StartupFixture extends ApiTestHost {
         });
         until(() -> AppHost.api() == null ? Boolean.TRUE : null);
         fx(() -> {
+            assertNull(Texts.current());
             app.stop();
             assertNull(Ui.mainWindow());
             return null;

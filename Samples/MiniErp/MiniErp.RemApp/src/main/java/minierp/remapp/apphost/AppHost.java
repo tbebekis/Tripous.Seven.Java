@@ -23,6 +23,7 @@ import minierp.remapp.StartupMainWindow;
 import minierp.remapp.WebApiClient;
 import tripous.Sys;
 import tripous.SysConfig;
+import tripous.Texts;
 import tripous.desktop.fx.AppFormPagerHandler;
 import tripous.desktop.fx.DesktopExceptionHandler;
 import tripous.desktop.fx.LogBox;
@@ -183,6 +184,8 @@ public final class AppHost {
             http.shutdownNow();
         http = null;
         api = null;
+        if (Texts.current() instanceof SessionLocalizer)
+            Texts.setCurrent(null);
         logout = null;
         contentPager = null;
         signingOut = false;

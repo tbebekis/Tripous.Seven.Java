@@ -9,13 +9,18 @@
 package minierp.remapp;
 
 import java.io.IOException;
+import java.lang.reflect.Type;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.SSLContext;
@@ -36,17 +41,57 @@ import javafx.stage.Window;
 import minierp.remapp.apphost.AppHost;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.springframework.core.MethodParameter;
+import org.springframework.http.HttpInputMessage;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.converter.HttpMessageConverter;
+import org.springframework.web.bind.annotation.ControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.mvc.method.annotation.RequestBodyAdviceAdapter;
+import tripous.Json;
 import tripous.SysConfig;
+import tripous.Texts;
 import tripous.data.Db;
 import tripous.data.SqlStore;
 import tripous.desktop.fx.*;
-import tripous.remoteops.RemoteClientType;
-import tripous.remoteops.RemoteRequest;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Drives the JavaFX connection flow against an isolated HTTPS service. */
 class RemoteStartupTest extends StartupFixture {
+    /** Records the startup sequence and rejects only the requested operation. */
+    @ControllerAdvice
+    static class StartupOperations extends RequestBodyAdviceAdapter {
+        final List<String> names = new CopyOnWriteArrayList<>();
+        volatile String reject;
+        volatile boolean delayResources;
+        final CompletableFuture<Void> entered = new CompletableFuture<>();
+        final CompletableFuture<Void> release = new CompletableFuture<>();
+
+        //  ● Requests
+        /** Inspects only the remote operations endpoint. */
+        @Override
+        public boolean supports(MethodParameter parameter, Type type, Class<? extends HttpMessageConverter<?>> converter) {
+            return parameter.getMethod() != null && "operations".equals(parameter.getMethod().getName());
+        }
+        /** Leaves authentication and all other operation handlers intact. */
+        @Override
+        public Object afterBodyRead(Object body, HttpInputMessage input, MethodParameter parameter, Type type,
+                                    Class<? extends HttpMessageConverter<?>> converter) {
+            if (body instanceof byte[] bytes && Json.deserialize(new String(bytes, StandardCharsets.UTF_8), Object.class)
+                    instanceof Map<?, ?> request && request.get("OperationName") instanceof String name) {
+                names.add(name);
+                if (delayResources && name.equals("App.GetStringResources")) {
+                    entered.complete(null);
+                    release.orTimeout(10, TimeUnit.SECONDS).join();
+                }
+                if (name.equals(reject))
+                    throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+            }
+            return body;
+        }
+    }
+
     /** Injects a failed session check or pauses a login on this test server only. */
     static final class SessionFilter implements Filter {
         final AtomicInteger logouts = new AtomicInteger();
@@ -54,7 +99,6 @@ class RemoteStartupTest extends StartupFixture {
         final CompletableFuture<Void> release = new CompletableFuture<>();
         volatile boolean forwarded;
         volatile boolean rejectStartup;
-        volatile boolean rejectRegistry;
         volatile boolean delayLogin;
 
         //  ● Requests
@@ -66,8 +110,7 @@ class RemoteStartupTest extends StartupFixture {
             String path = http.getRequestURI();
             if (path.equals("/api/logout"))
                 logouts.incrementAndGet();
-            if (rejectRegistry && path.equals("/api/operations")
-                    || rejectStartup && path.equals("/api/startup") && http.getHeader("Authorization") != null) {
+            if (rejectStartup && path.equals("/api/startup") && http.getHeader("Authorization") != null) {
                 ((HttpServletResponse) response).setStatus(503);
                 return;
             }
@@ -151,17 +194,31 @@ class RemoteStartupTest extends StartupFixture {
         });
         login(retry, password, false);
         ready(next);
-        var request = new RemoteRequest();
-        request.setClientType(RemoteClientType.Desktop);
-        request.setOperationName("App.GetStringResources");
-        request.setId(UUID.randomUUID().toString());
-        var resources = fx(AppHost::api).executeAsync(request).toCompletableFuture().get(5, TimeUnit.SECONDS);
-        assertEquals("el-GR", resources.get("CultureCode"));
+        assertEquals("Ρυθμίσεις Εφαρμογής", Texts.L("applicationsettings"));
+        assertEquals("Fallback", Texts.L("UnknownKey", "Fallback"));
+        assertEquals("Fallback", Texts.L("en-US", "ApplicationSettings", "Fallback"));
         stop(app, next);
         assertEquals(2, filter.logouts.get());
     }
-    /** Confirms cancellation, a rejected startup check and a late login each have the expected logout count. */
-    private void verifyCleanup(App app, String password, SessionFilter filter, SqlStore store, String active) throws Exception {
+    /** Cancels startup before an outstanding response can advance to the next step. */
+    private void cancelPending(App app, String password, CompletableFuture<Void> entered,
+                               CompletableFuture<Void> release) throws Exception {
+        var closing = start(app);
+        login(window(LoginDialog.class), password, false);
+        try {
+            entered.get(5, TimeUnit.SECONDS);
+            fx(() -> {
+                closing.close();
+                return null;
+            });
+        } finally {
+            release.complete(null);
+        }
+        stop(app, closing);
+    }
+    /** Checks session cleanup on rejection, cancellation and late responses. */
+    private void verifyCleanup(App app, String password, SessionFilter filter, SqlStore store, String active,
+                               StartupOperations operations) throws Exception {
         var abort = start(app);
         click(window(LoginDialog.class), "Cancel");
         until(() -> !abort.isShowing() ? Boolean.TRUE : null);
@@ -178,31 +235,40 @@ class RemoteStartupTest extends StartupFixture {
         assertEquals(0, store.integerResult(active, -1));
 
         filter.rejectStartup = false;
-        filter.rejectRegistry = true;
-        var rejected = start(app);
-        login(window(LoginDialog.class), password, false);
-        var error = window(MessageBox.class);
-        assertEquals("Could not load the Mini ERP desktop registry.",
-                fx(() -> ((TextArea) error.getScene().lookup(".text-area")).getText()));
-        assertSame(rejected, fx(Ui::mainWindow));
-        click(error, "Close");
-        until(() -> !rejected.isShowing() ? Boolean.TRUE : null);
-        stop(app, rejected);
-        assertEquals(4, filter.logouts.get());
+        for (String name : List.of("App.GetStringResources", "App.GetDesktopRegistry")) {
+            operations.names.clear();
+            operations.reject = name;
+            var rejected = start(app);
+            login(window(LoginDialog.class), password, true);
+            var error = window(MessageBox.class);
+            boolean resources = name.equals("App.GetStringResources");
+            assertEquals(resources ? List.of(name) : List.of("App.GetStringResources", name), operations.names);
+            assertEquals(resources ? "Could not load the Mini ERP string resources."
+                            : "Could not load the Mini ERP desktop registry.",
+                    fx(() -> ((TextArea) error.getScene().lookup(".text-area")).getText()));
+            assertSame(rejected, fx(Ui::mainWindow));
+            if (resources)
+                assertNull(Texts.current());
+            else
+                assertEquals("Ρυθμίσεις Εφαρμογής", Texts.L("ApplicationSettings"));
+            click(error, "Close");
+            until(() -> !rejected.isShowing() ? Boolean.TRUE : null);
+            stop(app, rejected);
+            assertEquals(resources ? 4 : 5, filter.logouts.get());
+            assertEquals(0, store.integerResult(active, -1));
+        }
+        operations.reject = null;
+        operations.names.clear();
+        operations.delayResources = true;
+        cancelPending(app, password, operations.entered, operations.release);
+        assertEquals(List.of("App.GetStringResources"), operations.names);
+        assertEquals(6, filter.logouts.get());
         assertEquals(0, store.integerResult(active, -1));
 
-        filter.rejectRegistry = false;
+        operations.delayResources = false;
         filter.delayLogin = true;
-        var closing = start(app);
-        login(window(LoginDialog.class), password, false);
-        filter.entered.get(5, TimeUnit.SECONDS);
-        fx(() -> {
-            closing.close();
-            return null;
-        });
-        filter.release.complete(null);
-        stop(app, closing);
-        assertEquals(5, filter.logouts.get());
+        cancelPending(app, password, filter.entered, filter.release);
+        assertEquals(7, filter.logouts.get());
         assertEquals(0, store.integerResult(active, -1));
     }
 
@@ -217,7 +283,7 @@ class RemoteStartupTest extends StartupFixture {
         SysConfig.setAppFolderPath(folder);
         Platform.startup(() -> Platform.setImplicitExit(false));
         var host = host(path);
-        host.addPrimarySources(Set.of(SessionFilter.class));
+        host.addPrimarySources(Set.of(SessionFilter.class, StartupOperations.class));
         try (var server = host.run("--minierp.load-sample-data=true")) {
             var filter = server.getBean(SessionFilter.class);
             String address = "https://127.0.0.1:" + server.getEnvironment().getRequiredProperty("local.server.port") + "/";
@@ -262,6 +328,9 @@ class RemoteStartupTest extends StartupFixture {
                 return null;
             });
             ready(initial);
+            var operations = server.getBean(StartupOperations.class);
+            assertEquals(List.of("App.GetStringResources", "App.GetDesktopRegistry"), operations.names);
+            assertNotNull(Texts.current());
             var settings = new RemoteConnectionSettings(address);
             assertEquals(URI.create(address), settings.load());
             var store = new SqlStore(Db.getDefaultConnectionInfo());
@@ -271,7 +340,7 @@ class RemoteStartupTest extends StartupFixture {
             assertEquals(0, store.integerResult(active, -1));
 
             changeServerAndRetry(app, address, password, filter);
-            verifyCleanup(app, password, filter, store, active);
+            verifyCleanup(app, password, filter, store, active, operations);
 
             try (var socket = new ServerSocket(0, 2, InetAddress.ofLiteral("127.0.0.1"))) {
                 socket.setSoTimeout(5000);
