@@ -17,6 +17,7 @@ import java.util.Map;
 import javafx.beans.binding.Bindings;
 import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
+import javafx.geometry.VPos;
 import javafx.scene.Node;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.Tab;
@@ -134,6 +135,8 @@ public final class UiItemPage {
             lbl.setLabelFor(editor);
             lbl.setMinWidth(0);
             GridPane.setMargin(lbl, new Insets(0, 6, 0, 0));
+            GridPane.setValignment(editor, VPos.CENTER);
+            GridPane.setFillHeight(editor, false);
             row.add(lbl, 0, 0);
             row.add(editor, 1, 0);
         }

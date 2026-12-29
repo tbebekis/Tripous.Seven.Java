@@ -28,6 +28,7 @@ import javafx.scene.layout.Pane;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.shape.Rectangle;
+import javafx.scene.text.TextAlignment;
 import tripous.Strings;
 import tripous.Texts;
 import tripous.data.DataColumn;
@@ -133,14 +134,21 @@ public final class UiFactory {
             title = title.substring(0, title.length() - 3);
         }
         boolean required = field.isRequired() && !field.isBoolean();
-        var lbl = new Label(required ? title + " *" : title);
+        var lbl = new Label(required ? title + "\u00A0*" : title);
         lbl.setAlignment(Pos.CENTER_RIGHT);
+        lbl.setTextAlignment(TextAlignment.RIGHT);
+        lbl.setWrapText(true);
         lbl.setMaxWidth(Double.MAX_VALUE);
         if (required) {
             lbl.setStyle("-fx-font-weight: bold;");
         }
-        if (!Strings.trim(field.toolTip()).isEmpty()) {
-            lbl.setTooltip(new Tooltip(field.toolTip()));
+        // FieldDef uses the technical field name when no hint was supplied.
+        String hint = field.toolTip();
+        if (Strings.trim(hint).isEmpty() || hint.equals(field.name())) {
+            hint = title;
+        }
+        if (!Strings.trim(hint).isEmpty()) {
+            lbl.setTooltip(new Tooltip(hint));
         }
         return lbl;
     }

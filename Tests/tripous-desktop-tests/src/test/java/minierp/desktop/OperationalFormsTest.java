@@ -277,7 +277,8 @@ class OperationalFormsTest extends FxTest {
                     }
                     String path = entry.name() + "." + field.name();
                     assertFalse(field.isTitleKeyEmpty(), path);
-                    var label = UiFactory.createFieldLabel(field).getText();
+                    var caption = UiFactory.createFieldLabel(field);
+                    var label = caption.getText().replace('\u00A0', ' ');
                     assertFalse(label.endsWith(" Id") || label.endsWith(" Id *"), path);
                     String expected = switch (field.name()) {
                         case "CustomerId" -> "Customer";
@@ -293,6 +294,7 @@ class OperationalFormsTest extends FxTest {
                     };
                     if (expected != null) {
                         assertEquals(expected, field.titleKey(), path);
+                        assertEquals(expected, caption.getTooltip().getText(), path);
                         assertEquals(expected + (field.isRequired() ? " *" : ""), label, path);
                         checked++;
                     }

@@ -74,8 +74,11 @@ class ItemPageTest extends FxTest {
                     .setFlags(FieldFlags.Required).setToolTip("Pick a city");
             field.setTitleKey("City Id");
             var lbl = UiFactory.createFieldLabel(field);
-            assertEquals("City *", lbl.getText());
+            assertEquals("City\u00A0*", lbl.getText());
             assertEquals("Pick a city", lbl.getTooltip().getText());
+            field.setToolTip("");
+            assertEquals("CityId", field.toolTip());
+            assertEquals("City", UiFactory.createFieldLabel(field).getTooltip().getText());
             field.setFlags(FieldFlags.Required, FieldFlags.Boolean);
             assertEquals("City", UiFactory.createFieldLabel(field).getText());
             assertThrows(IllegalArgumentException.class, () -> UiFactory.addChild(lbl, panel));

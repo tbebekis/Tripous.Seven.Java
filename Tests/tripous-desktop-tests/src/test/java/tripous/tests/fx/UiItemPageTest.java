@@ -13,6 +13,7 @@ import java.util.NoSuchElementException;
 
 import javafx.scene.Scene;
 import javafx.scene.control.CheckBox;
+import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
@@ -22,6 +23,8 @@ import javafx.scene.control.TitledPane;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.scene.shape.MoveTo;
+import javafx.scene.text.Text;
 import javafx.stage.Stage;
 import org.junit.jupiter.api.Test;
 import tripous.data.DataColumn;
@@ -186,6 +189,54 @@ class UiItemPageTest extends FxTest {
     }
 
     //  ● Responsive layout
+    /** Measures the rendered caption and editor after narrowing and widening a generated row. */
+    @Test
+    void wrapsRequiredCaption() throws Exception {
+        onFx(() -> {
+            try (var tbl = new MemTable("Items"); var page = new ItemPage()) {
+                var def = new ModuleDef();
+                var field = def.table().addString("Unit").setFlags(FieldFlags.Required);
+                field.setTitleKey("Primary Unit Of Measure");
+                tbl.addColumn(new DataColumn<>("Unit", String.class));
+                tbl.loadRow("Piece");
+                connect(page, def, tbl);
+                var panel = new VBox();
+                var context = page.context();
+                context.setParentControl(panel);
+                context.setColumnCount(1);
+                UiItemPage.createSinglePageLayout(context);
+                new Scene(panel, 1000, 400);
+                panel.applyCss();
+                var editor = (TextField) context.topTableUiInfo().fieldList().getFirst().control();
+                var row = (GridPane) editor.getParent();
+                var label = (Label) row.getChildren().getFirst();
+                assertEquals("Primary Unit Of Measure\u00A0*", label.getText());
+                assertEquals("Primary Unit Of Measure", label.getTooltip().getText());
+                assertTrue(label.getStyle().contains("bold"));
+                double wideHeight = 0;
+                for (int width : List.of(1000, 420, 1000)) {
+                    panel.resize(width, 400);
+                    panel.layout();
+                    var text = (Text) label.lookup(".text");
+                    assertEquals(label.getText(), text.getText());
+                    assertTrue(label.getHeight() + 1 >= text.getLayoutBounds().getHeight());
+                    int lastWord = text.getText().indexOf("Measure");
+                    int marker = text.getText().indexOf('*');
+                    assertEquals(((MoveTo) text.caretShape(lastWord, true)[0]).getY(),
+                            ((MoveTo) text.caretShape(marker, true)[0]).getY());
+                    assertEquals(row.getHeight() / 2, editor.getLayoutY() + editor.getHeight() / 2, 1);
+                    if (wideHeight == 0) {
+                        wideHeight = row.getHeight();
+                    } else if (width == 420) {
+                        assertTrue(row.getHeight() > wideHeight);
+                    } else {
+                        assertEquals(wideHeight, row.getHeight());
+                    }
+                }
+            }
+            return null;
+        });
+    }
     /** Keeps focus, draft text and binding identity when a field moves to a different column. */
     @Test
     void preservesFocusedDraft() throws Exception {
