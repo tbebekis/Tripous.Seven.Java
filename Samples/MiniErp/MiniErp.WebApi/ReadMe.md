@@ -115,6 +115,7 @@ Send these names in `OperationName` to `POST /api/operations`. Place the argumen
 
 | Operation | Parameters and behavior |
 |---|---|
+| `App.GetDesktopRegistry` | Send an empty `Params` object to load the desktop session definitions and preferences. |
 | `App.ConnectionInfo` | Returns only `Name`, `Provider` and `CommandTimeout` for Admin and God. |
 | `App.ToggleLogSql` | Admin or God toggles server-wide SQL logging and receives `Enabled`. |
 | `AppUser.Create` | Admin or God supplies `UserName`, `FullName` and `Password`. |
@@ -128,6 +129,16 @@ Send these names in `OperationName` to `POST /api/operations`. Place the argumen
 | `App.ResourceTranslations.Delete` | Supply `ResKey` to remove that key across all languages. |
 
 The three translation editor operations require Admin or God. Password writes and session revocations share a transaction.
+
+### Remote desktop registry
+
+`App.GetDesktopRegistry` returns the following properties for the authenticated account.
+
+- `Registry` contains the permitted forms and modules in catalog order, plus distinct lookups and locators referenced at any depth in the detail tree. Pass its JSON to `DesktopSessionRegistry.loadJson()`.
+- `Commands` and `SelectViews` contain the definitions the user can access. The server filters each collection independently.
+- `OpenDashboard` reflects the user's `Ui.OpenDashboardOnStartup` setting. `UserLevel`, `CultureCode` and `CanAdminister` describe the current account.
+
+The registry and select views omit SQL text, server class names and initial filter values. The Web API has no JavaFX dependency.
 
 ## Data protection
 

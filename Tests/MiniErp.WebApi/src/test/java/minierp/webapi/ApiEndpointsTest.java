@@ -16,15 +16,21 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
+import minierp.lib.MiniErpForms;
 import org.junit.jupiter.api.Test;
 import org.springframework.scheduling.config.FixedRateTask;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
+import tripous.CommandDef;
 import tripous.Json;
 import tripous.SysConfig;
+import tripous.UserLevel;
+import tripous.data.DataRegistry;
 import tripous.data.Db;
 import tripous.data.DbConfig;
+import tripous.data.SelectViewDef;
 import tripous.data.SqlStore;
 import tripous.samples.web.TokenResponse;
 
@@ -210,12 +216,80 @@ class ApiEndpointsTest extends ApiTestHost {
         var deleted = operation(regular, "App.GetStringResources", Map.of(), true);
         assertFalse(((Map<?, ?>) deleted.get("StringResources")).containsKey("TestKey"));
     }
+    /** Returns descriptor names in wire order, including any duplicates. */
+    private static List<String> names(Object collection) {
+        return ((List<?>) collection).stream().map(item -> (String) ((Map<?, ?>) item).get("Name")).toList();
+    }
+    /** Checks every nested descriptor, including fields, filter values and detail tables. */
+    private static void checkExcluded(Object item, Set<String> excluded) {
+        if (item instanceof Map<?, ?> object) {
+            object.forEach((key, value) -> {
+                assertFalse(excluded.contains(key), "Excluded registry property " + key);
+                checkExcluded(value, excluded);
+            });
+        } else if (item instanceof List<?> list) {
+            list.forEach(value -> checkExcluded(value, excluded));
+        }
+    }
+    /** Checks the ERP packet, including detail-only references and the current session preferences. */
+    private void desktopRegistry(String access, UserLevel level) throws Exception {
+        boolean administrative = level == UserLevel.Admin || level == UserLevel.God;
+        var response = operation(access, "App.GetDesktopRegistry", Map.of(), true);
+        assertEquals(level.name(), response.get("UserLevel"));
+        assertEquals(administrative, response.get("CanAdminister"));
+        assertEquals(level != UserLevel.God, response.get("OpenDashboard"));
+        if (level != UserLevel.God)
+            assertEquals("el-GR", response.get("CultureCode"));
+
+        var registry = (Map<?, ?>) response.get("Registry");
+        assertEquals(Set.of("Forms", "Modules", "Lookups", "Locators"), registry.keySet());
+        var system = Set.of("SysAppUsers", "SysLang", "SysLog", "SysNumberSeries");
+        var expected = MiniErpForms.create().stream()
+                .filter(form -> administrative || !system.contains(form.name())).toList();
+        var modules = expected.stream().map(MiniErpForms.Entry::name).toList();
+        assertEquals(modules, names(registry.get("Forms")));
+        assertEquals(modules, names(registry.get("Modules")));
+        var forms = (List<?>) registry.get("Forms");
+        for (int i = 0; i < forms.size(); i++) {
+            var form = (Map<?, ?>) forms.get(i);
+            var entry = expected.get(i);
+            assertEquals(entry.name(), form.get("Module"));
+            assertEquals(DataRegistry.modules().get(entry.name()).titleKey(), form.get("TitleKey"));
+            assertEquals(entry.isReadOnly(), form.get("IsReadOnly"));
+            assertEquals(entry.group(), form.get("Group"));
+        }
+        var lookups = names(registry.get("Lookups"));
+        var locators = names(registry.get("Locators"));
+        assertEquals(Set.copyOf(lookups).size(), lookups.size());
+        assertEquals(Set.copyOf(locators).size(), locators.size());
+        assertEquals(administrative, lookups.contains("UserLevel"));
+        assertTrue(lookups.contains("ProductAttributeGroup"));
+        assertTrue(locators.contains("PaymentSettlementFinanceMovement"));
+        var excluded = Set.of("SqlText", "ConnectionName", "ClassName", "ProviderClassName",
+                "DesktopControlClassName", "WebViewName", "WebForm", "Source", "OrderBy", "EnumTypeName",
+                "Tag", "Expression", "DefaultValue", "Value", "Value2");
+        checkExcluded(registry, excluded);
+        var views = response.get("SelectViews");
+        checkExcluded(views, excluded);
+        assertEquals(administrative
+                ? List.of("SalesByCustomer", "SalesByMonth", "PurchasesBySupplier", "PurchasesByMonth")
+                : List.of("SalesByCustomer", "SalesByMonth", "PurchasesBySupplier"), names(views));
+        assertEquals(names(views).size(), Json.deserialize(Json.serialize(views), SelectViewDef[].class).length);
+        var commands = names(response.get("Commands"));
+        assertEquals(administrative
+                ? List.of("ShowAppFolder", "ApplicationSettings", "ChangePassword", "ToggleLog", "ClearLog",
+                        "ToggleCommands", "LogSql", "Logout", "StringResources", "ConnectionInfo")
+                : List.of("ShowAppFolder", "ApplicationSettings", "ChangePassword", "ToggleLog", "ClearLog",
+                        "ToggleCommands", "Logout"), commands);
+        assertEquals(commands.size(), Json.deserialize(Json.serialize(response.get("Commands")), CommandDef[].class).length);
+    }
     /** The next call sees an updated role, including the restriction on resetting God. */
     private void administrator(String access, SqlStore store) throws Exception {
         String table = DbConfig.sysAppUserTableName();
         String godId = store.stringResult("select Id from " + table + " where UserName = 'tester'", null);
         store.execSql("update " + table + " set UserLevelId = 4 where UserName = 'regular'");
         try {
+            desktopRegistry(access, UserLevel.Admin);
             operation(access, "App.ConnectionInfo", Map.of(), true);
             operation(access, "App.ResourceTranslations.Load", Map.of(), true);
             var profile = operation(access, "App.GetStringResources", Map.of(), true);
@@ -248,7 +322,16 @@ class ApiEndpointsTest extends ApiTestHost {
         diagnostics(god, regular);
         settings(god, regular);
         translations(god, regular);
-        administrator(regular, store);
+        var view = DataRegistry.selectViews().get("PurchasesByMonth");
+        var previousLevel = view.securityLevel();
+        try {
+            view.setSecurityLevel(UserLevel.Admin);
+            desktopRegistry(god, UserLevel.God);
+            administrator(regular, store);
+            desktopRegistry(regular, UserLevel.User);
+        } finally {
+            view.setSecurityLevel(previousLevel);
+        }
 
         String id = store.stringResult("select Id from " + DbConfig.sysAppUserTableName() + " where UserName = 'regular'", null);
         String replacement = SPACES + UUID.randomUUID() + SPACES;
