@@ -125,7 +125,7 @@ class ApiEndpointsTest extends ApiTestHost {
         send("refresh", Json.serialize(Map.of("RefreshToken", next.refreshToken())), 401);
     }
     /** Sends one operation without printing sensitive arguments or the response on failure. */
-    private Map<?, ?> operation(String access, String name, Map<String, ?> params, boolean success) throws Exception {
+    Map<?, ?> operation(String access, String name, Map<String, ?> params, boolean success) throws Exception {
         String body = Json.serialize(Map.of("Id", UUID.randomUUID().toString(), "OperationName", name,
                 "ClientType", "Desktop", "Params", params));
         var result = Json.deserialize(authorized("operations", body, 200, access), Map.class);
@@ -411,6 +411,7 @@ class ApiEndpointsTest extends ApiTestHost {
             administrator(regular, store);
             desktopRegistry(regular, UserLevel.User);
             readModels(god, regular, store);
+            new DocumentRequests(this, regular, store).verify();
         } finally {
             view.setSecurityLevel(previousLevel);
         }

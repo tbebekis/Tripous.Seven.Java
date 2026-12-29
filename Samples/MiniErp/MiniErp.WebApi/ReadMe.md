@@ -115,6 +115,9 @@ Send these names in `OperationName` to `POST /api/operations`. Place the argumen
 
 | Operation | Parameters and behavior |
 |---|---|
+| `Document.Calculate` | Send `ModuleName` and the working `DataModule` packet. Returns a recalculated `DataModule` without saving. |
+| `Document.Post` | Send `ModuleName` and the saved draft's `Id`. Returns `Id` and the final `Code`. |
+| `Document.Transform` | Send `ModuleName`, `Id` and `TargetModuleName`. Returns a new, unsaved `DataModule` packet. |
 | `SelectView.Execute` | Send `ViewName` and optional `Filters`. Returns one named table in `Tables`. |
 | `Dashboard.Load` | Send an empty `Params` object. Returns seven dashboard tables in `Tables`. |
 | `App.GetDesktopRegistry` | Send an empty `Params` object to load the desktop session definitions and preferences. |
@@ -141,6 +144,24 @@ The three translation editor operations require Admin or God. Password writes an
 - `OpenDashboard` reflects the user's `Ui.OpenDashboardOnStartup` setting. `UserLevel`, `CultureCode` and `CanAdminister` describe the current account.
 
 The registry and select views omit SQL text, server class names and initial filter values. The Web API has no JavaFX dependency.
+
+### Documents
+
+For a field change, include `TableName`, `FieldName` and the affected row's `RowKey` in the calculation request. Omit all three to recalculate the entire draft. Commit changes with `DataModule.Commit` before posting. Posting always reloads the document from the database.
+
+A transformation checks access to both modules and applies the source document's business rules. To save the returned draft, pass it to `DataModule.Commit` using the target module name.
+
+| Source module | Target modules |
+|---|---|
+| `SalesOrder` | `SalesDeliveryNote` |
+| `SalesDeliveryNote` | `SalesInvoice`, `SalesReturn` |
+| `SalesInvoice` | `CustomerReceipt`, `SalesCreditNote`, `SalesCancellation` |
+| `PurchaseOrder` | `PurchaseDeliveryNote` |
+| `PurchaseDeliveryNote` | `PurchaseInvoice`, `PurchaseReturn` |
+| `PurchaseInvoice` | `SupplierPayment`, `PurchaseCreditNote`, `PurchaseCancellation` |
+| `CustomerReceipt` | `CustomerReceiptCancellation` |
+| `SupplierPayment` | `SupplierPaymentCancellation` |
+| `StockTrade` | `StockTrade` (reversal) |
 
 ### Read models
 

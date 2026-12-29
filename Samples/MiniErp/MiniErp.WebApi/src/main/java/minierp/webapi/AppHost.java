@@ -58,6 +58,9 @@ public final class AppHost implements AutoCloseable {
         if (registered)
             return;
         ReadModelOperation.register();
+        RemoteOperations.register(DocumentCalculateOperation.class);
+        RemoteOperations.register(DocumentPostOperation.class);
+        RemoteOperations.register(DocumentTransformOperation.class);
         RemoteOperations.register(GetConnectionInfoOperation.class);
         RemoteOperations.register(ToggleLogSqlOperation.class);
         RemoteOperations.register(ChangePasswordOperation.class);
