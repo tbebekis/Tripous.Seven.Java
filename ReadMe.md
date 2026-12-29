@@ -3680,6 +3680,12 @@ the calculated total in both a bound text field and a visible grid cell.
 The ItemBinder tests cover grouped edits, focus changes before Save and listener cleanup.
 The standard `mvn verify` does not require a display.
 
+For the desktop test suite on Linux without a graphical session, run
+`bash Scripts/test-javafx-xvfb.sh`. The script starts Xvfb and Metacity
+in a private D-Bus session so that editor focus and popup windows work.
+It requires `xvfb-run`, `Xvfb`, `xauth`, `xprop`, `dbus-run-session` and
+`metacity` on PATH. Additional arguments are passed to Maven.
+
 ## Data module and select view integration tests
 
 `AppUserAccountsTest.managesAccounts`, `SysAppUserDataModuleTest.updatesProfiles`,

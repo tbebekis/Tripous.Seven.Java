@@ -378,6 +378,21 @@ class RemoteReferenceTest extends FxTest {
     }
 
     //  ● Locators
+    /** Waits for the remote source to receive the query before the test changes its context or replies. */
+    private void startSearch(TextField edt) throws Exception {
+        onFx(() -> {
+            edt.setText("Sel?");
+            return null;
+        });
+        awaitFx(() -> request != null, "Remote locator request");
+    }
+    /** Starts editing only after the window can give focus to the grid editor. */
+    private void startGridSearch() throws Exception {
+        awaitFx(stage::isFocused, "Remote locator window focus");
+        var edt = onFx(() -> EditableGridTest.editor(grid, 1, TextField.class));
+        awaitFx(edt::isFocused, "Remote locator editor focus");
+        startSearch(edt);
+    }
     /** Verifies the request before completing it from outside JavaFX. */
     private void completeSearch(TableDef table) throws Exception {
         onFx(() -> {
@@ -402,19 +417,13 @@ class RemoteReferenceTest extends FxTest {
     /** The generated master locator uses the provider without local registration. */
     @Test
     void searchesMaster() throws Exception {
-        onFx(() -> {
-            editor(root).setText("Sel?");
-            return null;
-        });
+        startSearch(onFx(() -> editor(root)));
         completeSearch(def.table());
     }
     /** The OneToOne locator passes the child row and field. */
     @Test
     void searchesOneToOne() throws Exception {
-        onFx(() -> {
-            editor(one).setText("Sel?");
-            return null;
-        });
+        startSearch(onFx(() -> editor(one)));
         completeSearch(profile);
     }
     /** Filters a remote result locally and keeps its borrowed work view intact until selection. */
@@ -424,10 +433,7 @@ class RemoteReferenceTest extends FxTest {
         boolean previous = settings.showLocatorGridFilterPanel();
         try {
             settings.setShowLocatorGridFilterPanel(true);
-            onFx(() -> {
-                EditableGridTest.editor(grid, 1, TextField.class).setText("Sel?");
-                return null;
-            });
+            startGridSearch();
             var result = match();
             result.table().loadRow(21, "Selection");
             result.setStatus(LocatorResultStatus.MultipleResults);
@@ -463,19 +469,13 @@ class RemoteReferenceTest extends FxTest {
     /** Projected grid search uses the reference field and the projected source column. */
     @Test
     void searchesGrid() throws Exception {
-        onFx(() -> {
-            EditableGridTest.editor(grid, 1, TextField.class).setText("Sel?");
-            return null;
-        });
+        startGridSearch();
         completeSearch(lines);
     }
     /** Changing an input on the same row invalidates an outstanding selection. */
     @Test
     void discardsChangedParameter() throws Exception {
-        onFx(() -> {
-            editor(root).setText("Sel?");
-            return null;
-        });
+        startSearch(onFx(() -> editor(root)));
         var row = onFx(() -> {
             var current = source.getTable(def.table().name()).currentRow();
             current.set("CountryId", 2);
@@ -493,10 +493,7 @@ class RemoteReferenceTest extends FxTest {
     /** A late OneToOne match cannot update a hidden editor or its work row. */
     @Test
     void discardsHiddenSearch() throws Exception {
-        onFx(() -> {
-            editor(one).setText("Sel?");
-            return null;
-        });
+        startSearch(onFx(() -> editor(one)));
         onFx(() -> {
             assertNotNull(request);
             page.setVisible(false);
@@ -513,10 +510,7 @@ class RemoteReferenceTest extends FxTest {
     /** Results arriving after grid disposal are closed without changing the original row. */
     @Test
     void discardsLateSearch() throws Exception {
-        onFx(() -> {
-            EditableGridTest.editor(grid, 1, TextField.class).setText("Sel?");
-            return null;
-        });
+        startGridSearch();
         var row = onFx(() -> {
             assertNotNull(request);
             page.close();

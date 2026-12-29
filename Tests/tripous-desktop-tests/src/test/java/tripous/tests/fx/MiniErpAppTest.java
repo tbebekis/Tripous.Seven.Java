@@ -239,8 +239,9 @@ class MiniErpAppTest {
             execute(name);
             var view = onFx(() -> assertInstanceOf(SelectViewForm.class, pager.findAppForm(name)));
             onFx(() -> view.setup(view.context())).toCompletableFuture().get(10, TimeUnit.SECONDS);
+            awaitFx(() -> view.lookup("#gridResults") instanceof TableView<?> grid
+                    && !grid.getColumns().isEmpty(), name + " result columns");
             onFx(() -> {
-                assertFalse(((TableView<?>) view.lookup("#gridResults")).getColumns().isEmpty());
                 assertSame(AppHost.commandContext(), view.context().userContext());
                 return null;
             });
@@ -264,6 +265,7 @@ class MiniErpAppTest {
         var dashboard = onFx(() -> pager.findAppForm("Dashboard"));
         onFx(() -> dashboard.setup(dashboard.context())).toCompletableFuture().get(10, TimeUnit.SECONDS);
         execute("Dashboard");
+        awaitFx(() -> dashboard.lookup("#tabDashboard") instanceof TabPane, "Dashboard tabs");
         onFx(() -> {
             assertSame(dashboard, pager.findAppForm("Dashboard"));
             assertEquals(1, pager.pager().getTabs().size());
