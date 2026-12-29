@@ -25,9 +25,11 @@ import javafx.scene.control.Label;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TableView;
+import javafx.scene.control.TextInputControl;
 import javafx.scene.control.ToolBar;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.VBox;
+import javafx.stage.Stage;
 import javafx.stage.Window;
 import minierp.common.StockTradeOperation;
 import minierp.common.TradeStatus;
@@ -35,6 +37,7 @@ import minierp.lib.AppDashboard;
 import minierp.lib.DocumentDataModule;
 import minierp.lib.MiniErpForms;
 import minierp.lib.Registry;
+import minierp.lib.SalesOrderDataModule;
 import minierp.lib.SampleData;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -60,6 +63,7 @@ class OperationalFormsTest extends FxTest {
     private UserContext context;
     private DocumentDataModule document;
     private DocumentDataForm form;
+    private Stage owner;
 
     //  ● Fixture
     /** Registers the desktop catalog against a private sample company. */
@@ -85,12 +89,15 @@ class OperationalFormsTest extends FxTest {
     void release() throws Exception {
         onFx(() -> {
             for (var window : List.copyOf(Window.getWindows())) {
-                if (window instanceof MessageBox || window instanceof AppFormDialog) {
+                if (window instanceof MessageBox || window instanceof InputBox || window instanceof AppFormDialog) {
                     window.hide();
                 }
             }
             if (form != null && !form.isDisposed()) {
                 form.closeForm();
+            }
+            if (owner != null) {
+                owner.close();
             }
             return null;
         });
@@ -113,8 +120,10 @@ class OperationalFormsTest extends FxTest {
         var opening = DataFormContext.create(name, document).setStartAction(id == null ? DataFormAction.Insert : DataFormAction.Edit)
                 .setRowId(id);
         form = (DocumentDataForm) opening.createForm();
-        new Scene(form, 1000, 700);
+        owner = new Stage();
+        owner.setScene(new Scene(form, 1000, 700));
         form.setup(opening).toCompletableFuture().join();
+        owner.show();
     }
     /** Saves an incoming stock transaction or a partner payment. */
     private Object draft(String name) throws SQLException {
@@ -485,6 +494,96 @@ class OperationalFormsTest extends FxTest {
         line.set("Quantity", BigDecimal.ONE);
         line.set("UnitPrice", BigDecimal.TEN);
         return document.commit(true);
+    }
+    /** A detached order must ignore a late product name even when the selection has not changed. */
+    @Test
+    void detachedProductName() throws Exception {
+        Object id = tradeDraft("SalesOrder");
+        var line = onFx(() -> {
+            open("SalesOrder", id);
+            var grid = form.itemPage().getDetailInfo("TradeLine").grid();
+            grid.getSelectionModel().select(0);
+            command(form, "Edit Product Name").fire();
+            return grid.getSelectionModel().getSelectedItem();
+        });
+        awaitFx(() -> window(InputBox.class) != null, "Product name");
+        onFx(() -> {
+            var name = line.get("ProductName");
+            var root = window(InputBox.class).getScene().getRoot();
+            ((TextInputControl) root.lookup(".text-field")).setText("Late edit");
+            owner.setScene(null);
+            assertSame(line, form.itemPage().getDetailInfo("TradeLine").grid().getSelectionModel().getSelectedItem());
+            root.lookupAll(".button").stream().filter(Button.class::isInstance).map(Button.class::cast)
+                    .filter(Button::isDefaultButton).findFirst().orElseThrow().fire();
+            assertNull(window(InputBox.class));
+            assertEquals(name, line.get("ProductName"));
+            return null;
+        });
+    }
+    /** Changes the source during either modal wait and checks that the continuation leaves it alone. */
+    @ParameterizedTest
+    @CsvSource({"false,switch", "false,reload", "false,key", "false,detach", "false,readonly", "false,close",
+            "true,switch", "true,reload", "true,key", "true,detach", "true,readonly", "true,close", "true,unchanged"})
+    void transformationSource(boolean draftOpen, String change) throws Exception {
+        Object id = tradeDraft("SalesOrder");
+        document.post();
+        String other = store.stringResult("select Id from Trade where Code='DRAFT-SO-SAMPLE-001'");
+        var pending = onFx(() -> {
+            open("SalesOrder", id);
+            return form.openTransformedDocument("SalesDeliveryNote", "Sales Delivery Note", () -> {
+                assertTrue(draftOpen, "A stale confirmation must never create a draft");
+                return ((SalesOrderDataModule) document).createDeliveryNote();
+            });
+        });
+        if (draftOpen) {
+            answer("Yes");
+            awaitFx(() -> window(AppFormDialog.class) != null, "Delivery note");
+        } else {
+            awaitFx(() -> window(MessageBox.class) != null, "Confirmation");
+        }
+        var expected = onFx(() -> {
+            var original = document.currentRow();
+            switch (change) {
+                case "switch" -> assertTrue(document.edit(other));
+                case "reload" -> {
+                    assertTrue(document.edit(id));
+                    assertNotSame(original, document.currentRow());
+                    assertEquals(id, document.id());
+                }
+                case "key" -> {
+                    var colId = original.table().findColumn("Id");
+                    boolean readOnly = colId.readOnly();
+                    try {
+                        colId.setReadOnly(false);
+                        original.set("Id", UUID.randomUUID().toString());
+                    } finally {
+                        colId.setReadOnly(readOnly);
+                    }
+                    assertSame(original, document.currentRow());
+                    assertNotEquals(id, document.id());
+                }
+                case "detach" -> owner.setScene(null);
+                case "readonly" -> form.dataFormContext().setForceReadOnly(true);
+                case "close" -> assertTrue(form.closeForm());
+                case "unchanged" -> assertSame(original, form.currentRow());
+                default -> fail(change);
+            }
+            var row = document.currentRow();
+            if (draftOpen) {
+                ((DataForm) window(AppFormDialog.class).context().form()).setModalResult(ModalResult.Cancel);
+            }
+            return row;
+        });
+        if (!draftOpen) {
+            answer("Yes");
+        }
+        pending.toCompletableFuture().get(10, TimeUnit.SECONDS);
+        if (change.equals("unchanged")) {
+            assertNotSame(expected, document.currentRow());
+            assertEquals(id, document.id());
+        } else {
+            assertSame(expected, document.currentRow());
+        }
     }
     /** Opens and discards each draft so the same posted source remains available. */
     @ParameterizedTest

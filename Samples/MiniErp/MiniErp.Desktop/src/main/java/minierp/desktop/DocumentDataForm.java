@@ -93,6 +93,13 @@ public abstract class DocumentDataForm extends AppDataForm {
         return MessageBox.error(cause.getMessage(), this);
     }
 
+    //  ● Window lifetime
+    /** Checks whether the form still belongs to a visible window. */
+    private boolean hasOpenOwner() {
+        var scene = getScene();
+        return !isDisposed() && !isClosing() && scene != null && scene.getWindow() != null && scene.getWindow().isShowing();
+    }
+
     //  ● Product name
     /** Limits name editing to an editable trade document. */
     private boolean canEditProductName() {
@@ -117,7 +124,8 @@ public abstract class DocumentDataForm extends AppDataForm {
         }
         Object productId = row.get("ProductId");
         return InputBox.showModal("Product Name", Objects.toString(row.get("ProductName"), ""), this).thenCompose(input -> {
-            if (!input.result() || !canEditProductName() || row != selectedLine() || !productId.equals(row.get("ProductId"))) {
+            if (!input.result() || !hasOpenOwner() || !canEditProductName() || row != selectedLine()
+                    || !productId.equals(row.get("ProductId"))) {
                 return CompletableFuture.completedStage(null);
             }
             int limit = row.table().findColumn("ProductName").maxLength();
@@ -131,11 +139,23 @@ public abstract class DocumentDataForm extends AppDataForm {
     }
 
     //  ● Transformations
-    /** Opens the prepared draft modally and refreshes its source after the dialog closes. */
+    /** Checks both row identity and key because a reload can replace a row without changing its key. */
+    private boolean isCurrentSource(DataRow source, Object sourceId) {
+        return hasOpenOwner() && isEditableForm() && formState() == DataFormState.Edit
+                && source == currentRow() && Objects.equals(sourceId, module().id());
+    }
+    /** Opens the prepared draft modally and refreshes only the original source. */
     protected CompletionStage<Void> openTransformedDocument(String formName, String title, DraftFactory createDraft) {
+        if (!hasOpenOwner() || !isEditableForm() || formState() != DataFormState.Edit || module() == null) {
+            return CompletableFuture.completedStage(null);
+        }
         var source = currentRow();
+        if (source == null) {
+            return CompletableFuture.completedStage(null);
+        }
+        Object sourceId = module().id();
         return confirm("Create a " + title + " from " + source.get("Code") + "?").thenCompose(yes -> {
-            if (!yes || isDisposed() || isClosing() || source != currentRow() || !isEditableForm() || formState() != DataFormState.Edit) {
+            if (!yes || !isCurrentSource(source, sourceId)) {
                 return CompletableFuture.<Void>completedStage(null);
             }
             try {
@@ -144,7 +164,8 @@ public abstract class DocumentDataForm extends AppDataForm {
                     var context = DataFormContext.createWithDataSource(formName, draft, this, dataFormContext().registryFinder());
                     context.setStartAction(DataFormAction.Insert);
                     return AppFormDialog.showModalDataForm(context).whenComplete((result, failure) -> draft.close())
-                            .thenComposeAsync(result -> execute(DataFormAction.Refresh), Platform::runLater);
+                            .thenComposeAsync(result -> isCurrentSource(source, sourceId)
+                                    ? execute(DataFormAction.Refresh) : CompletableFuture.<Void>completedStage(null), Platform::runLater);
                 } catch (RuntimeException failure) {
                     draft.close();
                     throw failure;
