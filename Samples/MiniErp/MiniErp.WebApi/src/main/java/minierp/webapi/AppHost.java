@@ -20,6 +20,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import minierp.lib.AppSettings;
+import minierp.webapi.remoteoperations.*;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -37,6 +38,7 @@ import tripous.data.AppUserAccounts;
 import tripous.logging.FileLogListener;
 import tripous.logging.Logger;
 import tripous.remoteops.RemOp;
+import tripous.remoteops.RemoteOperations;
 import tripous.samples.web.ApiSessions;
 import tripous.samples.web.DatabaseKeyRepository;
 import tripous.samples.web.DataProtectionProvider;
@@ -47,7 +49,27 @@ import tripous.samples.web.WebApiSetup;
 @SpringBootApplication(proxyBeanMethods = false)
 public final class AppHost implements AutoCloseable {
     static final String NAME = "MiniErp.WebApi";
+    private static boolean registered;
     private final FileLogListener listener;
+
+    //  ● Remote operations
+    /** Registers the application handlers once per process alongside the built-in operations. */
+    private static synchronized void registerOperations() {
+        if (registered)
+            return;
+        RemoteOperations.register(GetConnectionInfoOperation.class);
+        RemoteOperations.register(ToggleLogSqlOperation.class);
+        RemoteOperations.register(ChangePasswordOperation.class);
+        RemoteOperations.register(ResetPasswordOperation.class);
+        RemoteOperations.register(CreateUserOperation.class);
+        RemoteOperations.register(LoadSettingsOperation.class);
+        RemoteOperations.register(SaveSettingsOperation.class);
+        RemoteOperations.register(GetStringResourcesOperation.class);
+        RemoteOperations.register(LoadResourceTranslationsOperation.class);
+        RemoteOperations.register(SaveResourceTranslationOperation.class);
+        RemoteOperations.register(DeleteResourceTranslationOperation.class);
+        registered = true;
+    }
 
     //  ● Browser
     /** Uses native launchers because Spring Boot normally runs with headless AWT. */
@@ -91,6 +113,7 @@ public final class AppHost implements AutoCloseable {
         SysConfig.setDebugMode(development);
         Logger.initialize();
         RemOp.initialize();
+        registerOperations();
         AppSettings.registerDesktopPreferences();
         listener = new FileLogListener(null, NAME + ".log");
     }

@@ -109,6 +109,26 @@ The session cleanup worker runs hourly after its first one-hour delay.
 It deletes revoked and expired sessions in batches of 100 using one UTC
 cutoff per run. It waits for database preparation and stops between batches.
 
+## Application operations
+
+Send these names in `OperationName` to `POST /api/operations`. Place the arguments in `Params`.
+
+| Operation | Parameters and behavior |
+|---|---|
+| `App.ConnectionInfo` | Returns only `Name`, `Provider` and `CommandTimeout` for Admin and God. |
+| `App.ToggleLogSql` | Admin or God toggles server-wide SQL logging and receives `Enabled`. |
+| `AppUser.Create` | Admin or God supplies `UserName`, `FullName` and `Password`. |
+| `AppUser.ChangePassword` | Supply `CurrentPassword` and `NewPassword`. Only the initiating session remains active for the account. |
+| `AppUser.ResetPassword` | Admin or God supplies `UserId` and `NewPassword`. Only God can reset a God account. All sessions of the target account are revoked. |
+| `Settings.Load` | Returns the editable settings packet under `Settings`. |
+| `Settings.Save` | Supply a `Changes` object containing `Scope` and `Values`. |
+| `App.GetStringResources` | Returns `StringResources`, `CultureCode`, `UserLevel` and `CanEditTranslations`. |
+| `App.ResourceTranslations.Load` | Returns `Table` and `Languages` with column names, language IDs and read-only flags. |
+| `App.ResourceTranslations.Save` | Supply `LanguageId`, `ResKey` and `ResValue`. Only active non-English languages are editable. A blank value clears that translation. |
+| `App.ResourceTranslations.Delete` | Supply `ResKey` to remove that key across all languages. |
+
+The three translation editor operations require Admin or God. Password writes and session revocations share a transaction.
+
 ## Data protection
 
 The host registers a persistent provider for `MiniErp.WebApi`. When the database is ready at startup, the host preloads the key ring and creates a Tink key if needed. If preloading fails, the host logs a warning and retries on first use. During initial installation, the first protection operation loads the keys after database setup. Certificate configuration errors still stop startup.
