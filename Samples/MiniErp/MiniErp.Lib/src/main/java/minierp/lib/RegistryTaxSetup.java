@@ -340,9 +340,12 @@ final class RegistryTaxSetup {
                    TaxJurisdiction.PostalCodePattern,
                    TaxJurisdiction.IsActive,
                    COALESCE(Country.Code, '') as Country__Code,
-                   COALESCE(Country.Name, '') as Country__Name
+                   COALESCE(Country.Name, '') as Country__Name,
+                   COALESCE(ParentTaxJurisdiction.Code, '') as Parent__Code,
+                   COALESCE(ParentTaxJurisdiction.Name, '') as Parent__Name
                 from
                   TaxJurisdiction
+                    left join TaxJurisdiction ParentTaxJurisdiction on ParentTaxJurisdiction.Id = TaxJurisdiction.ParentId
                     left join Country Country on Country.Id = TaxJurisdiction.CountryId
                 """;
         var module = DataRegistry.addOrUpdateModule("TaxJurisdiction", null, null, sql);
@@ -374,8 +377,12 @@ final class RegistryTaxSetup {
         select.addFilter("PostalCodePattern", "PostalCodePattern", DataFieldType.String);
         select.addFilter("RegionCode", "RegionCode", DataFieldType.String);
         select.addFilter("TaxJurisdictionType", "TaxJurisdictionType", DataFieldType.String);
+        select.addFilter("Parent__Code", "Parent__Code", DataFieldType.String);
+        select.addFilter("Parent__Name", "Parent__Name", DataFieldType.String);
         select.columnTypes().put("Id", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("ParentId", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("Parent__Code", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("Parent__Name", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("CountryId", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Code", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Name", EnumSet.of(DataColumnType.Text));

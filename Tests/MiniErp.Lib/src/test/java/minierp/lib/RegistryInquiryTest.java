@@ -65,7 +65,7 @@ class RegistryInquiryTest extends RegistryVersion2Fixture {
     /** Saves a posting account under an existing parent and checks both enum projections. */
     @Test
     void account() throws SQLException {
-        var parent = query("Account", 21, 6, "Code", "10");
+        var parent = query("Account", 21, 8, "Code", "10");
         assertEquals("Assets", parent.get("Name"));
         try (var module = DataRegistry.modules().get("Account").create(context)) {
             module.insert();

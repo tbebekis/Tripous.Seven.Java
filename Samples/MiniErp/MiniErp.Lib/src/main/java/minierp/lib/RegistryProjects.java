@@ -46,9 +46,12 @@ final class RegistryProjects {
                    CostCenter.IsActive,
                    COALESCE(ManagerPerson.Code, '') as ManagerPerson__Code,
                    COALESCE(ManagerPerson.Name, '') as ManagerPerson__Name,
-                   COALESCE(ManagerPerson.Title, '') as ManagerPerson__Title
+                   COALESCE(ManagerPerson.Title, '') as ManagerPerson__Title,
+                   COALESCE(ParentCostCenter.Code, '') as ParentCostCenter__Code,
+                   COALESCE(ParentCostCenter.Name, '') as ParentCostCenter__Name
                 from
                   CostCenter
+                    left join CostCenter ParentCostCenter on ParentCostCenter.Id = CostCenter.ParentCostCenterId
                     left join Person ManagerPerson on ManagerPerson.Id = CostCenter.ManagerPersonId
                 """;
         var module = DataRegistry.addOrUpdateModule("CostCenter", null, null, sql);
@@ -79,10 +82,14 @@ final class RegistryProjects {
         select.addFilter("ManagerPerson__Name", "ManagerPerson__Name", DataFieldType.String);
         select.addFilter("ManagerPerson__Title", "ManagerPerson__Title", DataFieldType.String);
         select.addFilter("StartDate", "StartDate", DataFieldType.Date);
+        select.addFilter("ParentCostCenter__Code", "ParentCostCenter__Code", DataFieldType.String);
+        select.addFilter("ParentCostCenter__Name", "ParentCostCenter__Name", DataFieldType.String);
         select.columnTypes().put("Id", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Code", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Name", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("ParentCostCenterId", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("ParentCostCenter__Code", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("ParentCostCenter__Name", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("ManagerPersonId", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("StartDate", EnumSet.of(DataColumnType.Date));
         select.columnTypes().put("EndDate", EnumSet.of(DataColumnType.Date));

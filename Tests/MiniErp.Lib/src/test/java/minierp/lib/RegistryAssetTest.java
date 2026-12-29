@@ -36,12 +36,12 @@ class RegistryAssetTest extends RegistryVersion2Fixture {
             assertInstanceOf(AssetDataModule.class, module);
             var select = def.selectList().getFirst();
             assertEquals(2, module.listSelect(select));
-            assertEquals(24, select.columnTypes().size());
+            assertEquals(25, select.columnTypes().size());
             for (String column : select.columnTypes().keySet()) {
                 assertNotNull(module.listTable().findColumn(column), column);
             }
             var filters = module.getListFilterDefinitions(select);
-            assertEquals(18, filters.size());
+            assertEquals(19, filters.size());
             var selected = new SqlFilterDefs();
             selected.add(filters.get("AssetStatus").setValue("Active"));
             selected.add(filters.get("SerialNumber").setValue("QA-LAPTOP-001"));

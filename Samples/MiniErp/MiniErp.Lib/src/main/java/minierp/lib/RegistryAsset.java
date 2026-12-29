@@ -38,6 +38,7 @@ final class RegistryAsset {
         select.addFilter("SalvageValue", "SalvageValue", DataFieldType.Decimal);
         select.addFilter("SerialNumber", "SerialNumber", DataFieldType.String);
         select.addFilter("UsefulLifeMonths", "UsefulLifeMonths", DataFieldType.Integer);
+        select.addFilter("Supplier__DisplayName", "Supplier__DisplayName", DataFieldType.String);
         select.columnTypes().put("Id", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Code", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Name", EnumSet.of(DataColumnType.Text));
@@ -55,6 +56,7 @@ final class RegistryAsset {
         select.columnTypes().put("BookValue", EnumSet.of(DataColumnType.Decimal));
         select.columnTypes().put("SerialNumber", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("SupplierId", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("Supplier__DisplayName", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("CreatedAt", EnumSet.of(DataColumnType.DateTime));
         select.columnTypes().put("CreatedBy", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("ModifiedAt", EnumSet.of(DataColumnType.DateTime));
@@ -127,9 +129,12 @@ final class RegistryAsset {
                    Modifier.UserName as ModifiedBy,
                    AssetCategory.Name as AssetCategory__Name,
                    AssetLocation.Name as AssetLocation__Name,
-                   DepreciationMethod.Name as DepreciationMethod__Name
+                   DepreciationMethod.Name as DepreciationMethod__Name,
+                   COALESCE(Supplier.SupplierCode, Product.Name) as Supplier__DisplayName
                 from
                   Asset
+                    left join ProductSupplier Supplier on Supplier.Id = Asset.SupplierId
+                    left join Product on Product.Id = Supplier.ProductId
                     left join AssetCategory AssetCategory on AssetCategory.Id = Asset.AssetCategoryId
                     left join AssetLocation AssetLocation on AssetLocation.Id = Asset.AssetLocationId
                     left join AssetDepreciationMethod DepreciationMethod on DepreciationMethod.Id = Asset.DepreciationMethodId

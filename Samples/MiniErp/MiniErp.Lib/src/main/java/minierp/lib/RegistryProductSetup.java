@@ -36,9 +36,12 @@ final class RegistryProductSetup {
                    Category.IsSystem,
                    Category.IsActive,
                    COALESCE(TaxProductGroup.Code, '') as TaxProductGroup__Code,
-                   COALESCE(TaxProductGroup.Name, '') as TaxProductGroup__Name
+                   COALESCE(TaxProductGroup.Name, '') as TaxProductGroup__Name,
+                   COALESCE(ParentCategory.Code, '') as Parent__Code,
+                   COALESCE(ParentCategory.Name, '') as Parent__Name
                 from
                   Category
+                    left join Category ParentCategory on ParentCategory.Id = Category.ParentId
                     left join TaxProductGroup TaxProductGroup on TaxProductGroup.Id = Category.TaxProductGroupId
                 """;
         var module = DataRegistry.addOrUpdateModule("Category", null, null, sql);
@@ -76,8 +79,12 @@ final class RegistryProductSetup {
         select.addFilter("SortNo", "SortNo", DataFieldType.Integer);
         select.addFilter("TaxProductGroup__Code", "TaxProductGroup__Code", DataFieldType.String);
         select.addFilter("TaxProductGroup__Name", "TaxProductGroup__Name", DataFieldType.String);
+        select.addFilter("Parent__Code", "Parent__Code", DataFieldType.String);
+        select.addFilter("Parent__Name", "Parent__Name", DataFieldType.String);
         select.columnTypes().put("Id", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("ParentId", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("Parent__Code", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("Parent__Name", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Code", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Name", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("LevelNo", EnumSet.of(DataColumnType.Integer));

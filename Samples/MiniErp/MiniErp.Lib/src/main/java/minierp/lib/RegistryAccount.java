@@ -48,9 +48,12 @@ final class RegistryAccount {
                       else ''
                    end as NormalBalance,
                    Account.IsPosting,
-                   Account.IsActive
+                   Account.IsActive,
+                   COALESCE(ParentAccount.Code, '') as ParentAccount__Code,
+                   COALESCE(ParentAccount.Name, '') as ParentAccount__Name
                 from
                   Account
+                    left join Account ParentAccount on ParentAccount.Id = Account.ParentAccountId
                 order by Account.Code
                 """;
         var module = DataRegistry.addModule("Account", "Accounts", null, sql);
@@ -78,10 +81,14 @@ final class RegistryAccount {
         select.addFilter("IsActive", "IsActive", DataFieldType.Boolean);
         select.addFilter("IsPosting", "IsPosting", DataFieldType.Boolean);
         select.addFilter("NormalBalance", "NormalBalance", DataFieldType.String);
+        select.addFilter("ParentAccount__Code", "ParentAccount__Code", DataFieldType.String);
+        select.addFilter("ParentAccount__Name", "ParentAccount__Name", DataFieldType.String);
         select.columnTypes().put("Id", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Code", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Name", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("ParentAccountId", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("ParentAccount__Code", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("ParentAccount__Name", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("AccountTypeId", EnumSet.of(DataColumnType.Integer));
         select.columnTypes().put("AccountType", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("NormalBalanceId", EnumSet.of(DataColumnType.Integer));

@@ -84,7 +84,7 @@ class RegistryModulesTest extends RegistryVersion1Fixture {
         checkModule("Country", 40, 4);
         checkModule("Currency", 29, 4);
         checkModule("CustomerCategory", 5, 1);
-        checkModule("Category", 6, 10);
+        checkModule("Category", 6, 12);
         checkModule("UnitOfMeasure", 10, 2);
         checkModule("ProductGroup", 3, 4);
         checkModule("ProductAttributeGroup", 5, 3);
@@ -93,7 +93,7 @@ class RegistryModulesTest extends RegistryVersion1Fixture {
         checkModule("Bank", 5, 2);
         checkModule("PaymentTerm", 3, 4);
         checkModule("PaymentMethod", 6, 3);
-        checkModule("CostCenter", 5, 8);
+        checkModule("CostCenter", 5, 10);
         checkModule("Project", 3, 14);
         checkModule("PriceListType", 3, 7);
     }

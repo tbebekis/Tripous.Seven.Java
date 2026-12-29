@@ -80,12 +80,12 @@ class RegistryDocumentTypeTest extends RegistryVersion2Fixture {
         try (var module = def.create(context)) {
             var select = def.selectList().getFirst();
             assertEquals(19, module.listSelect(select));
-            assertEquals(24, select.columnTypes().size());
+            assertEquals(26, select.columnTypes().size());
             for (var field : select.columnTypes().keySet()) {
                 assertNotNull(module.listTable().findColumn(field), field);
             }
             var filters = module.getListFilterDefinitions(select);
-            assertEquals(20, filters.size());
+            assertEquals(22, filters.size());
             var selected = new SqlFilterDefs();
             selected.add(filters.get("NumberSeries__Code").setValue("SalesOrder"));
             assertEquals(1, module.listSelect(select, selected));

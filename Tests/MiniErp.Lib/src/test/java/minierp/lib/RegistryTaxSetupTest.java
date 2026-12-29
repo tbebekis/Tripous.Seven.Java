@@ -65,7 +65,7 @@ class RegistryTaxSetupTest extends RegistryVersion1Fixture {
         checkList("TaxProductGroup", 4, 3, "Code", "STANDARD");
         checkList("TaxOffice", 5, 2, "Code", "TAX-001");
         checkList("TaxBusinessGroup", 4, 3, "Code", "REGISTERED");
-        checkList("TaxJurisdiction", 5, 8, "TaxJurisdictionType", "TaxZone");
+        checkList("TaxJurisdiction", 5, 10, "TaxJurisdictionType", "TaxZone");
     }
 
     //  ● Tax calculation

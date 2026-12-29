@@ -39,6 +39,8 @@ final class RegistryDocumentType {
         select.addFilter("ReportName", "ReportName", DataFieldType.String);
         select.addFilter("StockDirection", "StockDirection", DataFieldType.Integer);
         select.addFilter("TradeType", "TradeType", DataFieldType.String);
+        select.addFilter("CancellationTarget__Code", "CancellationTarget__Code", DataFieldType.String);
+        select.addFilter("CancellationTarget__Name", "CancellationTarget__Name", DataFieldType.String);
         select.columnTypes().put("Id", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Code", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("Name", EnumSet.of(DataColumnType.Text));
@@ -58,6 +60,8 @@ final class RegistryDocumentType {
         select.columnTypes().put("AccountingDirection", EnumSet.of(DataColumnType.Integer));
         select.columnTypes().put("IsCancellation", EnumSet.of(DataColumnType.Boolean));
         select.columnTypes().put("CancellationTargetId", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("CancellationTarget__Code", EnumSet.of(DataColumnType.Text));
+        select.columnTypes().put("CancellationTarget__Name", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("PrintTemplate", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("ReportName", EnumSet.of(DataColumnType.Text));
         select.columnTypes().put("DisplayOrder", EnumSet.of(DataColumnType.Integer));
@@ -106,9 +110,12 @@ final class RegistryDocumentType {
                    DocumentType.ReportName,
                    DocumentType.DisplayOrder,
                    NumberSeries.Code as NumberSeries__Code,
-                   NumberSeries.Name as NumberSeries__Name
+                   NumberSeries.Name as NumberSeries__Name,
+                   COALESCE(CancellationTarget.Code, '') as CancellationTarget__Code,
+                   COALESCE(CancellationTarget.Name, '') as CancellationTarget__Name
                 from
                   DocumentType
+                    left join DocumentType CancellationTarget on CancellationTarget.Id = DocumentType.CancellationTargetId
                     left join %s NumberSeries on NumberSeries.Id = DocumentType.NumberSeriesId
                 """.formatted(DbConfig.sysNumberSeriesTableName());
         var module = DataRegistry.addModule("DocumentType", "Document Types", null, sql);
