@@ -697,9 +697,9 @@ public class DataForm extends AppForm {
             btnToggleIds.getTooltip().setText(hint);
             btnToggleIds.setAccessibleText(hint);
         }
+        // List queries project labels separately, even when the item editor uses a lookup.
         for (var column : grid.getColumns()) {
-            if (column.getId() != null && Strings.endsWithText(column.getId(), "Id")
-                    && (!(column instanceof GridDisplayColumn display) || !display.definition().hasLookup())) {
+            if (column.getId() != null && Strings.endsWithText(column.getId(), "Id")) {
                 column.setVisible(value);
             }
         }

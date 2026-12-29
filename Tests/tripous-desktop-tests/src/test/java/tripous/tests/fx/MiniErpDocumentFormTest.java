@@ -141,6 +141,26 @@ class MiniErpDocumentFormTest extends FxTest {
             return openTransformedDocument("SalesDeliveryNote", "Sales Delivery Note",
                     ((SalesOrderDataModule) module())::createDeliveryNote);
         }
+        /** Only the detail grid renders lookup and locator editors in place of their keys. */
+        void checkIdColumns() {
+            var lines = itemPage.getDetailInfo("TradeLine").grid();
+            for (boolean show : List.of(false, true, false)) {
+                if (idColumnsVisible() != show) {
+                    btnToggleIds.fire();
+                }
+                for (String id : List.of("Id", "DocumentTypeId", "TradeTypeId", "TradeStatusId", "PersonId",
+                        "WarehouseId", "CurrencyId")) {
+                    var column = grid.getColumns().stream().filter(c -> id.equals(c.getId())).findFirst().orElseThrow();
+                    assertEquals(show, column.isVisible(), id);
+                }
+                for (String name : List.of("DocumentType__Name", "TradeType", "TradeStatus", "Warehouse__Name", "Currency__Code")) {
+                    assertTrue(grid.getVisibleLeafColumns().stream().anyMatch(c -> name.equals(c.getId())), name);
+                }
+                for (String name : List.of("LineTypeId", "ProductCode")) {
+                    assertTrue(lines.getVisibleLeafColumns().stream().anyMatch(c -> name.equals(c.getId())), name);
+                }
+            }
+        }
         /** Checks the command order and initial draft policy. */
         void checkDraft() {
             var items = toolBar.panel().getItems();
@@ -255,6 +275,7 @@ class MiniErpDocumentFormTest extends FxTest {
                     onFx(() -> {
                         form.checkPosted();
                         form.execute(DataFormAction.List).toCompletableFuture().join();
+                        form.checkIdColumns();
                         assertEquals("Posted", form.listCurrentRow().get("TradeStatus"));
                         assertFalse(form.canExecute(DataFormAction.Delete));
                         return null;
