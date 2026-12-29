@@ -11,6 +11,7 @@
     <artifactId>tripous-desktop-tests</artifactId>
     <properties>
         <minicrm.development>false</minicrm.development>
+        <minierp.development>false</minierp.development>
     </properties>
 
     <profiles>
@@ -18,6 +19,7 @@
             <id>development</id>
             <properties>
                 <minicrm.development>true</minicrm.development>
+                <minierp.development>true</minierp.development>
             </properties>
         </profile>
     </profiles>
@@ -26,6 +28,12 @@
         <dependency>
             <groupId>tripous</groupId>
             <artifactId>minierp-desktop</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>tripous</groupId>
+            <artifactId>minierp-app</artifactId>
             <version>${project.version}</version>
             <scope>test</scope>
         </dependency>
@@ -89,6 +97,7 @@
                     <argLine>--enable-native-access=ALL-UNNAMED</argLine>
                     <systemPropertyVariables>
                         <minicrm.development>${minicrm.development}</minicrm.development>
+                        <minierp.development>${minierp.development}</minierp.development>
                         <javafx.cachedir>${project.build.directory}/javafx-cache</javafx.cachedir>
                     </systemPropertyVariables>
                 </configuration>
