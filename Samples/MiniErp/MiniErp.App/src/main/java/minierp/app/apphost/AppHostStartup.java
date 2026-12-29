@@ -37,6 +37,7 @@ import tripous.SysConfig;
 import tripous.Texts;
 import tripous.UserContext;
 import tripous.data.AppUserAccounts;
+import tripous.data.Config;
 import tripous.data.Db;
 import tripous.data.DbConfig;
 import tripous.data.DbConnectionInfo;
@@ -205,8 +206,11 @@ final class AppHostStartup {
             return login(new LoginBoxData().setSupportedCultures("en-US", "el-GR"), 3);
         }
         var context = new UserContext(user, SystemSchema.DEFAULT_COMPANY_ID);
-        return run("Loading preferences.", () -> Ui.getConfiguredTheme(context))
-                .thenAccept(theme -> AppHost.signedIn(context, theme));
+        record Preferences(String theme, boolean dashboard) {
+        }
+        return run("Loading preferences.", () -> new Preferences(Ui.getConfiguredTheme(context),
+                Boolean.parseBoolean(Strings.trim(Config.getValue(AppSettings.OpenDashboardOnStartup, context)))))
+                .thenAccept(settings -> AppHost.signedIn(context, settings.theme(), settings.dashboard()));
     }
     /** Preserves the user name and culture across attempts and clears each password. */
     private CompletionStage<Void> login(LoginBoxData login, int remaining) {

@@ -10,20 +10,29 @@ package tripous.tests.fx;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import javafx.application.Platform;
 import javafx.scene.control.Button;
 import javafx.scene.control.PasswordField;
+import javafx.scene.control.TabPane;
+import javafx.scene.control.TableView;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.control.TreeView;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 import minierp.app.App;
 import minierp.app.apphost.AppHost;
+import minierp.desktop.AppDashboardForm;
+import minierp.desktop.SalesOrderForm;
+import minierp.desktop.SelectViewForm;
+import minierp.lib.AppSettings;
 import minierp.lib.SampleData;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tripous.CommandDef;
 import tripous.Sys;
 import tripous.SysConfig;
 import tripous.data.AppUserAccounts;
@@ -35,7 +44,9 @@ import tripous.data.DbConfig;
 import tripous.data.DbConnectionInfo;
 import tripous.data.DbConnections;
 import tripous.data.SystemSchema;
+import tripous.desktop.fx.CommandTreeViewForm;
 import tripous.desktop.fx.DbConnectionEditDialog;
+import tripous.desktop.fx.DesktopSessionRegistry;
 import tripous.desktop.fx.DesktopRegistry;
 import tripous.desktop.fx.FirstRunDialog;
 import tripous.desktop.fx.LoginDialog;
@@ -80,6 +91,10 @@ class MiniErpAppTest {
     }
     /** Waits for a dialog and submits its default action. */
     private static void submit(Class<? extends Stage> type, String password) throws Exception {
+        submit(type, password, "tester");
+    }
+    /** Supplies the account name for an isolated sign-in. */
+    private static void submit(Class<? extends Stage> type, String password, String user) throws Exception {
         awaitFx(() -> action(find(type)) != null || find(MessageBox.class) != null, type.getSimpleName());
         var dialog = onFx(() -> {
             Stage stage = find(type);
@@ -88,7 +103,7 @@ class MiniErpAppTest {
             if (password != null) {
                 for (var field : scene.getRoot().lookupAll(".text-field")) {
                     if (field instanceof TextField edt) {
-                        edt.setText(edt instanceof PasswordField ? password : "tester");
+                        edt.setText(edt instanceof PasswordField ? password : user);
                     }
                 }
             }
@@ -100,6 +115,89 @@ class MiniErpAppTest {
         });
         awaitFx(() -> !dialog.isShowing(), "Dialog did not close");
     }
+    //  ● Workspace
+    /** Dispatches through the authenticated registry on the JavaFX thread. */
+    private static Object execute(String name) throws Exception {
+        return onFx(() -> AppHost.executeAsync(name)).toCompletableFuture().get(10, TimeUnit.SECONDS);
+    }
+    /** Verifies window handover, navigation and user-specific access. */
+    private static void workspace(boolean admin) throws Exception {
+        awaitFx(() -> AppHost.contentHandler() != null || find(MessageBox.class) != null, "Workspace startup");
+        onFx(() -> {
+            assertNull(find(MessageBox.class));
+            assertNull(AppHost.startupMainWindow());
+            assertSame(AppHost.mainWindow(), Ui.mainWindow());
+            assertTrue(AppHost.mainWindow().isShowing());
+            var navigation = assertInstanceOf(CommandTreeViewForm.class,
+                    AppHost.sideBarHandler().pager().getTabs().getFirst().getContent());
+            var tree = (TreeView<?>) navigation.getCenter();
+            var groups = tree.getRoot().getChildren().stream().map(node -> (CommandDef) node.getValue()).toList();
+            assertEquals(List.of("General", "System", "Setup"), groups.stream().limit(3).map(CommandDef::name).toList());
+            assertEquals("Logout", groups.getFirst().children().getFirst().name());
+            assertEquals(4, groups.stream().filter(group -> group.name().equals("Views")).findFirst().orElseThrow()
+                    .children().size());
+            assertEquals(admin, groups.stream().flatMap(group -> group.children().stream())
+                    .anyMatch(command -> command.name().equals("SysAppUsers")));
+            assertTrue(AppHost.contentHandler().canUserReorderTabs());
+            assertTrue(AppHost.contentHandler().isTabHeaderContextMenuVisible());
+            assertEquals(admin, AppHost.canExecute("SysAppUsers"));
+            assertEquals(admin, AppHost.canExecute("StringResources"));
+            assertEquals(admin, AppHost.canExecute("ConnectionInfo"));
+            assertEquals(admin, AppHost.toolBarCommands().stream().anyMatch(d -> d.name().equals("LogSql")));
+            assertTrue(AppHost.canExecute("SalesOrder"));
+            assertTrue(AppHost.canExecute("Dashboard"));
+            assertTrue(AppHost.canExecute("ChangePassword"));
+            return null;
+        });
+    }
+    /** Exercises module ownership, tab reuse and independent filtered query sources. */
+    private static void forms() throws Exception {
+        var pager = AppHost.contentHandler();
+        assertTrue(onFx(() -> pager.pager().getTabs().isEmpty()));
+        var order = assertInstanceOf(SalesOrderForm.class, execute("SalesOrder"));
+        onFx(() -> order.setup(order.context())).toCompletableFuture().get(10, TimeUnit.SECONDS);
+        assertInstanceOf(DesktopSessionRegistry.class, order.dataFormContext().registryFinder());
+        var module = order.module();
+        assertSame(AppHost.commandContext(), module.userContext());
+        for (var definition : DataRegistry.selectViews()) {
+            String name = definition.name();
+            execute(name);
+            var view = onFx(() -> assertInstanceOf(SelectViewForm.class, pager.findAppForm(name)));
+            onFx(() -> view.setup(view.context())).toCompletableFuture().get(10, TimeUnit.SECONDS);
+            onFx(() -> {
+                assertFalse(((TableView<?>) view.lookup("#gridResults")).getColumns().isEmpty());
+                assertSame(AppHost.commandContext(), view.context().userContext());
+                return null;
+            });
+            execute(name);
+            assertSame(view, onFx(() -> pager.findAppForm(name)));
+        }
+        assertSame(order, execute("SalesOrder"));
+        onFx(() -> {
+            assertEquals(5, pager.pager().getTabs().size());
+            assertTrue(order.isSelectedForm());
+            assertTrue(order.closeForm());
+            return null;
+        });
+        awaitFx(() -> module.itemTable() == null, "Order module release");
+    }
+    /** Checks the configured automatic opening and reuse after the dashboard data arrives. */
+    private static void dashboard() throws Exception {
+        var pager = AppHost.contentHandler();
+        awaitFx(() -> pager.findAppForm("Dashboard") instanceof AppDashboardForm dashboard
+                && dashboard.isSetupDone(), "Dashboard startup");
+        var dashboard = onFx(() -> pager.findAppForm("Dashboard"));
+        onFx(() -> dashboard.setup(dashboard.context())).toCompletableFuture().get(10, TimeUnit.SECONDS);
+        execute("Dashboard");
+        onFx(() -> {
+            assertSame(dashboard, pager.findAppForm("Dashboard"));
+            assertEquals(1, pager.pager().getTabs().size());
+            assertEquals(6, ((TabPane) dashboard.lookup("#tabDashboard")).getTabs().size());
+            return null;
+        });
+    }
+
+    //  ● Session
     /** Checks the actual session after the account dialogs complete. */
     private static void exercise(String scenario, boolean development) throws Exception {
         if (scenario.equals("duplicate") || scenario.equals("sensitive")) {
@@ -141,6 +239,10 @@ class MiniErpAppTest {
         }
         if (scenario.equals("first")) {
             submit(FirstRunDialog.class, "sample-test-1!");
+        } else if (scenario.equals("user")) {
+            submit(LoginDialog.class, "sample-test-2!", "second");
+            workspace(false);
+            return;
         } else if (scenario.equals("reject")) {
             for (int i = 0; i < 3; i++) {
                 submit(LoginDialog.class, "incorrect");
@@ -153,7 +255,7 @@ class MiniErpAppTest {
             submit(LoginDialog.class, "incorrect");
             submit(LoginDialog.class, "sample-test-1!");
         }
-        awaitFx(() -> AppHost.commandContext() != null, "No authenticated session");
+        workspace(true);
         var context = AppHost.commandContext();
         assertEquals(development, Sys.debugMode());
         assertEquals(development ? "Tripous.MiniErp.Java.Development" : "Tripous.MiniErp.Java", SysConfig.appName());
@@ -165,7 +267,12 @@ class MiniErpAppTest {
         assertEquals("tester", context.currentUser().userName());
         assertEquals(SystemSchema.DEFAULT_COMPANY_ID, context.companyId());
         assertEquals(development, DataRegistry.configProperties().containsName("UseUsers"));
-        if (development && scenario.equals("restart")) {
+        if (scenario.equals("first")) {
+            forms();
+            Config.setValue(AppSettings.OpenDashboardOnStartup, "true", ConfigScope.User, context);
+        }
+        if (scenario.equals("restart")) {
+            dashboard();
             new AppUserAccounts(Db.getDefaultConnectionInfo()).createUser(context, "second", "Second", "sample-test-2!");
         }
         if (scenario.equals("named")) {
@@ -208,6 +315,7 @@ class MiniErpAppTest {
             launch("named", "tester");
         }
         launch("required", "tester");
+        launch("user", "");
     }
     /** Runs one isolated startup using the production host and dialogs. */
     public static void main(String[] args) throws Exception {

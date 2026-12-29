@@ -1,6 +1,8 @@
 # MiniErp.App
 
-MiniErp.App is the direct JavaFX host for Mini ERP. The current startup stage displays the signed-in user after authentication.
+MiniErp.App is the direct JavaFX host for Mini ERP. After authentication the main window shows the commands available to the signed-in user. Open a form from the command tree or select its command again to return to its existing tab.
+
+Dashboard shows sales, purchases, inventory and finance summaries. Enable **Open Dashboard on Startup** in Application Settings to open it automatically for the current user. The Views group provides four filterable reports by customer, supplier or month.
 
 ## First run
 
