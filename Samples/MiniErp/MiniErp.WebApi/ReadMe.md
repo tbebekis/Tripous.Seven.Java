@@ -2,8 +2,9 @@
 
 This JDK 25 Spring Boot application hosts Mini ERP over HTTPS on port 8543.
 The home page reports the installation state. `GET /health/ready` returns
-204 when the server is listening. Database installation and remote operations
-are pending. Ordinary API requests return 503 until installation completes.
+204 when the server is listening. Ordinary API requests return 503 until
+installation completes. Only the home page and readiness route are available
+at this stage. The interactive setup endpoints and login follow separately.
 
 ## Development
 
@@ -50,3 +51,36 @@ Tripous writes startup and shutdown events to the application's `Logs`
 directory. The default Linux application folders are
 `~/.config/Tripous.MiniErp.Java.WebApi.Development/` and
 `~/.config/Tripous.MiniErp.Java.WebApi/`.
+
+## Database and first account
+
+Both profiles use the same installation steps. The host checks these sources
+in order and uses the first available connection.
+
+1. `MINIERP_CONNECTION_STRING` and optional `MINIERP_DB_SERVER_TYPE`
+   (default `Sqlite`). For SQLite use `Data Source=/absolute/path/mini-erp.db3`.
+2. The saved connection in `mini-erp-sample.db3.connections.json` in the
+   profile's application folder. Protect this file as a secret.
+3. An existing `mini-erp-sample.db3` in the same folder.
+
+Without a connection, the home page reports **Database setup required**.
+A configured missing database waits for confirmation unless complete
+bootstrap settings are available and the provider supports creation.
+An empty account table gives **Administrator setup required**.
+Once accounts exist the page reports **Ready**. An existing user's lost
+access requires account recovery.
+
+For unattended installation supply a connection and all three settings
+through the host environment. Remove them after the first successful startup.
+
+- `MINIERP_BOOTSTRAP_USER_NAME` (up to 64 characters)
+- `MINIERP_BOOTSTRAP_FULL_NAME` (up to 96 characters)
+- `MINIERP_BOOTSTRAP_PASSWORD`
+
+The first God account and optional sample records share one transaction.
+A failed sample load rolls back both and allows a retry. Existing accounts
+prevent bootstrap and sample installation on subsequent starts.
+
+`MINIERP_LOAD_SAMPLE_DATA` defaults to false. The IntelliJ Development
+configuration explicitly enables it. Use that configuration only with demo
+databases. Keep installation local over direct loopback HTTPS without a proxy.

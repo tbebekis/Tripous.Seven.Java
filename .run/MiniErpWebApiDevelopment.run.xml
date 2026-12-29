@@ -7,6 +7,7 @@
                         <list>
                             <option value="spring-boot:run" />
                             <option value="-Dspring-boot.run.profiles=development" />
+                            <option value="-Dspring-boot.run.arguments=--minierp.load-sample-data=true" />
                         </list>
                     </option>
                     <option name="workingDirPath" value="$PROJECT_DIR$/Samples/MiniErp/MiniErp.WebApi" />

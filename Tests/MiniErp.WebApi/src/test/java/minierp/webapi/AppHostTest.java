@@ -14,10 +14,12 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.time.Duration;
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 import tripous.SysConfig;
+import tripous.data.DbServerType;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -57,7 +59,14 @@ class AppHostTest extends ApiTestHost {
             assertTrue(html.contains("Mini ERP Web API"));
             assertTrue(html.contains(home.toString()));
             assertTrue(get(client, home.resolve("/health/ready"), 204).isEmpty());
+            assertTrue(html.contains("Database setup required"));
             get(client, home.resolve("/api/operations"), 503);
+            var database = server.getBean(AppDb.class);
+            database.createDatabase(DbServerType.Sqlite, "Data Source=" + folder.resolve("web.db3"));
+            assertTrue(get(client, home, 200).contains("Administrator setup required"));
+            get(client, home.resolve("/api/operations"), 503);
+            assertTrue(database.createFirstAccount("owner", "First Owner", UUID.randomUUID().toString()).isGod());
+            assertTrue(get(client, home, 200).contains("<h2>Ready</h2>"));
         } finally {
             SysConfig.setAppFolderPath(null);
         }
