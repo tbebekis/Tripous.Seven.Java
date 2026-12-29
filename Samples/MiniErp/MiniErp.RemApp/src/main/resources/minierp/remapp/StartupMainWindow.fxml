@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?import javafx.scene.control.Button?>
+<?import javafx.scene.control.Label?>
+<?import javafx.scene.layout.VBox?>
+
+<VBox xmlns:fx="http://javafx.com/fxml/1" prefWidth="1000" prefHeight="700"
+      alignment="TOP_CENTER" spacing="16" style="-fx-padding: 48 24 24 24;">
+    <Label text="Mini ERP" style="-fx-font-size: 2em; -fx-font-weight: bold;"/>
+    <Label wrapText="true" fx:id="lblStatus" text="Starting…" style="-fx-font-size: 1.2em;"/>
+    <Button fx:id="btnChangeServer" text="Change Server" visible="false"/>
+</VBox>

@@ -15,5 +15,6 @@ module minierp.remapp {
     requires java.net.http;
     requires javafx.fxml;
 
-    opens minierp.remapp to tripous, tools.jackson.databind;
+    exports minierp.remapp to javafx.graphics, tripous;
+    opens minierp.remapp to javafx.fxml, tripous, tools.jackson.databind;
 }
