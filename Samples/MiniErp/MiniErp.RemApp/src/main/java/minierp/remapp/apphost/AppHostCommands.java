@@ -85,6 +85,9 @@ final class AppHostCommands {
         var sql = definitions.find("LogSql");
         if (sql != null)
             registry.register(sql, user -> toggleSql());
+        var resources = definitions.find("StringResources");
+        if (resources != null)
+            registry.register(resources, forms::openTranslations);
         var connection = definitions.find("ConnectionInfo");
         if (connection != null)
             registry.register(connection, user -> connectionInfo(main));

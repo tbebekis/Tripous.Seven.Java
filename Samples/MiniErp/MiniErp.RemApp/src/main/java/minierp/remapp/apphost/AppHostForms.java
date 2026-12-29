@@ -8,6 +8,8 @@
 
 package minierp.remapp.apphost;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
@@ -17,8 +19,13 @@ import javafx.application.Platform;
 import minierp.desktop.common.MainWindow;
 import minierp.remapp.DataModuleRemClient;
 import minierp.remapp.RemoteFormDataModule;
+import tripous.Json;
+import tripous.Sys;
+import tripous.Texts;
 import tripous.UserContext;
+import tripous.data.DataTable;
 import tripous.data.IDataModule;
+import tripous.data.JsonDataTable;
 import tripous.desktop.fx.*;
 
 /** Opens remote tabs and supplies independent sources to their reference dialogs. */
@@ -44,6 +51,74 @@ final class AppHostForms {
         return main.isShowing() && !main.getScene().getRoot().isDisabled();
     }
 
+    //  ● Translations
+    /** Restores the table, captions and per-language permissions from the API packet. */
+    private static DataTable translationTable(Map<String, Object> result) {
+        var packet = Json.deserialize(Json.serialize(result.get("Table")), JsonDataTable.class);
+        if (packet == null)
+            throw new IllegalStateException("Missing translation table.");
+        var tblTranslations = new DataTable();
+        try {
+            tblTranslations.setName("ResourceTranslations");
+            DataModuleRemClient.buildPacketColumns(tblTranslations, packet);
+            packet.rowsTo(tblTranslations);
+            for (var column : packet.columns())
+                tblTranslations.findColumn(column.name()).setCaption(column.title());
+            var colKey = tblTranslations.findColumn("ResKey");
+            if (colKey == null)
+                throw new IllegalStateException("Missing resource key column.");
+            colKey.setReadOnly(true);
+            if (!(result.get("Languages") instanceof List<?> languages)
+                    || languages.size() != tblTranslations.columnCount() - 1)
+                throw new IllegalStateException("Missing translation languages.");
+            for (var item : languages) {
+                if (!(item instanceof Map<?, ?> language) || !(language.get("ColumnName") instanceof String name)
+                        || !(language.get("LanguageId") instanceof String id) || id.isBlank()
+                        || !(language.get("ReadOnly") instanceof Boolean readOnly))
+                    throw new IllegalStateException("Invalid translation language.");
+                var colLanguage = tblTranslations.findColumn(name);
+                if (colLanguage == null || colLanguage == colKey
+                        || colLanguage.extendedProperties().putIfAbsent("LanguageId", id) != null)
+                    throw new IllegalStateException("Invalid translation column.");
+                colLanguage.setReadOnly(readOnly);
+            }
+            tblTranslations.acceptChanges();
+            return tblTranslations;
+        } catch (RuntimeException failure) {
+            tblTranslations.close();
+            throw failure;
+        }
+    }
+    /** Reloads only after a committed write and preserves the previous dictionary on failure. */
+    private CompletionStage<Void> refreshResources() {
+        if (!active())
+            return CompletableFuture.completedStage(null);
+        var accepted = new CompletableFuture<Void>();
+        CompletableFuture.completedStage("App.GetStringResources").thenCompose(AppHost::operation)
+                .thenApply(SessionLocalizer::new).whenCompleteAsync((localizer, error) -> {
+                    if (error == null && active())
+                        Texts.setCurrent(localizer);
+                    accepted.complete(null);
+                    if (error != null) {
+                        Sys.logError(error);
+                        // The form queues the row update first. The modal editor then queues its close.
+                        Ui.post(() -> Ui.post(this::notifyRefreshFailure));
+                    }
+                }, Platform::runLater);
+        return accepted;
+    }
+    /** Shows a separate notice only while the original workspace is still open. */
+    private void notifyRefreshFailure() {
+        if (active())
+            DesktopExceptionHandler.observe(MessageBox.info(Texts.L("The translation change was saved, "
+                    + "but the session could not reload the translations. Sign in again to refresh them."), main));
+    }
+    /** Propagates write failures to the form so the draft or original row remains available. */
+    private CompletionStage<Void> writeTranslation(String action, Map<String, Object> parameters) {
+        return AppHost.operation("App.ResourceTranslations." + action, parameters)
+                .thenComposeAsync(ignored -> refreshResources(), Platform::runLater);
+    }
+
     //  ● Construction
     /** Shares the signed-in definitions with every form in the workspace. */
     AppHostForms(MainWindow main, DesktopSessionRegistry registry, UserContext context) {
@@ -56,6 +131,19 @@ final class AppHostForms {
     /** Attaches the content pager when the main window opens. */
     void setContent(AppFormPagerHandler value) {
         content = value;
+    }
+    /** Opens the shared translation editor with session-specific remote callbacks. */
+    void openTranslations() {
+        if (content == null || !active())
+            return;
+        var source = new ResourceTranslationSource(
+                () -> AppHost.operation("App.ResourceTranslations.Load").thenApply(AppHostForms::translationTable),
+                (id, key, value) -> writeTranslation("Save", Map.of(
+                        "LanguageId", id, "ResKey", key, "ResValue", value)),
+                key -> writeTranslation("Delete", Map.of("ResKey", key)));
+        var form = FormContext.create(ResourceTranslationsForm.class, FormDisplayMode.TabItem, main, source);
+        form.setTitle(Texts.L("String Resources")).setUserContext(context);
+        content.showAppForm(form);
     }
     /** Selects an existing tab or opens one copy even on repeated clicks. */
     CompletionStage<Void> open(String name) {

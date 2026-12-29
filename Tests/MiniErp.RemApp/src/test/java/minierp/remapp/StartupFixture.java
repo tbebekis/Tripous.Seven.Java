@@ -25,6 +25,7 @@ import javafx.stage.WindowEvent;
 import minierp.desktop.common.MainWindow;
 import minierp.remapp.apphost.AppHost;
 import minierp.webapi.ApiTestHost;
+import tripous.CommandDef;
 import tripous.Texts;
 import tripous.desktop.fx.*;
 
@@ -117,6 +118,19 @@ abstract class StartupFixture extends ApiTestHost {
         return until(() -> !owner.isShowing() && Ui.mainWindow() instanceof MainWindow main && main.isShowing()
                 && main.getScene().lookup(".tree-view") instanceof TreeView<?> tree
                 && tree.getRoot() != null && !tree.getRoot().getChildren().isEmpty() ? main : null);
+    }
+    /** Dispatches a command through the sidebar's Execute button. */
+    @SuppressWarnings("unchecked")
+    static void select(MainWindow main, String name) {
+        var tree = (TreeView<CommandDef>) main.getScene().lookup(".tree-view");
+        var item = tree.getRoot().getChildren().stream().flatMap(group -> group.getChildren().stream())
+                .filter(row -> name.equals(row.getValue().name())).findFirst().orElseThrow();
+        item.getParent().setExpanded(true);
+        tree.getSelectionModel().select(item);
+        main.getScene().lookup("#pagerSideBar").lookupAll(".button").stream()
+                .filter(node -> node instanceof Button button && button.getTooltip() != null
+                        && "Execute".equals(button.getTooltip().getText()))
+                .map(Button.class::cast).findFirst().orElseThrow().fire();
     }
     /** Closes the owner and checks that no requests or prompts survive it. */
     static void stop(App app, StartupMainWindow owner) throws Exception {

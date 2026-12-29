@@ -50,19 +50,6 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Exercises role-specific navigation and data entry using the actual JavaFX workspace. */
 class RemoteWorkspaceTest extends StartupFixture {
     //  ● Navigation
-    /** Dispatches a command through the sidebar's Execute button. */
-    @SuppressWarnings("unchecked")
-    private static void select(MainWindow main, String name) {
-        var tree = (TreeView<CommandDef>) main.getScene().lookup(".tree-view");
-        var item = tree.getRoot().getChildren().stream().flatMap(group -> group.getChildren().stream())
-                .filter(row -> name.equals(row.getValue().name())).findFirst().orElseThrow();
-        item.getParent().setExpanded(true);
-        tree.getSelectionModel().select(item);
-        main.getScene().lookup("#pagerSideBar").lookupAll(".button").stream()
-                .filter(node -> node instanceof Button button && button.getTooltip() != null
-                        && "Execute".equals(button.getTooltip().getText()))
-                .map(Button.class::cast).findFirst().orElseThrow().fire();
-    }
     /** Checks the visible surfaces after the authenticated handoff. */
     private static void navigation(MainWindow main, String name, UserLevel level) throws Exception {
         fx(() -> {
@@ -85,7 +72,7 @@ class RemoteWorkspaceTest extends StartupFixture {
             assertEquals(admin, names.contains("ConnectionInfo"));
             assertEquals(admin, names.contains("SysAppUsers"));
             assertTrue(names.contains("ChangePassword"));
-            assertFalse(names.contains("StringResources"));
+            assertEquals(admin, names.contains("StringResources"));
             assertTrue(names.contains("ApplicationSettings"));
             var bar = main.getScene().lookup("#pnlToolBar");
             assertEquals(admin, bar.lookupAll(".toggle-button").stream()
