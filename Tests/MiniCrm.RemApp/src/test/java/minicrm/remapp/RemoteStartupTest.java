@@ -8,6 +8,7 @@
 
 package minicrm.remapp;
 
+import java.io.IOException;
 import java.lang.reflect.Type;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -19,9 +20,16 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import javax.net.ssl.SSLContext;
 
+import jakarta.servlet.Filter;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.ServletResponse;
+import jakarta.servlet.http.HttpServletRequest;
 import javafx.application.Platform;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
@@ -67,6 +75,21 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Exercises the remote startup dialogs on a private HTTPS host with disposable settings. */
 class RemoteStartupTest extends ApiTestHost {
+    /** Counts revocation requests without changing the server response. */
+    static final class LogoutCounter implements Filter {
+        final AtomicInteger count = new AtomicInteger();
+
+        //  ● Requests
+        /** Passes every request through to the real endpoint. */
+        @Override
+        public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
+                throws IOException, ServletException {
+            if (((HttpServletRequest) request).getRequestURI().equals("/api/logout"))
+                count.incrementAndGet();
+            chain.doFilter(request, response);
+        }
+    }
+
     /** Delays or rejects selected reads on the isolated test server. */
     @ControllerAdvice
     static class ReadFailure extends RequestBodyAdviceAdapter {
@@ -148,7 +171,7 @@ class RemoteStartupTest extends ApiTestHost {
         });
     }
     /** Requests normal close and checks that logout reached the server first. */
-    private static void close(App app, String user) throws Exception {
+    private static void close(App app, String user, boolean discard) throws Exception {
         var main = window(MainWindow.class);
         fx(() -> {
             assertSame(main, Ui.mainWindow());
@@ -156,6 +179,13 @@ class RemoteStartupTest extends ApiTestHost {
             main.fireEvent(new WindowEvent(main, WindowEvent.WINDOW_CLOSE_REQUEST));
             return null;
         });
+        if (discard) {
+            var confirm = window(MessageBox.class);
+            fx(() -> {
+                press(confirm, "Yes");
+                return null;
+            });
+        }
         until(() -> main.isShowing() ? null : Boolean.TRUE);
         var store = new SqlStore(Db.getDefaultConnectionInfo());
         assertEquals(0, store.integerResult("select count(*) from AppUserSession where RevokedAt is null", -1));
@@ -305,6 +335,39 @@ class RemoteStartupTest extends ApiTestHost {
         });
         theme(main, "Coffee");
     }
+    /** Declines exit with a pending numeric edit that has not reached the remote source. */
+    private static void declineExit(MainWindow main, TabPane pager) throws Exception {
+        var form = fx(() -> {
+            select(main, "ActivityType");
+            return (DataForm) pager.getSelectionModel().getSelectedItem().getContent();
+        });
+        fx(() -> form.execute(DataFormAction.Edit)).toCompletableFuture().get(10, TimeUnit.SECONDS);
+        var edt = fx(() -> (TextField) form.itemPage().itemBinder().fieldBindings().stream()
+                .filter(binding -> binding.fieldName().equals("DisplayOrder")).findFirst().orElseThrow().control());
+        for (String draft : new String[] {"invalid", "987"}) {
+            fx(() -> {
+                edt.requestFocus();
+                edt.setText(draft);
+                assertFalse(form.dataFormContext().dataSource().hasChanges());
+                if (draft.equals("invalid"))
+                    select(main, "Logout");
+                else
+                    main.fireEvent(new WindowEvent(main, WindowEvent.WINDOW_CLOSE_REQUEST));
+                return null;
+            });
+            var question = window(MessageBox.class);
+            fx(() -> {
+                assertEquals(1, Window.getWindows().stream().filter(MessageBox.class::isInstance).count());
+                press(question, "No");
+                return null;
+            });
+            until(() -> edt.isFocused() ? Boolean.TRUE : null);
+            assertEquals(draft, fx(edt::getText));
+            assertFalse(fx(() -> form.dataFormContext().dataSource().hasChanges()));
+            assertEquals(1, new SqlStore(Db.getDefaultConnectionInfo()).integerResult(
+                    "select count(*) from AppUserSession where RevokedAt is null", -1));
+        }
+    }
     /** Checks duplicate suppression, session bindings, references and server diagnostics. */
     private static void workspace() throws Exception {
         var main = window(MainWindow.class);
@@ -336,6 +399,7 @@ class RemoteStartupTest extends ApiTestHost {
             until(() -> pager.getSelectionModel().getSelectedItem().getContent() instanceof DataForm selected
                     && selected.formDef().name().equals(name) && selected.isInListState() ? selected : null);
         }
+        declineExit(main, pager);
         fx(() -> {
             assertEquals(7, pager.getTabs().size());
             select(main, "Customer");
@@ -608,9 +672,11 @@ class RemoteStartupTest extends ApiTestHost {
         return password;
     }
     /** Confirms that a new session cannot inherit administrative commands or forms. */
-    private static void regularWorkspace(App app, WebApiClient probe) throws Exception {
+    private static void regularWorkspace(App app, WebApiClient probe, LogoutCounter logouts) throws Exception {
         String password = createAndReset(probe);
-        close(app, "tester");
+        assertEquals(0, logouts.count.get());
+        close(app, "tester", true);
+        assertEquals(1, logouts.count.get());
         start(app);
         var login = window(LoginDialog.class);
         fx(() -> {
@@ -650,7 +716,7 @@ class RemoteStartupTest extends ApiTestHost {
         assertRevoked(probe);
         assertEquals(StartupStep.Ready,
                 fx(AppHost::api).getStartupInfo(true).toCompletableFuture().get(10, TimeUnit.SECONDS).step());
-        close(app, "regular");
+        close(app, "regular", false);
         assertFalse(probe.signInAsync("regular", password).toCompletableFuture().get(10, TimeUnit.SECONDS));
         assertTrue(probe.signInAsync("regular", replacement).toCompletableFuture().get(10, TimeUnit.SECONDS));
         probe.signOutAsync().toCompletableFuture().get(10, TimeUnit.SECONDS);
@@ -764,7 +830,7 @@ class RemoteStartupTest extends ApiTestHost {
         SysConfig.setAppFolderPath(folder);
         Platform.startup(() -> Platform.setImplicitExit(false));
         var application = host(path);
-        application.addPrimarySources(Set.of(ReadFailure.class));
+        application.addPrimarySources(Set.of(ReadFailure.class, LogoutCounter.class));
         try (var server = application.run()) {
             var address = "https://127.0.0.1:" + server.getEnvironment().getRequiredProperty("local.server.port") + "/";
             var app = new App();
@@ -806,9 +872,12 @@ class RemoteStartupTest extends ApiTestHost {
                 return null;
             });
             settings(address, server.getBean(ReadFailure.class));
+            var store = new SqlStore(Db.getDefaultConnectionInfo());
+            if (store.integerResult("select count(*) from ActivityType", -1) == 0)
+                store.execSql("insert into ActivityType (Id, Name, DisplayOrder) values (1, 'Call', 10)");
             workspace();
             try (var http = HttpClient.newHttpClient()) {
-                regularWorkspace(app, new WebApiClient(http, URI.create(address)));
+                regularWorkspace(app, new WebApiClient(http, URI.create(address)), server.getBean(LogoutCounter.class));
             }
             assertTrue(Files.readString(folder.resolve("connection.json")).contains(address));
 
@@ -845,7 +914,7 @@ class RemoteStartupTest extends ApiTestHost {
             });
             theme(window(MainWindow.class), "Coffee");
             translations(server.getBean(ReadFailure.class));
-            close(app, "tester");
+            close(app, "tester", false);
             assertNull(Texts.current());
             assertEquals("el-GR", Files.readString(folder.resolve("LoginCulture.txt")));
 

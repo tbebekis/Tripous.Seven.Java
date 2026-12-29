@@ -131,7 +131,7 @@ final class GridTextCell<T> extends TableCell<DataRow, T> {
             error = new GridEditorError(this, edt);
             edt.addEventFilter(KeyEvent.KEY_PRESSED, this::editorKeyPressed);
             edt.focusedProperty().addListener((observable, previous, focused) -> {
-                if (!focused) {
+                if (!focused && !DataForm.isConfirmingDiscard(edt)) {
                     postBeforeNavigation();
                 }
             });

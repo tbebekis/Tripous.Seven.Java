@@ -35,6 +35,8 @@ final class TextBinding<T> extends FieldBinding<T> {
     //  ● Private methods
     /** Switches patterns only when the editor contains no unposted input. */
     private void focusChanged(boolean focused) {
+        if (DataForm.isConfirmingDiscard(edt))
+            return;
         if (!focused) {
             applyPendingEdit();
         }

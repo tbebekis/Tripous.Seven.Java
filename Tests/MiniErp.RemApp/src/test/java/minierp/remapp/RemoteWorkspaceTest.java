@@ -9,6 +9,7 @@
 package minierp.remapp;
 
 import java.net.URI;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.SSLContext;
@@ -19,9 +20,12 @@ import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
+import javafx.scene.control.TableCell;
+import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.control.TreeView;
 import javafx.stage.Window;
+import javafx.stage.WindowEvent;
 import minierp.desktop.common.MainWindow;
 import minierp.remapp.apphost.AppHost;
 import org.junit.jupiter.api.Test;
@@ -181,6 +185,72 @@ class RemoteWorkspaceTest extends StartupFixture {
         assertEquals(0, store.integerResult("select count(*) from Country where Code='TEST'", -1));
     }
 
+    //  ● Exit
+    /** Exercises both close paths while only the focused editor knows about the change. */
+    private static void declineExit(MainWindow main, DataForm form, TextField edt) throws Exception {
+        fx(() -> {
+            edt.requestFocus();
+            return null;
+        });
+        until(() -> edt.isFocused() ? Boolean.TRUE : null);
+        for (String draft : new String[] {"invalid", "987"}) {
+            fx(() -> {
+                edt.setText(draft);
+                assertFalse(form.dataFormContext().dataSource().hasChanges());
+                if (draft.equals("invalid"))
+                    select(main, "Logout");
+                main.fireEvent(new WindowEvent(main, WindowEvent.WINDOW_CLOSE_REQUEST));
+                return null;
+            });
+            var question = window(MessageBox.class);
+            assertEquals(1, fx(() -> Window.getWindows().stream().filter(MessageBox.class::isInstance).count()));
+            click(question, "No");
+            until(() -> edt.isFocused() ? Boolean.TRUE : null);
+            assertEquals(draft, fx(edt::getText));
+            assertFalse(fx(() -> form.dataFormContext().dataSource().hasChanges()));
+            assertFalse(fx(() -> main.getScene().getRoot().isDisabled()));
+        }
+    }
+    /** Checks a product field and a detail cell, then leaves multiple dirty tabs for one confirmation. */
+    private static void pendingChanges(MainWindow main) throws Exception {
+        var product = open(main, "Product");
+        execute(product, DataFormAction.Edit);
+        var edtWeight = fx(() -> (TextField) product.itemPage().itemBinder().fieldBindings().stream()
+                .filter(binding -> binding.fieldName().equals("Weight")).findFirst().orElseThrow().control());
+        String original = fx(edtWeight::getText);
+        declineExit(main, product, edtWeight);
+        fx(() -> {
+            edtWeight.setText(original);
+            return null;
+        });
+        var order = open(main, "SalesOrder");
+        execute(order, DataFormAction.Edit);
+        var grid = fx(() -> order.itemPage().getDetailInfo("TradeLine").grid());
+        fx(() -> {
+            grid.applyCss();
+            grid.layout();
+            var column = grid.getColumns().stream().filter(col -> "Quantity".equals(col.getId()))
+                    .findFirst().orElseThrow();
+            grid.scrollToColumn(column);
+            grid.getSelectionModel().clearAndSelect(0, column);
+            grid.edit(0, column);
+            return null;
+        });
+        var edtQuantity = until(() -> grid.lookupAll(".table-cell").stream()
+                .filter(node -> node instanceof TableCell<?, ?> cell && cell.isEditing())
+                .map(node -> (TextField) node.lookup(".text-field")).findFirst().orElse(null));
+        declineExit(main, order, edtQuantity);
+        fx(() -> {
+            assertNotNull(grid.getEditingCell());
+            grid.edit(-1, null);
+            product.currentRow().set("Weight", java.math.BigDecimal.TEN);
+            return null;
+        });
+        var country = open(main, "Country");
+        execute(country, DataFormAction.Insert);
+        open(main, "SysLog");
+    }
+
     //  ● Sessions
     /** Creates an ordinary account using the signed-in administrator. */
     private static void createUser(String password) throws Exception {
@@ -204,7 +274,9 @@ class RemoteWorkspaceTest extends StartupFixture {
         SysConfig.setAppFolderPath(folder);
         Platform.startup(() -> Platform.setImplicitExit(false));
         String password = UUID.randomUUID().toString();
-        try (var server = host(path).run("--minierp.load-sample-data=true",
+        var application = host(path);
+        application.addPrimarySources(Set.of(RemoteStartupTest.SessionFilter.class));
+        try (var server = application.run("--minierp.load-sample-data=true",
                 "--minierp.connection-string=Data Source=" + folder.resolve("workspace.db3"),
                 "--minierp.bootstrap.user-name=tester", "--minierp.bootstrap.full-name=Test User",
                 "--minierp.bootstrap.password=" + password)) {
@@ -212,6 +284,8 @@ class RemoteWorkspaceTest extends StartupFixture {
             new RemoteConnectionSettings(root.toString()).save(root);
             var app = new App();
             var store = new SqlStore(Db.getDefaultConnectionInfo());
+            var logouts = server.getBean(RemoteStartupTest.SessionFilter.class).logouts;
+            int expected = 0;
             for (var level : new UserLevel[] {UserLevel.God, UserLevel.User, UserLevel.Admin}) {
                 if (level == UserLevel.Admin)
                     store.execSql("update " + DbConfig.sysAppUserTableName() + " set UserLevelId=4 where UserName='regular'");
@@ -235,12 +309,23 @@ class RemoteWorkspaceTest extends StartupFixture {
                     generalCommands(main);
                 if (level == UserLevel.Admin)
                     diagnostics(main);
+                if (level == UserLevel.God)
+                    pendingChanges(main);
+                assertEquals(expected, logouts.get());
                 fx(() -> {
-                    select(main, "Logout");
+                    if (level == UserLevel.Admin) {
+                        main.close();
+                    } else {
+                        select(main, "Logout");
+                        main.fireEvent(new WindowEvent(main, WindowEvent.WINDOW_CLOSE_REQUEST));
+                    }
                     return null;
                 });
+                if (level == UserLevel.God)
+                    click(window(MessageBox.class), "Yes");
                 until(() -> !main.isShowing() ? Boolean.TRUE : null);
                 stop(app, owner);
+                assertEquals(++expected, logouts.get());
                 assertEquals(0, store.integerResult("select count(*) from AppUserSession where RevokedAt is null", -1));
             }
         } finally {

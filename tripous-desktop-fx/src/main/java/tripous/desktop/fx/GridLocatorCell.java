@@ -195,7 +195,7 @@ final class GridLocatorCell extends TableCell<DataRow, Object> {
             }
         });
         editor.focusedProperty().addListener((sender, previous, focused) -> {
-            if (!focused && edt == editor && editingRow != null && !search.isPending()
+            if (!focused && !DataForm.isConfirmingDiscard(editor) && edt == editor && editingRow != null && !search.isPending()
                     && (menu == null || !menu.isBusy())) {
                 postBeforeNavigation();
             }

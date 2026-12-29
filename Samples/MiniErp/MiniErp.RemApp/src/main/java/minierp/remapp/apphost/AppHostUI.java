@@ -40,6 +40,7 @@ final class AppHostUI {
         var forms = commands.bind(main);
         main.configureUi(commands.toolBarCommands(), commands::canExecute, commands::executeAsync,
                 AppHostUI::initializeTheme, (sidebar, content) -> {
+                    AppHost.contentPager = content;
                     forms.setContent(content);
                     sidebar.showAppForm(CommandTreeViewForm.createFormContext(commands.menuCommands(),
                             commands::canExecute, commands::executeAsync));

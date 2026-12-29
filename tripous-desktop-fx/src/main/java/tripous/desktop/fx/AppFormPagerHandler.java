@@ -163,6 +163,18 @@ public class AppFormPagerHandler {
             throw failure;
         }
     }
+    /** Asks once about all pending data edits without closing or switching tabs. */
+    public CompletionStage<Boolean> confirmDiscardChangesAsync(String message) {
+        AppForm.checkFxThread();
+        boolean pending = pager.getTabs().stream().anyMatch(tab -> tab.getContent() instanceof DataForm form
+                && form.itemPage() != null && form.hasItemChanges());
+        if (!pending)
+            return CompletableFuture.completedStage(true);
+        var selected = pager.getSelectionModel().getSelectedItem();
+        if (selected != null && selected.getContent() instanceof DataForm active)
+            return active.confirmDiscard(message);
+        return MessageBox.yesNo(message, pager);
+    }
     /** Requests programmatic closure even when the header has no close button. */
     public void closeForm(String formId) {
         var form = findAppForm(formId);

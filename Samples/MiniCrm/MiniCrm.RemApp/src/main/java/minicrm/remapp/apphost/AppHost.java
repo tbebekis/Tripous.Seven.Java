@@ -24,6 +24,8 @@ import minicrm.remclient.WebApiClient;
 import tripous.Sys;
 import tripous.SysConfig;
 import tripous.Texts;
+import tripous.desktop.fx.AppFormPagerHandler;
+import tripous.desktop.fx.DesktopExceptionHandler;
 import tripous.desktop.fx.LogBox;
 import tripous.desktop.fx.RemoteConnectionSettings;
 import tripous.desktop.fx.Ui;
@@ -35,6 +37,7 @@ import tripous.remoteops.RemoteRequest;
 /** Owns the remote Mini CRM windows, transport and signed-in session. */
 public final class AppHost {
     static RemoteConnectionSettings connectionSettings;
+    static AppFormPagerHandler contentPager;
     private static FileLogListener listener;
     private static StartupMainWindow startup;
     private static MainWindow mainWindow;
@@ -156,17 +159,25 @@ public final class AppHost {
             return null;
         });
     }
-    /** Keeps the workspace alive while the server revokes the session. */
+    /** Confirms all pending input before disabling the workspace and revoking the session. */
     public static void close() {
-        if (signingOut || mainWindow == null)
+        if (signingOut || mainWindow == null || !mainWindow.isShowing())
             return;
         signingOut = true;
         var owner = mainWindow;
-        owner.getScene().getRoot().setDisable(true);
-        signOut().whenCompleteAsync((ignored, failure) -> {
-            disconnect();
-            owner.close();
-        }, Platform::runLater);
+        var answer = contentPager == null ? CompletableFuture.completedStage(true)
+                : contentPager.confirmDiscardChangesAsync("Close Mini CRM Remote and discard unsaved changes?");
+        DesktopExceptionHandler.observe(answer.whenCompleteAsync((yes, error) -> {
+            if (!Boolean.TRUE.equals(yes)) {
+                signingOut = false;
+                return;
+            }
+            owner.getScene().getRoot().setDisable(true);
+            signOut().whenCompleteAsync((ignored, failure) -> {
+                disconnect();
+                owner.close();
+            }, Platform::runLater);
+        }, Platform::runLater));
     }
     /** Detaches application services when the JavaFX lifetime ends. */
     public static void stop() {
@@ -179,6 +190,7 @@ public final class AppHost {
         connectionSettings = null;
         startup = null;
         mainWindow = null;
+        contentPager = null;
         signingOut = false;
     }
 

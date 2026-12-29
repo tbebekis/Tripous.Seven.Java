@@ -139,6 +139,7 @@ final class AppHostCommands {
                 .map(group -> commands.createGroup(group.getKey(), group.getValue())).toList();
         main.configureUi(toolbar, commands::canExecute, commands::executeAsync, ui::initializeThemeSelector,
                 (sidebar, content) -> {
+                    AppHost.contentPager = content;
                     forms.setContent(content);
                     sidebar.showAppForm(CommandTreeViewForm.createFormContext(menu,
                             commands::canExecute, commands::executeAsync));

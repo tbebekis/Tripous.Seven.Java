@@ -23,6 +23,8 @@ import minierp.remapp.StartupMainWindow;
 import minierp.remapp.WebApiClient;
 import tripous.Sys;
 import tripous.SysConfig;
+import tripous.desktop.fx.AppFormPagerHandler;
+import tripous.desktop.fx.DesktopExceptionHandler;
 import tripous.desktop.fx.LogBox;
 import tripous.desktop.fx.RemoteConnectionSettings;
 import tripous.desktop.fx.Ui;
@@ -34,10 +36,12 @@ import tripous.remoteops.RemoteRequest;
 /** Owns the Mini ERP remote application's transport and startup services. */
 public final class AppHost {
     static RemoteConnectionSettings connectionSettings;
+    static AppFormPagerHandler contentPager;
     private static FileLogListener listener;
     private static HttpClient http;
     private static WebApiClient api;
     private static CompletableFuture<Void> logout;
+    private static boolean signingOut;
 
     //  ● Diagnostics
     /** Forwards SQL and application diagnostics when the desktop log is available. */
@@ -97,7 +101,15 @@ public final class AppHost {
         var main = new MainWindow();
         main.setTitle("Mini ERP Remote");
         AppHostUI.configure(main, address, commands);
-        main.setOnHiding(event -> disconnectAfterLogout(CompletableFuture.completedFuture(true)));
+        main.setOnCloseRequest(event -> {
+            event.consume();
+            close(main);
+        });
+        // Stage.hide() and programmatic Stage.close() bypass the close request.
+        main.setOnHiding(event -> {
+            if (api != null)
+                disconnectAfterLogout(CompletableFuture.completedFuture(true));
+        });
         Ui.setMainWindow(main);
         try {
             main.show();
@@ -110,6 +122,25 @@ public final class AppHost {
     }
 
     //  ● Shutdown
+    /** Confirms all pending input before disabling the workspace and revoking the session. */
+    static void close(MainWindow owner) {
+        if (signingOut || !owner.isShowing())
+            return;
+        signingOut = true;
+        var answer = contentPager == null ? CompletableFuture.completedStage(true)
+                : contentPager.confirmDiscardChangesAsync("Close Mini ERP Remote and discard unsaved changes?");
+        DesktopExceptionHandler.observe(answer.whenCompleteAsync((yes, error) -> {
+            if (!Boolean.TRUE.equals(yes)) {
+                signingOut = false;
+                return;
+            }
+            owner.getScene().getRoot().setDisable(true);
+            signOut(CompletableFuture.completedFuture(true)).whenCompleteAsync((ignored, failure) -> {
+                disconnect();
+                owner.close();
+            }, Platform::runLater);
+        }, Platform::runLater));
+    }
     /** Includes in-flight authentication in the three-second budget and revokes at most once. */
     static CompletableFuture<Void> signOut(CompletionStage<Boolean> authentication) {
         if (logout == null) {
@@ -153,6 +184,8 @@ public final class AppHost {
         http = null;
         api = null;
         logout = null;
+        contentPager = null;
+        signingOut = false;
     }
     /** Releases network and logging services at the end of the application lifetime. */
     public static void stop() {

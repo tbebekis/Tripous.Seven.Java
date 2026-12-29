@@ -21,6 +21,7 @@ import javafx.scene.control.TextField;
 import javafx.scene.control.TreeView;
 import javafx.stage.Stage;
 import javafx.stage.Window;
+import javafx.stage.WindowEvent;
 import minierp.desktop.common.MainWindow;
 import minierp.remapp.apphost.AppHost;
 import minierp.webapi.ApiTestHost;
@@ -120,7 +121,7 @@ abstract class StartupFixture extends ApiTestHost {
     static void stop(App app, StartupMainWindow owner) throws Exception {
         fx(() -> {
             if (Ui.mainWindow() instanceof MainWindow main)
-                main.close();
+                main.fireEvent(new WindowEvent(main, WindowEvent.WINDOW_CLOSE_REQUEST));
             else
                 owner.close();
             return null;

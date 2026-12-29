@@ -65,6 +65,7 @@ import tripous.data.SqlFilterDefs;
 
 /** Hosts a module list and a single item page for one data form opening. */
 public class DataForm extends AppForm {
+    private static final Object DISCARD_PROMPT = new Object();
     private final List<MemTable> observed = new ArrayList<>();
     private final Consumer<DataTableEvent> tableListener = this::tableChanged;
     private final Map<ButtonBase, DataFormAction> commands = new LinkedHashMap<>();
@@ -341,23 +342,31 @@ public class DataForm extends AppForm {
     protected boolean hasItemChanges() {
         return hasChanges() || itemPage.hasPendingEdits();
     }
-    /** Restores text that a focus-loss converter may replace while a question is open. */
-    private CompletionStage<Boolean> confirmDiscard(String question) {
+    /** Identifies focus loss caused by a discard question instead of navigation. */
+    static boolean isConfirmingDiscard(TextInputControl edt) {
+        return edt.hasProperties() && edt.getProperties().containsKey(DISCARD_PROMPT);
+    }
+    /** Keeps the focused editor alive while the user decides whether to discard its draft. */
+    CompletionStage<Boolean> confirmDiscard(String question) {
         var focus = getScene() == null ? null : getScene().getFocusOwner();
         TextInputControl edt = focus instanceof DatePicker picker ? picker.getEditor()
                 : focus instanceof TextInputControl input ? input : null;
-        String draft = edt == null ? null : edt.getText();
-        int caret = edt == null ? 0 : edt.getCaretPosition();
-        return confirm(question).thenApplyAsync(yes -> {
-            if (!yes && !isDisposed() && edt != null && edt.getScene() == getScene()) {
-                if (!Objects.equals(edt.getText(), draft)) {
-                    edt.setText(draft);
-                    edt.positionCaret(caret);
-                }
-                focus.requestFocus();
-            }
-            return yes;
-        }, DataForm::onUiThread);
+        if (edt == null)
+            return confirm(question);
+        String draft = edt.getText();
+        int anchor = edt.getAnchor();
+        int caret = edt.getCaretPosition();
+        edt.getProperties().put(DISCARD_PROMPT, true);
+        return CompletableFuture.completedStage(null).thenCompose(ignored -> confirm(question))
+                .whenCompleteAsync((yes, failure) -> {
+                    edt.getProperties().remove(DISCARD_PROMPT);
+                    if (!Boolean.TRUE.equals(yes) && !isDisposed() && edt.getScene() == getScene()) {
+                        if (!Objects.equals(edt.getText(), draft))
+                            edt.setText(draft);
+                        focus.requestFocus();
+                        edt.selectRange(anchor, caret);
+                    }
+                }, DataForm::onUiThread);
     }
     /** Discards drafts and rows only after confirmation, keeping the opening alive on refusal. */
     private CompletionStage<Boolean> discardChanges(String question) {

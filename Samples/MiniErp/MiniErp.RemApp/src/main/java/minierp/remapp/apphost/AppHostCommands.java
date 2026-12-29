@@ -61,7 +61,7 @@ final class AppHostCommands {
         registry.register(definitions.get("ToggleLog"), main::toggleLog);
         registry.register(definitions.get("ClearLog"), LogBox::clear);
         registry.register(definitions.get("ToggleCommands"), main::toggleLeftSidebar);
-        registry.register(definitions.get("Logout"), main::close);
+        registry.register(definitions.get("Logout"), () -> AppHost.close(main));
         var sql = definitions.find("LogSql");
         if (sql != null)
             registry.register(sql, user -> toggleSql());
