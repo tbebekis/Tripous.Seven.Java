@@ -132,6 +132,14 @@ final class AppHostForms {
     void setContent(AppFormPagerHandler value) {
         content = value;
     }
+    /** Uses the query name as the tab identity because all select views share a form class. */
+    void openQuery(String name, String title, Class<? extends AppForm> type, Object source) {
+        if (content == null || !active())
+            return;
+        var form = FormContext.create(name, type.getName(), FormDisplayMode.TabItem, main, source);
+        form.setTitle(title).setUserContext(context);
+        content.showAppForm(form);
+    }
     /** Opens the shared translation editor with session-specific remote callbacks. */
     void openTranslations() {
         if (content == null || !active())

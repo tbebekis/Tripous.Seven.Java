@@ -21,7 +21,7 @@ import tripous.remoteops.RemoteClientType;
 import tripous.remoteops.RemoteRequest;
 
 /** Loads dashboard and select view results for the current desktop session. */
-final class RemoteReadModels {
+public final class RemoteReadModels {
     private static final String SELECT_VIEW = "SelectView.Execute";
 
     //  ● Requests
@@ -68,11 +68,11 @@ final class RemoteReadModels {
         }
     }
     /** Transfers ownership of the dashboard tables to the caller in display order. */
-    static CompletionStage<List<DataTable>> dashboardAsync(WebApiClient api) {
+    public static CompletionStage<List<DataTable>> dashboardAsync(WebApiClient api) {
         return loadAsync(api, "Dashboard.Load", null, null);
     }
     /** Transfers ownership of the view's single result table to the caller. */
-    static CompletionStage<DataTable> selectViewAsync(WebApiClient api, String name, JsonSelectFilters filters) {
+    public static CompletionStage<DataTable> selectViewAsync(WebApiClient api, String name, JsonSelectFilters filters) {
         return loadAsync(api, SELECT_VIEW, name, filters).thenApply(List::getFirst);
     }
 }

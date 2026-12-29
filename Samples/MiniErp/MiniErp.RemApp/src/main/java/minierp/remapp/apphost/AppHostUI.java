@@ -146,6 +146,12 @@ final class AppHostUI {
                     forms.setContent(content);
                     sidebar.showAppForm(CommandTreeViewForm.createFormContext(commands.menuCommands(),
                             commands::canExecute, commands::executeAsync));
+                    if (commands.openDashboard()) {
+                        Platform.runLater(() -> {
+                            if (active(main) && commands.canExecute("Dashboard"))
+                                DesktopExceptionHandler.observe(commands.executeAsync("Dashboard"));
+                        });
+                    }
                 });
     }
     /** Opens the latest settings and edits the next server address independently. */
