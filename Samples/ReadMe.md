@@ -3,7 +3,7 @@
 Start with the [Desktop Demos](../Desktop%20Demos/ReadMe.md) for individual Tripous features. The samples combine those features in business applications.
 
 1. [Mini CRM](MiniCrm/ReadMe.md) covers customers, contacts and activities.
-2. Mini ERP includes [shared business contracts](MiniErp/MiniErp.Common/ReadMe.md) and the [database schema](MiniErp/MiniErp.Lib/ReadMe.md). The [Mini ERP Web API](MiniErp/MiniErp.WebApi/ReadMe.md) provides the HTTPS host.
+2. Mini ERP includes [shared business contracts](MiniErp/MiniErp.Common/ReadMe.md) and the [database schema](MiniErp/MiniErp.Lib/ReadMe.md). The local and remote hosts share [JavaFX layouts](MiniErp/MiniErp.Desktop.Common/ReadMe.md). The [Mini ERP Web API](MiniErp/MiniErp.WebApi/ReadMe.md) provides the HTTPS host.
 
 ## Desktop demo mode
 

@@ -14,7 +14,7 @@ import java.util.Locale;
 import java.util.concurrent.CompletionStage;
 
 import minierp.app.StartupMainWindow;
-import minierp.desktop.MainWindow;
+import minierp.desktop.common.MainWindow;
 import tripous.CommandDef;
 import tripous.Sys;
 import tripous.SysConfig;

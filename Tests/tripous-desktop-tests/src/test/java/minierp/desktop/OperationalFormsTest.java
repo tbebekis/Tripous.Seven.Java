@@ -34,6 +34,8 @@ import javafx.stage.Stage;
 import javafx.stage.Window;
 import minierp.common.StockTradeOperation;
 import minierp.common.TradeStatus;
+import minierp.desktop.common.AppDashboardForm;
+import minierp.desktop.common.SelectViewForm;
 import minierp.lib.AppDashboard;
 import minierp.lib.DocumentDataModule;
 import minierp.lib.MiniErpForms;

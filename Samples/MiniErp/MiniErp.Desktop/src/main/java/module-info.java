@@ -11,7 +11,6 @@ module minierp.desktop {
     requires transitive minierp.lib;
     requires transitive tripous.desktop.fx;
     requires javafx.fxml;
-    requires java.desktop;
 
     exports minierp.desktop;
     opens minierp.desktop to javafx.fxml;

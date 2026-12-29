@@ -28,8 +28,10 @@
         <module>Samples/MiniCrm/MiniCrm.WebApi</module>
         <module>Samples/MiniErp/MiniErp.Common</module>
         <module>Samples/MiniErp/MiniErp.Lib</module>
+        <module>Samples/MiniErp/MiniErp.Desktop.Common</module>
         <module>Samples/MiniErp/MiniErp.Desktop</module>
         <module>Samples/MiniErp/MiniErp.App</module>
+        <module>Samples/MiniErp/MiniErp.RemApp</module>
         <module>Samples/MiniErp/MiniErp.WebApi</module>
         <module>Demos/tripous-desktop-demo</module>
         <module>Tests/tripous-tests</module>

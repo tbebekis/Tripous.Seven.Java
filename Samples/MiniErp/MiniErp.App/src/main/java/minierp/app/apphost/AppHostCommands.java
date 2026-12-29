@@ -19,8 +19,8 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 
 import javafx.application.Platform;
-import minierp.desktop.AppDashboardForm;
-import minierp.desktop.SelectViewForm;
+import minierp.desktop.common.AppDashboardForm;
+import minierp.desktop.common.SelectViewForm;
 import minierp.lib.AppDashboard;
 import minierp.lib.AppSettings;
 import minierp.lib.MiniErpCommands;

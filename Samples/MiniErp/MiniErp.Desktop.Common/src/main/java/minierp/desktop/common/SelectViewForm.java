@@ -6,7 +6,7 @@
  * See LICENSE for details.
  */
 
-package minierp.desktop;
+package minierp.desktop.common;
 
 import java.io.IOException;
 import java.util.Objects;
