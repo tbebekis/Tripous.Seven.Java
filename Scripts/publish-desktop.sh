@@ -70,6 +70,7 @@ cp -- "$target/$artifact-"*.jar "$stage/mods/"
 
 image="$stage/artifacts/$app.App"
 test -x "$image/bin/$app.App"
+unzip -p "$image"/lib/app/mods/tripous-desktop-fx-*.jar tripous/desktop/fx/Tripous.jpg | cmp - Tripous.jpg
 cp LICENSE "$image/"
 sed -e "s/@APP@/$app/g" -e "s/@DATABASE@/$database/g" \
     Samples/Shared/DesktopReleaseReadMe.md > "$image/README.md"

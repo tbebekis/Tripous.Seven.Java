@@ -15,6 +15,22 @@ function Get-ChecksumLine($File) {
     return "$hash  $([IO.Path]::GetFileName($File))"
 }
 
+function Assert-DesktopLogo($Image) {
+    $jars = @(Get-ChildItem -LiteralPath "$Image/app/mods" -Filter 'tripous-desktop-fx-*.jar' -File)
+    if ($jars.Count -ne 1) { throw "Expected one desktop JAR in $Image." }
+    $jar = [IO.Compression.ZipFile]::OpenRead($jars[0].FullName)
+    try {
+        $entry = $jar.GetEntry('tripous/desktop/fx/Tripous.jpg')
+        if (!$entry -or !$entry.Length) { throw "Missing or empty Tripous.jpg in $Image." }
+        $stream = $entry.Open()
+        try {
+            $actual = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
+            $expected = (Get-FileHash -LiteralPath "$work/src/Tripous.jpg" -Algorithm SHA256).Hash
+            if ($actual -ne $expected) { throw "Incorrect Tripous.jpg in $Image." }
+        } finally { $stream.Dispose() }
+    } finally { $jar.Dispose() }
+}
+
 function Publish-Image($App, $Database) {
     $name = $App.ToLowerInvariant()
     $module = "$name.app"
@@ -41,6 +57,7 @@ function Publish-Image($App, $Database) {
     foreach ($file in @("$App.App.exe", 'runtime/bin/server/jvm.dll', 'app/mods')) {
         if (!(Test-Path "$image/$file")) { throw "Missing $file in $App." }
     }
+    Assert-DesktopLogo $image
     Copy-Item "$work/src/LICENSE" $image
     '{"DesktopDemo":{"Enabled":true}}' | Set-Content "$image/desktop-demo.json" -Encoding ASCII
     @"
