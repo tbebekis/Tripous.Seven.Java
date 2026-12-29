@@ -11,7 +11,14 @@ package minierp.remapp.apphost;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeUnit;
 
+import javafx.application.Platform;
+import minierp.desktop.common.MainWindow;
 import minierp.remapp.StartupMainWindow;
 import minierp.remapp.WebApiClient;
 import tripous.Sys;
@@ -21,6 +28,8 @@ import tripous.desktop.fx.RemoteConnectionSettings;
 import tripous.desktop.fx.Ui;
 import tripous.logging.FileLogListener;
 import tripous.logging.Logger;
+import tripous.remoteops.RemoteClientType;
+import tripous.remoteops.RemoteRequest;
 
 /** Owns the Mini ERP remote application's transport and startup services. */
 public final class AppHost {
@@ -28,10 +37,11 @@ public final class AppHost {
     private static FileLogListener listener;
     private static HttpClient http;
     private static WebApiClient api;
+    private static CompletableFuture<Void> logout;
 
     //  ● Diagnostics
     /** Forwards SQL and application diagnostics when the desktop log is available. */
-    private static void log(String text) {
+    static void log(String text) {
         if (LogBox.isInitialized())
             LogBox.appendLine(text);
     }
@@ -70,13 +80,79 @@ public final class AppHost {
         return api;
     }
 
+    /** Executes an application operation against the current session. */
+    static CompletionStage<Map<String, Object>> operation(String name) {
+        var request = new RemoteRequest();
+        request.setId(UUID.randomUUID().toString());
+        request.setClientType(RemoteClientType.Desktop);
+        request.setOperationName(name);
+        return api.executeAsync(request).thenApply(result -> {
+            if (!Boolean.TRUE.equals(result.get("IsSuccess")))
+                throw new IllegalStateException("Could not execute " + name + ".");
+            return result;
+        });
+    }
+    /** Transfers ownership only after the session definitions and commands are ready. */
+    static void signedIn(StartupMainWindow startup, URI address, AppHostCommands commands) throws IOException {
+        var main = new MainWindow();
+        main.setTitle("Mini ERP Remote");
+        AppHostUI.configure(main, address, commands);
+        main.setOnHiding(event -> disconnectAfterLogout(CompletableFuture.completedFuture(true)));
+        Ui.setMainWindow(main);
+        try {
+            main.show();
+        } catch (RuntimeException failure) {
+            Ui.setMainWindow(startup);
+            throw failure;
+        }
+        startup.setOnHiding(null);
+        startup.close();
+    }
+
     //  ● Shutdown
+    /** Includes in-flight authentication in the three-second budget and revokes at most once. */
+    static CompletableFuture<Void> signOut(CompletionStage<Boolean> authentication) {
+        if (logout == null) {
+            var client = api;
+            if (authentication == null || client == null)
+                return CompletableFuture.completedFuture(null);
+            logout = authentication.handle((ok, failure) -> Boolean.TRUE.equals(ok))
+                    .thenCompose(ok -> ok ? client.signOutAsync() : CompletableFuture.<Void>completedStage(null))
+                    .toCompletableFuture().orTimeout(3, TimeUnit.SECONDS).exceptionally(failure -> {
+                        Sys.logWarn("The Mini ERP API did not confirm logout.");
+                        return null;
+                    });
+        }
+        return logout;
+    }
+    /** Keeps JavaFX running while the last window's session is revoked. */
+    static void disconnectAfterLogout(CompletionStage<Boolean> authentication) {
+        var client = api;
+        var pending = signOut(authentication);
+        if (pending.isDone()) {
+            disconnect();
+            return;
+        }
+        boolean implicitExit = Platform.isImplicitExit();
+        if (implicitExit)
+            Platform.setImplicitExit(false);
+        pending.thenRunAsync(() -> {
+            try {
+                if (api == client)
+                    disconnect();
+            } finally {
+                if (implicitExit)
+                    Platform.setImplicitExit(true);
+            }
+        }, Platform::runLater);
+    }
     /** Stops outstanding requests without blocking JavaFX. */
     static void disconnect() {
         if (http != null)
             http.shutdownNow();
         http = null;
         api = null;
+        logout = null;
     }
     /** Releases network and logging services at the end of the application lifetime. */
     public static void stop() {

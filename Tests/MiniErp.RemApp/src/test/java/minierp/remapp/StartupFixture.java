@@ -18,8 +18,10 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextField;
+import javafx.scene.control.TreeView;
 import javafx.stage.Stage;
 import javafx.stage.Window;
+import minierp.desktop.common.MainWindow;
 import minierp.remapp.apphost.AppHost;
 import minierp.webapi.ApiTestHost;
 import tripous.desktop.fx.*;
@@ -108,15 +110,19 @@ abstract class StartupFixture extends ApiTestHost {
             return null;
         });
     }
-    /** Waits for the authenticated startup response. */
-    static void ready(StartupMainWindow owner) throws Exception {
-        until(() -> "Signed in as tester.".equals(((Label) owner.getScene().lookup("#lblStatus")).getText())
-                ? Boolean.TRUE : null);
+    /** Waits for the startup handoff and the first populated command tree. */
+    static MainWindow ready(StartupMainWindow owner) throws Exception {
+        return until(() -> !owner.isShowing() && Ui.mainWindow() instanceof MainWindow main && main.isShowing()
+                && main.getScene().lookup(".tree-view") instanceof TreeView<?> tree
+                && tree.getRoot() != null && !tree.getRoot().getChildren().isEmpty() ? main : null);
     }
     /** Closes the owner and checks that no requests or prompts survive it. */
     static void stop(App app, StartupMainWindow owner) throws Exception {
         fx(() -> {
-            owner.close();
+            if (Ui.mainWindow() instanceof MainWindow main)
+                main.close();
+            else
+                owner.close();
             return null;
         });
         until(() -> AppHost.api() == null ? Boolean.TRUE : null);

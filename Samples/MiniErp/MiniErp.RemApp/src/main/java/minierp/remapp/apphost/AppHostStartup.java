@@ -25,7 +25,6 @@ import minierp.remapp.StartupMainWindow;
 import tripous.StartupInfo;
 import tripous.StartupStep;
 import tripous.Strings;
-import tripous.Sys;
 import tripous.data.DbConfig;
 import tripous.data.DbConnectionInfo;
 import tripous.data.DbServerType;
@@ -39,8 +38,6 @@ final class AppHostStartup {
     private URI address;
     private String failureMessage;
     private CompletionStage<Boolean> authentication;
-    private CompletableFuture<Void> logout;
-    private boolean signedIn;
     private boolean cancelled;
 
     //  ● Connection
@@ -207,36 +204,31 @@ final class AppHostStartup {
             }
         }, Platform::runLater);
     }
-    /** Remembers the server only after the authenticated startup check succeeds. */
+    /** Verifies the session and decodes its desktop definitions off the JavaFX thread. */
     private CompletionStage<Void> finish(LoginBoxData login) {
         if (cancelled)
             return CompletableFuture.completedStage(null);
         failureMessage = "Could not initialize the signed-in Mini ERP session.";
         owner.setStatus("Checking the Mini ERP session…");
-        return AppHost.api().getStartupInfo(true).thenAcceptAsync(info -> {
+        return AppHost.api().getStartupInfo(true).thenComposeAsync(info -> {
             if (cancelled)
-                return;
+                throw new CancellationException();
             if (info.step() != StartupStep.Ready)
                 throw new IllegalStateException("The API did not accept the signed-in session.");
-            AppHost.connectionSettings.remember(address);
-            owner.setStatus("Signed in as " + login.userName() + ".");
-            signedIn = true;
+            failureMessage = "Could not load the Mini ERP desktop registry.";
+            owner.setStatus("Loading the Mini ERP workspace…");
+            return AppHost.operation("App.GetDesktopRegistry")
+                    .thenApplyAsync(packet -> new AppHostCommands(login.userName(), packet));
+        }, Platform::runLater).thenAcceptAsync(commands -> {
+            if (cancelled)
+                return;
+            try {
+                AppHost.signedIn(owner, address, commands);
+                AppHost.connectionSettings.remember(address);
+            } catch (IOException failure) {
+                throw new CompletionException(failure);
+            }
         }, Platform::runLater);
-    }
-    /** Includes in-flight authentication in the three-second budget and revokes at most once. */
-    private CompletableFuture<Void> signOut() {
-        if (logout == null) {
-            var api = AppHost.api();
-            if (authentication == null || api == null)
-                return CompletableFuture.completedFuture(null);
-            logout = authentication.handle((ok, failure) -> Boolean.TRUE.equals(ok))
-                    .thenCompose(ok -> ok ? api.signOutAsync() : CompletableFuture.<Void>completedStage(null))
-                    .toCompletableFuture().orTimeout(3, TimeUnit.SECONDS).exceptionally(failure -> {
-                        Sys.logWarn("The Mini ERP API did not confirm logout.");
-                        return null;
-                    });
-        }
-        return logout;
     }
 
     //  ● Construction
@@ -251,12 +243,12 @@ final class AppHostStartup {
         if (cancelled)
             return;
         selectServer(null).whenCompleteAsync((ignored, failure) -> {
-            if (cancelled || signedIn)
+            if (cancelled || !owner.isShowing())
                 return;
             if (failure == null) {
                 owner.close();
             } else {
-                var revocation = signOut();
+                var revocation = AppHost.signOut(authentication);
                 var message = MessageBox.error(failureMessage, owner).toCompletableFuture();
                 CompletableFuture.allOf(revocation, message).thenRunAsync(owner::close, Platform::runLater);
             }
@@ -267,23 +259,6 @@ final class AppHostStartup {
         cancelled = true;
         if (readiness != null)
             readiness.cancel(true);
-        var client = AppHost.api();
-        var pending = signOut();
-        if (pending.isDone()) {
-            AppHost.disconnect();
-            return;
-        }
-        boolean implicitExit = Platform.isImplicitExit();
-        if (implicitExit)
-            Platform.setImplicitExit(false);
-        pending.thenRunAsync(() -> {
-            try {
-                if (AppHost.api() == client)
-                    AppHost.disconnect();
-            } finally {
-                if (implicitExit)
-                    Platform.setImplicitExit(true);
-            }
-        }, Platform::runLater);
+        AppHost.disconnectAfterLogout(authentication);
     }
 }

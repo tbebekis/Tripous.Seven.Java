@@ -54,6 +54,7 @@ class RemoteStartupTest extends StartupFixture {
         final CompletableFuture<Void> release = new CompletableFuture<>();
         volatile boolean forwarded;
         volatile boolean rejectStartup;
+        volatile boolean rejectRegistry;
         volatile boolean delayLogin;
 
         //  ● Requests
@@ -65,7 +66,8 @@ class RemoteStartupTest extends StartupFixture {
             String path = http.getRequestURI();
             if (path.equals("/api/logout"))
                 logouts.incrementAndGet();
-            if (rejectStartup && path.equals("/api/startup") && http.getHeader("Authorization") != null) {
+            if (rejectRegistry && path.equals("/api/operations")
+                    || rejectStartup && path.equals("/api/startup") && http.getHeader("Authorization") != null) {
                 ((HttpServletResponse) response).setStatus(503);
                 return;
             }
@@ -176,6 +178,20 @@ class RemoteStartupTest extends StartupFixture {
         assertEquals(0, store.integerResult(active, -1));
 
         filter.rejectStartup = false;
+        filter.rejectRegistry = true;
+        var rejected = start(app);
+        login(window(LoginDialog.class), password, false);
+        var error = window(MessageBox.class);
+        assertEquals("Could not load the Mini ERP desktop registry.",
+                fx(() -> ((TextArea) error.getScene().lookup(".text-area")).getText()));
+        assertSame(rejected, fx(Ui::mainWindow));
+        click(error, "Close");
+        until(() -> !rejected.isShowing() ? Boolean.TRUE : null);
+        stop(app, rejected);
+        assertEquals(4, filter.logouts.get());
+        assertEquals(0, store.integerResult(active, -1));
+
+        filter.rejectRegistry = false;
         filter.delayLogin = true;
         var closing = start(app);
         login(window(LoginDialog.class), password, false);
@@ -186,7 +202,7 @@ class RemoteStartupTest extends StartupFixture {
         });
         filter.release.complete(null);
         stop(app, closing);
-        assertEquals(4, filter.logouts.get());
+        assertEquals(5, filter.logouts.get());
         assertEquals(0, store.integerResult(active, -1));
     }
 
