@@ -42,6 +42,14 @@ The default registry uses a public no-argument constructor. For constructor inje
 
 Call `execute(request, context)` with a `RemoteRequest` and an `AjaxOperationContext` containing the controller and user context. Unknown names return `null`. Operation exceptions propagate to the caller. The protected `getStringParam` helper preserves string whitespace and returns `null` for missing or non-string values. See [AjaxOperationsTest](../Tests/tripous-web-tests/src/test/java/tripous/webtests/AjaxOperationsTest.java) for registration, injection and dispatch examples.
 
+## WebDesk Ajax endpoint
+
+Extend `WebDeskAjaxController` in a concrete MVC controller and implement `getUserContext()` using the host's authenticated session. Pass the renderer and the application's `AjaxOperations` to the base constructor. The host must protect `POST /Ajax/Execute` with authentication and CSRF validation. The library does not install a security filter chain.
+
+The [test host security configuration](../Tests/tripous-web-tests/src/main/java/tripous/webtests/TestSecurity.java) uses Spring Security form login and a session token. After login the [workspace template](../Tests/tripous-web-tests/src/main/jte/workspace.jte) sets the context-relative Ajax URL and sends the token in the `RequestVerificationToken` header. The logout form submits the same token as `__RequestVerificationToken`.
+
+The controller accepts a JSON request, replaces missing or invalid IDs with UUIDs and sets the client type to `Web`. A successful operation returns `IsSuccess` and `Packet`. A failed operation returns HTTP 200 with `IsSuccess` set to false and a generic `ErrorText`. The test host uses 400 for malformed requests, 401 for anonymous Ajax calls, 403 for denied access or invalid tokens on signed-in requests, and 404 for unknown operations.
+
 ## Verify and run
 
 From the repository root, run
@@ -54,5 +62,7 @@ java -jar Tests/tripous-web-tests/target/tripous-web-tests-0.1.0-SNAPSHOT.jar --
 Open [the test page](http://127.0.0.1:8080/minicrm/) and choose **Show TripousJS version**. The dialog displays the version loaded by the browser. Stop the host with Ctrl+C. Omit the context path option to serve the page at the root.
 
 Open [the fragment](http://127.0.0.1:8080/minicrm/fragment?caption=Hello) to see a toolbar icon and a custom caption.
+
+Open [the test workspace](http://127.0.0.1:8080/minicrm/workspace) and sign in with username `demo` and password `demo`. Choose **Send message** to call `Test.Echo` through TripousJS, then **Sign out**. This account exists only in the loopback test host.
 
 The automated tests use random loopback ports for both deployments. They check the rendered model, partial views, escaping of request text, both icon palettes, conditional requests, stylesheet and script links, and the bytes of all 44 TripousJS resources. They also check that the source template and missing resources are unavailable over HTTP.
