@@ -18,6 +18,14 @@ Call `viewToString("partials/startup", info)` to return a fragment as a string. 
 
 Import `TripousImageEndpoints` to serve the core library's light and dark icons at `/images/toolbar/find.png` and `/images/toolbar/dark/find.png` relative to the application context. File names are case-sensitive. Missing images return 404. Each PNG carries a SHA-256 ETag and requires revalidation. A matching `If-None-Match` returns 304 without a body.
 
+## WebDesk definitions
+
+Register forms and commands in `WebDeskRegistry` during application startup. Names are case-insensitive and retain their original spelling. A standard `WebFormDef` uses its name as the module name, `WebDataForm` as the view and `WebItemPage` as the item view. A custom form can omit the module and item view. Supply its view explicitly.
+
+After registering modules, call `WebDeskRegistry.forms().checkDescriptors()`. Register explicit commands before calling `WebDeskRegistry.addFormCommands()`. This adds an asynchronous tree command for each form without an existing target, preserving the form's display mode, group, title key and required user level. Finish with `WebDeskRegistry.checkCommands()` to detect missing form targets.
+
+The form's `canAccess` checks its own security level. Applications must also check module access when opening a data form.
+
 ## Verify and run
 
 From the repository root, run

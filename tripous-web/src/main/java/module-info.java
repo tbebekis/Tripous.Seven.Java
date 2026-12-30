@@ -15,4 +15,5 @@ module tripous.web {
     requires static gg.jte.runtime;
 
     exports tripous.web;
+    exports tripous.webdesk;
 }
