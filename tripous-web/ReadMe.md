@@ -65,6 +65,12 @@ Call `RemOp.initialize()` during local host startup to register the underlying R
 
 When `WebFormName` is supplied, that specific form must qualify. When it is absent or blank, any qualifying form for the module suffices. A read-only view therefore does not restrict writes through another accessible editor for the same module. `DataModule.GetRowDefaults` is not registered for Ajax.
 
+### Lookup and Locator
+
+`Lookup.GetList` accepts a `LookupName`. WebDesk finds the first matching field in an accessible form's module, including detail tables. It replaces the request's module, table and reference field with the registered names before calling RemoteOps. A lookup without an accessible reference returns HTTP 403.
+
+`Locator.GetInfo` and `Locator.Execute` require access to the source module and at least one of its forms. For `GetInfo`, WebDesk resolves the destination module to its first accessible form in registration order. Both `Locator.Form` and `Locator.WebForm` contain that form name or an empty string when no destination is available. The shared locator definition stays unchanged. RemoteOps supplies the field mapping in `MapPlan` and executes the search.
+
 ## WebDesk Ajax endpoint
 
 Extend `WebDeskAjaxController` in a concrete MVC controller and implement `getUserContext()` using the host's authenticated session. Pass the renderer and the application's `AjaxOperations` to the base constructor. The host must protect `POST /Ajax/Execute` with authentication and CSRF validation. The library does not install a security filter chain.
@@ -89,5 +95,7 @@ Open [the fragment](http://127.0.0.1:8080/minicrm/fragment?caption=Hello) to see
 Open [the test workspace](http://127.0.0.1:8080/minicrm/workspace) and sign in with username `demo` and password `demo`. Choose **Send message** to call `Test.Echo` through TripousJS, then **Sign out**. This account exists only in the loopback test host.
 
 Add `--tripous.test.data=true` to the launch command to enable an isolated SQLite database with the `Customer` module, read-only `CustomerView` and writable `CustomerEdit`. The host deletes the file on normal shutdown. [DataModuleAjaxTest](../Tests/tripous-web-tests/src/test/java/tripous/webtests/DataModuleAjaxTest.java) exercises the seven operations through authenticated HTTP requests.
+
+The same database supplies the `Cities` lookup and `CitySearch` locator for `Customer.CityId`. The demo user can open `CityBrowse`, while an administrator resolves to `CityAdmin`. [ReferenceAjaxTest](../Tests/tripous-web-tests/src/test/java/tripous/webtests/ReferenceAjaxTest.java) covers both roles and the search results.
 
 The automated tests use random loopback ports for both deployments. They check the rendered model, partial views, escaping of request text, both icon palettes, conditional requests, stylesheet and script links, and the bytes of all 44 TripousJS resources. They also check that the source template and missing resources are unavailable over HTTP.

@@ -85,7 +85,8 @@ public final class AjaxOperations {
     }
     /** Registers the built-in WebDesk operations as a single batch for this application. */
     public synchronized void registerStandard() {
-        registerAll(List.of(GetCommands.class, GetWebForms.class, GetWebForm.class, DataModuleAjaxOperations.class));
+        registerAll(List.of(GetCommands.class, GetWebForms.class, GetWebForm.class, DataModuleAjaxOperations.class,
+                GetLookupList.class, LocatorOperation.class));
     }
 
     //  ● Execution
