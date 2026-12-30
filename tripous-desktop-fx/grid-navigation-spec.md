@@ -1,8 +1,8 @@
 # Grid Navigation Specification
 
 This document specifies the agreed behavior for standalone and bound detail
-grids under D-0011. See [editable TableView binding](../ReadMe.md#editable-tableview-binding)
-for a validation example.
+grids under D-0011. See the [editable grid tests](../Tests/tripous-desktop-tests/src/test/java/tripous/tests/fx/EditableGridTest.java)
+for executable examples.
 
 A bound JavaFX `TableView` uses cell selection. Both manually configured and
 automatically generated columns participate in navigation. Hidden columns are
