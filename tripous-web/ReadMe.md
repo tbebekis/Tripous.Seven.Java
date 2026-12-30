@@ -20,11 +20,19 @@ Import `TripousImageEndpoints` to serve the core library's light and dark icons 
 
 ## WebDesk definitions
 
-Register forms and commands in `WebDeskRegistry` during application startup. Names are case-insensitive and retain their original spelling. A standard `WebFormDef` uses its name as the module name, `WebDataForm` as the view and `WebItemPage` as the item view. A custom form can omit the module and item view. Supply its view explicitly.
+Register forms and commands in `WebDeskRegistry` during application startup. Names are case-insensitive and retain their original spelling. A standard `WebFormDef` uses its name as the module name, `WebDataForm` as the view and `WebItemPage` as the item view. A custom form can omit the module and item view. Supply its view explicitly or register a provider before validating the form.
 
 After registering modules, call `WebDeskRegistry.forms().checkDescriptors()`. Register explicit commands before calling `WebDeskRegistry.addFormCommands()`. This adds an asynchronous tree command for each form without an existing target, preserving the form's display mode, group, title key and required user level. Finish with `WebDeskRegistry.checkCommands()` to detect missing form targets.
 
 The form's `canAccess` checks its own security level. Applications must also check module access when opening a data form.
+
+## WebForm providers
+
+After checking access, pass the form, the current request's converter and the user context to `WebFormProviderContext`. Call `WebFormProviders.execute(context)` to obtain a new `WebFormProviderPacket`. The standard provider renders the configured view with the form as its model.
+
+For a custom form, annotate a provider class with `@WebFormProviderAttribute("Dashboard")` and register an instance with `WebFormProviders.register` at startup. Registration is explicit, case-insensitive and rejects duplicates. Registered providers are shared across requests. Keep request data in the context and local variables. A host can also execute a provider directly to pass additional view data for a standalone form.
+
+The packet includes HTML, ordered stylesheets and scripts, and select and filter metadata from the local module. Remote hosts can append selects from their session metadata when no local module exists. See [WebFormProviderTest](../Tests/tripous-web-tests/src/test/java/tripous/webtests/WebFormProviderTest.java) for both paths and the JSON property names used by TripousJS.
 
 ## Verify and run
 

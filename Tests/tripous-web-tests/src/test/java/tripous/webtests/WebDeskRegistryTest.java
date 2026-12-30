@@ -63,7 +63,7 @@ class WebDeskRegistryTest {
             DataRegistry.modules().remove(module);
         }
     }
-    /** Custom forms may omit the module and item template but must specify their own view. */
+    /** Custom forms without a registered provider must specify their own view. */
     @Test
     void checksCustomForm() {
         var form = WebDeskRegistry.addForm("Report", "DailyReport").setCustom(true);

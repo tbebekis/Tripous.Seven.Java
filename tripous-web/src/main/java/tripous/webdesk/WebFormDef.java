@@ -54,15 +54,15 @@ public class WebFormDef extends BaseDef {
         String key = super.getTitleKey();
         return isCustom && !isTitleKeyEmpty() ? key : String.join(" ", Strings.splitToWordList(Strings.toPlural(key)));
     }
-    /** Checks the module reference and requires an explicit template for a custom view. */
+    /** Checks the module reference and requires a template or provider for a custom form. */
     @Override
     public void checkDescriptor() {
         super.checkDescriptor();
         if (!Strings.isBlank(module()) && DataRegistry.modules().find(module()) == null) {
             throw new IllegalStateException("Web form '" + name() + "' refers to an unregistered DataModule '" + module() + "'.");
         }
-        if (isCustom && Strings.isBlank(viewName)) {
-            throw new IllegalStateException("Custom web form '" + name() + "' requires a view.");
+        if (isCustom && Strings.isBlank(viewName) && !WebFormProviders.hasCustomProvider(name())) {
+            throw new IllegalStateException("Custom web form '" + name() + "' requires a view or a registered provider.");
         }
     }
     /** Preserves unset template and module names when copying effective JSON properties. */
