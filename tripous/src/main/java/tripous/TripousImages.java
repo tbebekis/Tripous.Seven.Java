@@ -23,10 +23,14 @@ public final class TripousImages {
      * Returns null for invalid or missing names. The caller closes the returned stream.
      */
     public static InputStream open(String fileName) {
+        return open(fileName, false);
+    }
+    /** Opens the requested palette with the same file name restrictions and stream ownership. */
+    public static InputStream open(String fileName, boolean dark) {
         if (fileName == null || !fileName.endsWith(".png")
                 || fileName.indexOf('/') >= 0 || fileName.indexOf('\\') >= 0) {
             return null;
         }
-        return TripousImages.class.getResourceAsStream("images/" + fileName);
+        return TripousImages.class.getResourceAsStream((dark ? "images/dark/" : "images/") + fileName);
     }
 }

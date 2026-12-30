@@ -104,6 +104,7 @@ final class UiThemes {
         boolean first = requested == null;
         requested = name;
         palette = resolvePalette();
+        JavaFxAssets.applyPalette(!palette.equals(palettes.get(Ui.LIGHT_THEME)));
         if (first) {
             observe();
         } else {

@@ -13,6 +13,7 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URL;
 import java.util.Objects;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -26,7 +27,18 @@ public final class JavaFxAssets {
     private static final String[] folders = {"Images32", "Images16", "Images", "Assets", "Binaries", "Files"};
     private static final String[] smallFolders = {"Images16", "Images32", "Images", "Assets", "Binaries", "Files"};
     private static final CopyOnWriteArrayList<Class<?>> anchors = new CopyOnWriteArrayList<>();
-    private static final ConcurrentHashMap<String, Image> smallIcons = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Icon> smallIcons = new ConcurrentHashMap<>();
+    private static final WeakHashMap<ImageView, Icon> themedViews = new WeakHashMap<>();
+    private static boolean dark;
+
+    /** A built-in pair or a single application image. */
+    private record Icon(Image light, Image alternate) {
+        //  ● Selection
+        /** Application images remain unchanged in both palettes. */
+        Image current() {
+            return dark && alternate != null ? alternate : light;
+        }
+    }
 
     //  ● Loading
     /** Opens the resource when present. */
@@ -37,10 +49,20 @@ public final class JavaFxAssets {
             throw new UncheckedIOException(failure);
         }
     }
-    /** Gives shared icons precedence over application folders. */
-    private static InputStream findAsset(String fileName, boolean small) {
-        var stream = TripousImages.open(fileName);
-        return stream != null ? stream : open(findUrl(small ? smallFolders : folders, fileName));
+    /** Pairs only the built-in resources. Application overrides retain their own artwork. */
+    private static Icon loadIcon(String fileName, boolean small) {
+        var shared = TripousImages.open(fileName);
+        if (shared != null) {
+            return new Icon(decode(shared), decode(TripousImages.open(fileName, true)));
+        }
+        var url = findUrl(small ? smallFolders : folders, fileName);
+        var image = decode(open(url));
+        if (image == null) {
+            return null;
+        }
+        var alternate = url.equals(JavaFxAssets.class.getResource("/Images16/" + fileName))
+                ? decode(JavaFxAssets.class.getResourceAsStream("/Images16/dark/" + fileName)) : null;
+        return new Icon(image, alternate);
     }
     /** Decodes synchronously and closes the stream even on failure. */
     private static Image decode(InputStream stream) {
@@ -55,12 +77,29 @@ public final class JavaFxAssets {
         }
     }
     /** Replaces the source only after a successful load. */
-    private static boolean assign(ImageView view, Image image) {
-        if (image == null) {
+    private static boolean assign(ImageView view, Icon icon) {
+        if (icon == null || icon.current() == null) {
             return false;
         }
-        view.setImage(image);
+        if (icon.alternate() != null) {
+            themedViews.put(view, icon);
+        } else {
+            themedViews.remove(view);
+        }
+        view.setImage(icon.current());
         return true;
+    }
+    /** Refreshes live icon views without retaining closed forms or replacing custom images. */
+    static void applyPalette(boolean useDark) {
+        if (dark == useDark) {
+            return;
+        }
+        dark = useDark;
+        themedViews.forEach((view, icon) -> {
+            if (!view.imageProperty().isBound() && (view.getImage() == icon.light() || view.getImage() == icon.alternate())) {
+                view.setImage(icon.current());
+            }
+        });
     }
 
     //  ● Construction
@@ -150,7 +189,8 @@ public final class JavaFxAssets {
     }
     /** Returns a fresh stream or null for a missing asset. The caller closes the stream. */
     public static InputStream findAsset(String fileName) {
-        return findAsset(fileName, false);
+        var stream = TripousImages.open(fileName);
+        return stream != null ? stream : open(findUrl(fileName));
     }
 
     //  ● Image views
@@ -176,7 +216,7 @@ public final class JavaFxAssets {
     }
     /** Loads a specific URL without changing the view's sizing. */
     public static boolean setImage(ImageView view, URL url) {
-        return view != null && assign(view, decode(open(url)));
+        return view != null && assign(view, new Icon(decode(open(url)), null));
     }
     /** Loads an asset using the view's requested dimensions to select the preferred folder. */
     public static boolean setImage(ImageView view, String fileName) {
@@ -184,9 +224,9 @@ public final class JavaFxAssets {
             return false;
         }
         boolean small = view.getFitWidth() == 16 && view.getFitHeight() == 16;
-        var image = small ? smallIcons.computeIfAbsent(fileName, name -> decode(findAsset(name, true)))
-                : decode(findAsset(fileName));
-        return assign(view, image);
+        var icon = small ? smallIcons.computeIfAbsent(fileName, name -> loadIcon(name, true))
+                : loadIcon(fileName, false);
+        return assign(view, icon);
     }
     /** Returns a new view or null when the resource is missing or unreadable as an image. */
     public static ImageView findImage(String fileName, ImageSizeType sizeType, Dimension2D size) {

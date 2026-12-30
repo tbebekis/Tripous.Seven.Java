@@ -28,6 +28,10 @@ class TripousImagesTest {
                 assertNotNull(stream, name);
                 assertArrayEquals(signature, stream.readNBytes(signature.length), name);
             }
+            try (var dark = TripousImages.open(name, true)) {
+                assertNotNull(dark, name);
+                assertArrayEquals(signature, dark.readNBytes(signature.length), name);
+            }
         }
     }
     /** Closing one stream leaves another caller's stream at its own position. */
@@ -49,8 +53,9 @@ class TripousImagesTest {
         assertNull(TripousImages.open(null));
         for (String name : List.of("", " ", "missing.png", "accept", "accept.PNG", "Accept.png",
                 "tree_expand.png", "accept.png ", " accept.png", "accept.jpg", "./accept.png",
-                "../images/accept.png", "/accept.png", "images\\accept.png", "../TripousImages.class")) {
+                "dark/accept.png", "../images/accept.png", "/accept.png", "images\\accept.png", "../TripousImages.class")) {
             assertNull(TripousImages.open(name), name);
+            assertNull(TripousImages.open(name, true), name);
         }
     }
 }

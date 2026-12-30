@@ -8,6 +8,8 @@
 
 package tripous.tests.fx;
 
+import javafx.application.ColorScheme;
+import javafx.application.Platform;
 import javafx.geometry.Dimension2D;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
@@ -33,7 +35,11 @@ class JavaFxAssetsTest extends FxTest {
     }
     /** Compares the actual source pixels independently of the view dimensions. */
     private static void assertSource(String fileName, ImageView view) throws Exception {
-        try (var stream = TripousImages.open(fileName)) {
+        assertSource(fileName, view, false);
+    }
+    /** Compares the selected palette with the corresponding packaged PNG. */
+    private static void assertSource(String fileName, ImageView view, boolean dark) throws Exception {
+        try (var stream = TripousImages.open(fileName, dark)) {
             var expected = new Image(stream);
             var actual = view.getImage();
             assertEquals(expected.getWidth(), actual.getWidth());
@@ -117,6 +123,39 @@ class JavaFxAssetsTest extends FxTest {
     }
 
     //  ● Presentation
+    /** Already created toolbar and tree graphics follow the palette without changing application images. */
+    @Test
+    void switchesPalettes() throws Exception {
+        onFx(() -> {
+            var previous = Ui.supportedThemes();
+            try {
+                Ui.setSupportedThemes(Ui.standardThemes());
+                Ui.applyTheme("Light");
+                var button = new ToolBar().addButton("accept.png", "Accept");
+                var node = Ui.createLeafNode("Folder", 1, "folder16.png");
+                var leaf = (ImageView) node.getGraphic();
+                var light = leaf.getImage();
+                var custom = JavaFxAssets.findImage16("choice.png");
+                var replaced = JavaFxAssets.findImage16("accept.png");
+                assertTrue(JavaFxAssets.setImage(replaced, JavaFxAssets.findUrl("choice.png")));
+                for (var theme : new String[]{"Dark", "Light", "Slate", "Light", "Forest", "Light", "Coffee", "Default"}) {
+                    Ui.applyTheme(theme);
+                    boolean dark = theme.equals("Default") ? Platform.getPreferences().getColorScheme() == ColorScheme.DARK
+                            : !theme.equals("Light");
+                    assertSource("accept.png", (ImageView) button.getGraphic(), dark);
+                    assertSame(leaf, node.getGraphic());
+                    assertEquals(dark, light != leaf.getImage());
+                    assertSame(leaf.getImage(), JavaFxAssets.findImage16("folder16.png").getImage());
+                    assertSource("accept.png", custom);
+                    assertSource("error.png", replaced);
+                }
+            } finally {
+                Ui.setSupportedThemes(previous);
+                Ui.applyTheme(Ui.DEFAULT_THEME);
+            }
+            return null;
+        });
+    }
     /** Covers the C# identifiers, natural size and explicit bounds. */
     @Test
     void sizesViews() throws Exception {
