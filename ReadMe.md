@@ -92,7 +92,7 @@ For example, [TradeDataModule](Samples/MiniErp/MiniErp.Lib/src/main/java/minierp
 | --- | --- |
 | [Customer Demo](Demos/tripous-desktop-demo/) | In-memory editing, sorting, filtering, master-detail binding and undoing changes |
 | [Desktop Demos](Desktop%20Demos/ReadMe.md) | Hello Tripous, Notes, ToDo and Password Manager |
-| [MiniCrm](Samples/MiniCrm/ReadMe.md) | Customers, contacts and activities in a [local app](Samples/MiniCrm/ReadMe.md#minicrmapp) or a [remote client](Samples/MiniCrm/MiniCrm.RemApp/ReadMe.md) with its [Web API](Samples/MiniCrm/MiniCrm.WebApi/ReadMe.md) |
+| [MiniCrm](Samples/MiniCrm/ReadMe.md) | Customers, contacts and activities in a [local app](Samples/MiniCrm/ReadMe.md#minicrmapp) or a [remote client](Samples/MiniCrm/MiniCrm.RemApp/ReadMe.md) with its [Web API](Samples/MiniCrm/MiniCrm.WebApi/ReadMe.md). A [web app preview](Samples/MiniCrm/MiniCrm.WebApp/ReadMe.md) is also available. |
 | [MiniErp](Samples/MiniErp/) | Commercial documents, inventory, finance, accounting, fixed assets and reporting |
 
 See the [samples guide](Samples/ReadMe.md) for shared setup and session handling. The [earlier Java reference](https://github.com/tbebekis/Tripous.Seven.Java/blob/84a52941df40174256d05d1e6b43ad237d3bbe73/ReadMe.md) preserves the detailed API examples and database test instructions for that revision.
@@ -105,7 +105,7 @@ tripous-*/               Data, logging, remote operations, web and JavaFX librar
 Demos/                   Customer Demo
 Desktop Demos/           Four small JavaFX applications
 Samples/
-    MiniCrm/             Local client, remote client and Web API
+    MiniCrm/             Local client, remote client, Web API and web app preview
     MiniErp/             Local client, remote client and Web API
     Shared/              Common sample services
     SharedWeb/           Spring Boot support for the sample APIs

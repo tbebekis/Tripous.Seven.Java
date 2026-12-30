@@ -27,6 +27,7 @@
         <module>Samples/MiniCrm/MiniCrm.RemClient</module>
         <module>Samples/MiniCrm/MiniCrm.RemApp</module>
         <module>Samples/MiniCrm/MiniCrm.WebApi</module>
+        <module>Samples/MiniCrm/MiniCrm.WebApp</module>
         <module>Samples/MiniErp/MiniErp.Common</module>
         <module>Samples/MiniErp/MiniErp.Lib</module>
         <module>Samples/MiniErp/MiniErp.Desktop.Common</module>
@@ -37,6 +38,7 @@
         <module>Demos/tripous-desktop-demo</module>
         <module>Tests/tripous-tests</module>
         <module>Tests/tripous-web-tests</module>
+        <module>Tests/MiniCrm.WebApp</module>
     </modules>
 
     <profiles>

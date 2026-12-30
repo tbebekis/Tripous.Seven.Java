@@ -26,6 +26,10 @@ The default build uses the `Tripous.MiniCrm.Java` application folder. Confirm th
 
 For a disposable development database, run `mvn -Pdevelopment -pl :minicrm-app compile javafx:run` after installing the dependencies. This profile enables `Sys.debugMode()` for detailed error reports. The regular build disables it. The development profile uses `Tripous.MiniCrm.Java.Development` and writes its JAR under `target/development`. Do not point it at a production database. With the system setting `UseUsers` left at its development default of `false`, the sample signs in the only active user or the active account named by `TRIPOUS_MINI_CRM_DEBUG_USER`. Otherwise it prompts for credentials. The development JAR is excluded from installation and deployment.
 
+## MiniCrm.WebApp
+
+[MiniCrm.WebApp](MiniCrm.WebApp/ReadMe.md) provides the HTTPS preview of the direct browser application. It runs Spring Boot MVC with precompiled JTE views and TripousJS.
+
 ## MiniCrm.WebApi
 
 [MiniCrm.WebApi](MiniCrm.WebApi/ReadMe.md) is the Spring Boot HTTPS host for the remote clients. The host prepares the database and reports setup status on its home page. It issues session tokens and executes remote operations.

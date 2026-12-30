@@ -1,0 +1,22 @@
+body {
+    display: grid;
+    place-items: center;
+    min-height: 100dvh;
+    margin: 0;
+    background: linear-gradient(130deg, #e1f3eb, #edf2fb);
+    font: 16px/1.5 system-ui, sans-serif;
+    color: #16343f;
+}
+.welcome {
+    box-sizing: border-box;
+    width: min(420px, 92vw);
+    padding: clamp(24px, 6vw, 48px);
+    border-radius: 20px;
+    background: white;
+    box-shadow: 0 14px 50px #173a4a14;
+}
+.welcome .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.welcome h1 { margin: 36px 0 0; font: bold clamp(36px, 8vw, 48px)/1.2 system-ui; letter-spacing: -.04em; }
+.welcome p { margin: 6px 0 32px; color: #546776; }
+.welcome #About { padding: 12px 20px; border: 0; border-radius: 8px; background: #144e58; color: white; font: inherit; }
+.welcome #About:hover { background: #206673; }
