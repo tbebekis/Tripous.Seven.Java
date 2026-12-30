@@ -64,7 +64,7 @@ class RemoteDocumentFormTest extends StartupFixture {
     }
 
     //  ● Sales order
-    /** Changes the line snapshot, rejects unsaved posting and previews the new totals. */
+    /** Changes the line description, rejects unsaved posting and previews the new totals. */
     private void draft() throws Exception {
         fx(() -> {
             var row = source.listTable().findRow("Code", "DRAFT-SO-SAMPLE-001");
@@ -78,19 +78,14 @@ class RemoteDocumentFormTest extends StartupFixture {
             grid.getSelectionModel().clearAndSelect(0, grid.getColumns().getFirst());
             assertFalse(button("Post").isDisabled());
             assertTrue(button("Create…").isDisabled());
-            button("Edit Product Name").fire();
+            assertFalse(form.lookupAll(".button").stream()
+                    .anyMatch(btn -> "Edit Product Name".equals(btn.getAccessibleText())));
             return grid.getItems().getFirst();
         });
-        var input = window(InputBox.class);
+        var productName = fx(() -> line.get("ProductName"));
+        assertNotNull(productName);
         fx(() -> {
-            var edtName = (TextField) input.getScene().lookup(".text-field");
-            assertEquals(line.get("ProductName"), edtName.getText());
-            edtName.setText("Test product snapshot");
-            press(input, "OK");
-            return null;
-        });
-        until(() -> "Test product snapshot".equals(line.get("ProductName")) ? Boolean.TRUE : null);
-        fx(() -> {
+            line.set("Description", "Deliver before noon");
             line.set("UnitPrice", BigDecimal.TEN);
             button("Post").fire();
             return null;
@@ -115,7 +110,8 @@ class RemoteDocumentFormTest extends StartupFixture {
             return null;
         });
         execute(DataFormAction.Save);
-        assertEquals("Test product snapshot", fx(() -> source.getTable("TradeLine").rows().getFirst().get("ProductName")));
+        assertEquals("Deliver before noon", fx(() -> source.getTable("TradeLine").rows().getFirst().get("Description")));
+        assertEquals(productName, fx(() -> source.getTable("TradeLine").rows().getFirst().get("ProductName")));
     }
 
     //  ● Delayed calculations
@@ -296,7 +292,6 @@ class RemoteDocumentFormTest extends StartupFixture {
             assertTrue(form.itemPage().isReadOnly());
             assertFalse(form.itemPage().getDetailInfo("TradeLine").grid().isEditable());
             assertTrue(button("Post").isDisabled());
-            assertTrue(button("Edit Product Name").isDisabled());
             assertTrue(button("Recalculate").isDisabled());
             assertFalse(form.canExecute(DataFormAction.Save));
             return null;

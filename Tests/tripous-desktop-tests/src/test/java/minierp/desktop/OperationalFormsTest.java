@@ -26,7 +26,6 @@ import javafx.scene.control.Label;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TableView;
-import javafx.scene.control.TextInputControl;
 import javafx.scene.control.ToolBar;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.VBox;
@@ -640,27 +639,20 @@ class OperationalFormsTest extends FxTest {
         line.set("UnitPrice", BigDecimal.TEN);
         return document.commit(true);
     }
-    /** A detached order must ignore a late product name even when the selection has not changed. */
+    /** The line description can change independently of the product snapshot. */
     @Test
-    void detachedProductName() throws Exception {
+    void editLineDescription() throws Exception {
         Object id = tradeDraft("SalesOrder");
-        var line = onFx(() -> {
-            open("SalesOrder", id);
-            var grid = form.itemPage().getDetailInfo("TradeLine").grid();
-            grid.getSelectionModel().select(0);
-            command(form, "Edit Product Name").fire();
-            return grid.getSelectionModel().getSelectedItem();
-        });
-        awaitFx(() -> window(InputBox.class) != null, "Product name");
         onFx(() -> {
+            open("SalesOrder", id);
+            assertFalse(form.lookupAll(".button").stream()
+                    .anyMatch(btn -> "Edit Product Name".equals(btn.getAccessibleText())));
+            var grid = form.itemPage().getDetailInfo("TradeLine").grid();
+            assertTrue(grid.getColumns().stream().anyMatch(col -> "Description".equals(col.getId()) && col.isEditable()));
+            var line = grid.getItems().getFirst();
             var name = line.get("ProductName");
-            var root = window(InputBox.class).getScene().getRoot();
-            ((TextInputControl) root.lookup(".text-field")).setText("Late edit");
-            owner.setScene(null);
-            assertSame(line, form.itemPage().getDetailInfo("TradeLine").grid().getSelectionModel().getSelectedItem());
-            root.lookupAll(".button").stream().filter(Button.class::isInstance).map(Button.class::cast)
-                    .filter(Button::isDefaultButton).findFirst().orElseThrow().fire();
-            assertNull(window(InputBox.class));
+            assertNotNull(name);
+            line.set("Description", "Deliver before noon");
             assertEquals(name, line.get("ProductName"));
             return null;
         });

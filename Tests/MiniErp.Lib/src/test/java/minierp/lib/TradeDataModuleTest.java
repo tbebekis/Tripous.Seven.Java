@@ -1028,6 +1028,7 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
         startDelivery(order, store().stringResult("select Id from Warehouse where Code='WH-000001'"));
         var line = deliveryLine(order, quantity, "100");
         line.set("ProductName", "Original product label");
+        line.set("Description", "Deliver before noon");
         line.set("DiscountPercent", BigDecimal.TEN);
         order.currentRow().set("DiscountPercent", BigDecimal.TEN);
         order.currentRow().set("ShippingCity", "Original destination");
@@ -1054,6 +1055,7 @@ class TradeDataModuleTest extends RegistryVersion2Fixture {
                 var line = first.getTable("TradeLine").rows().getFirst();
                 assertEquals(original.get("Id"), line.get("SourceTradeLineId"));
                 assertEquals("Original product label", line.get("ProductName"));
+                assertEquals("Deliver before noon", line.get("Description"));
                 assertEquals(original.get("UnitOfMeasureId"), line.get("UnitOfMeasureId"));
                 amount(line, "Quantity", "5");
                 amount(line, "UnitPrice", "100");

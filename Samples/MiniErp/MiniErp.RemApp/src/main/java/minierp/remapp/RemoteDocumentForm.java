@@ -24,9 +24,7 @@ import javafx.scene.control.DatePicker;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.TextInputControl;
 import minierp.common.TradeStatus;
-import tripous.Strings;
 import tripous.data.DataRow;
-import tripous.data.DataRowState;
 import tripous.desktop.fx.*;
 
 /** Previews and posts remote drafts and creates related documents from posted items. */
@@ -34,7 +32,6 @@ public final class RemoteDocumentForm extends RemoteDataForm {
     private Button btnCalculate;
     private Button btnPost;
     private Button btnTransform;
-    private Button btnEditProductName;
     private boolean calculating;
     private boolean runningAction;
     private String postedId;
@@ -234,42 +231,6 @@ public final class RemoteDocumentForm extends RemoteDataForm {
         return menu;
     }
 
-    //  ● Product name
-    /** Returns the selected transaction line only while it still references a product. */
-    private DataRow selectedLine() {
-        var info = itemPage.findDetailInfo("TradeLine");
-        var row = info == null || info.grid() == null ? null : info.grid().getSelectionModel().getSelectedItem();
-        return row == null || row.state() == DataRowState.Deleted || row.state() == DataRowState.Detached
-                || row.isNull("ProductId") ? null : row;
-    }
-    /** Changes only the product name snapshot on the selected line. */
-    private CompletionStage<Void> executeEditProductName() {
-        if (!canEditDraft()) {
-            return CompletableFuture.completedStage(null);
-        }
-        var info = itemPage.findDetailInfo("TradeLine");
-        if (info != null && info.grid() != null && info.grid().getEditingCell() != null)
-            return MessageBox.info("Finish editing the current cell before changing the product name.", this);
-        var row = selectedLine();
-        if (row == null) {
-            return MessageBox.info("Select a line with a product first.", this);
-        }
-        Object productId = row.get("ProductId");
-        return InputBox.showModal("Product Name", Objects.toString(row.get("ProductName"), ""), this).thenCompose(input -> {
-            if (!input.result() || getScene() == null || !canEditDraft() || row != selectedLine()
-                    || !productId.equals(row.get("ProductId"))) {
-                return CompletableFuture.completedStage(null);
-            }
-            int limit = row.table().findColumn("ProductName").maxLength();
-            if (Strings.isBlank(input.value()) || input.value().length() > limit) {
-                return MessageBox.error("Enter a product name between 1 and " + limit + " characters.", this);
-            }
-            row.set("ProductName", input.value());
-            updateUi();
-            return CompletableFuture.completedStage(null);
-        });
-    }
-
     //  ● Construction
     /** Creates a registry-owned document editor. */
     public RemoteDocumentForm() {
@@ -291,10 +252,6 @@ public final class RemoteDocumentForm extends RemoteDataForm {
             btnTransform = toolBar.addDropDownButton(null, "Create…", menu);
             toolBar.placeControlAfter(btnPost, btnTransform);
         }
-        if (isTrade()) {
-            btnEditProductName = toolBar.addButton("table_edit.png", "Edit Product Name", this::executeEditProductName);
-            toolBar.placeControlAfter(btnTransform == null ? btnPost : btnTransform, btnEditProductName);
-        }
         return true;
     }
     /** Enforces the same Save policy for keyboard and toolbar commands. */
@@ -312,8 +269,6 @@ public final class RemoteDocumentForm extends RemoteDataForm {
         btnPost.setDisable(!canRunSavedAction(TradeStatus.Draft));
         if (btnTransform != null)
             btnTransform.setDisable(!canRunSavedAction(TradeStatus.Posted) || hasItemChanges());
-        if (btnEditProductName != null)
-            btnEditProductName.setDisable(!canEditDraft());
     }
     /** Locks the master and detail controls together outside draft status. */
     @Override

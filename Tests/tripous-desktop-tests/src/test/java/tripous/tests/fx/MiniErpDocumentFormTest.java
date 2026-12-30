@@ -18,7 +18,6 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
 
 import javafx.scene.Scene;
-import javafx.scene.control.Button;
 import javafx.scene.control.DatePicker;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TextInputControl;
@@ -130,12 +129,6 @@ class MiniErpDocumentFormTest extends FxTest {
             executeEdit(id).toCompletableFuture().join();
             assertNotEquals(0, new BigDecimal("7").compareTo((BigDecimal) grid.getItems().getFirst().get("Quantity")));
         }
-        /** Selects a real line before invoking the product snapshot command. */
-        void editName() {
-            itemPage.getDetailInfo("TradeLine").grid().getSelectionModel().select(0);
-            var items = toolBar.panel().getItems();
-            ((Button) items.get(items.indexOf(btnPost) + 1)).fire();
-        }
         /** Opens a delivery note prepared by the posted order. */
         CompletionStage<Void> deliver() {
             return openTransformedDocument("SalesDeliveryNote", "Sales Delivery Note",
@@ -181,7 +174,7 @@ class MiniErpDocumentFormTest extends FxTest {
     /** Dismisses the posting notification on the test toolkit. */
     private static void hideMessages() {
         for (var window : List.copyOf(Window.getWindows())) {
-            if (window instanceof MessageBox || window instanceof InputBox || window instanceof AppFormDialog) {
+            if (window instanceof MessageBox || window instanceof AppFormDialog) {
                 window.hide();
             }
         }
@@ -224,18 +217,12 @@ class MiniErpDocumentFormTest extends FxTest {
                         form.checkPendingDate();
                         form.checkConfirmation();
                         form.checkPendingLine();
-                        form.editName();
                         return null;
                     });
                     var refreshed = onFx(() -> {
-                        var input = Window.getWindows().stream().filter(InputBox.class::isInstance)
-                                .map(InputBox.class::cast).findFirst().orElseThrow();
-                        var root = input.getScene().getRoot();
-                        ((TextInputControl) root.lookup(".text-field")).setText("Custom product name");
-                        root.lookupAll(".button").stream().filter(Button.class::isInstance).map(Button.class::cast)
-                                .filter(Button::isDefaultButton).findFirst().orElseThrow().fire();
-                        var line = form.itemPage().getDetailInfo("TradeLine").grid().getSelectionModel().getSelectedItem();
-                        assertEquals("Custom product name", line.get("ProductName"));
+                        var line = order.getTable("TradeLine").rows().getFirst();
+                        var productName = line.get("ProductName");
+                        line.set("Description", "Custom line description");
                         form.execute(DataFormAction.Save).toCompletableFuture().join();
                         form.checkDraft();
                         var editor = (TextInputControl) form.itemPage().itemBinder().fieldBindings().stream()
@@ -268,6 +255,9 @@ class MiniErpDocumentFormTest extends FxTest {
                         var target = (DataForm) dialog.context().form();
                         assertEquals(DataFormState.Insert, target.formState());
                         assertEquals(2, target.module().getTable("TradeLine").rowCount());
+                        var deliveryLine = target.module().getTable("TradeLine").rows().getFirst();
+                        assertEquals(productName, deliveryLine.get("ProductName"));
+                        assertEquals("Custom line description", deliveryLine.get("Description"));
                         target.setModalResult(ModalResult.Cancel);
                         return result;
                     });

@@ -20,17 +20,13 @@ import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import minierp.common.TradeStatus;
 import minierp.lib.DocumentDataModule;
-import minierp.lib.TradeDataModule;
-import tripous.Strings;
 import tripous.data.DataRow;
-import tripous.data.DataRowState;
 import tripous.data.TripousBusinessException;
 import tripous.desktop.fx.*;
 
 /** Edits drafts, posts saved documents and opens related documents for insertion. */
 public abstract class DocumentDataForm extends AppDataForm {
     protected Button btnPost;
-    private Button btnEditProductName;
 
     /** Creates a prepared draft after the user confirms a transformation. */
     @FunctionalInterface
@@ -100,44 +96,6 @@ public abstract class DocumentDataForm extends AppDataForm {
         return !isDisposed() && !isClosing() && scene != null && scene.getWindow() != null && scene.getWindow().isShowing();
     }
 
-    //  ● Product name
-    /** Limits name editing to an editable trade document. */
-    private boolean canEditProductName() {
-        return !isDisposed() && !isClosing() && isEditableForm() && module() instanceof TradeDataModule
-                && !isDocumentLocked() && (formState() == DataFormState.Insert || formState() == DataFormState.Edit);
-    }
-    /** Returns the selected transaction line only while it still references a product. */
-    private DataRow selectedLine() {
-        var info = itemPage.findDetailInfo("TradeLine");
-        var row = info == null || info.grid() == null ? null : info.grid().getSelectionModel().getSelectedItem();
-        return row == null || row.state() == DataRowState.Deleted || row.state() == DataRowState.Detached
-                || row.isNull("ProductId") ? null : row;
-    }
-    /** Changes only the product name snapshot on the selected line. */
-    private CompletionStage<Void> executeEditProductName() {
-        if (!canEditProductName()) {
-            return CompletableFuture.completedStage(null);
-        }
-        var row = selectedLine();
-        if (row == null) {
-            return MessageBox.info("Select a line with a product first.", this);
-        }
-        Object productId = row.get("ProductId");
-        return InputBox.showModal("Product Name", Objects.toString(row.get("ProductName"), ""), this).thenCompose(input -> {
-            if (!input.result() || !hasOpenOwner() || !canEditProductName() || row != selectedLine()
-                    || !productId.equals(row.get("ProductId"))) {
-                return CompletableFuture.completedStage(null);
-            }
-            int limit = row.table().findColumn("ProductName").maxLength();
-            if (Strings.isBlank(input.value()) || input.value().length() > limit) {
-                return MessageBox.error("Enter a product name between 1 and " + limit + " characters.", this);
-            }
-            row.set("ProductName", input.value());
-            updateUi();
-            return CompletableFuture.completedStage(null);
-        });
-    }
-
     //  ● Transformations
     /** Checks both row identity and key because a reload can replace a row without changing its key. */
     private boolean isCurrentSource(DataRow source, Object sourceId) {
@@ -177,7 +135,7 @@ public abstract class DocumentDataForm extends AppDataForm {
     }
 
     //  ● Form commands
-    /** Adds posting after Save and the product name command only for trade modules. */
+    /** Places posting after Save. */
     @Override
     protected boolean createToolBar() {
         if (!super.createToolBar()) {
@@ -191,10 +149,6 @@ public abstract class DocumentDataForm extends AppDataForm {
             }
         });
         toolBar.placeControlAfter(btnSave, btnPost);
-        if (module() instanceof TradeDataModule) {
-            btnEditProductName = toolBar.addButton("table_edit.png", "Edit Product Name", this::executeEditProductName);
-            toolBar.placeControlAfter(btnPost, btnEditProductName);
-        }
         return true;
     }
     /** Restricts saving and deletion to unlocked documents and draft list rows respectively. */
@@ -203,9 +157,6 @@ public abstract class DocumentDataForm extends AppDataForm {
         super.enableCommands();
         btnSave.setDisable(btnSave.isDisable() || isDocumentLocked());
         btnPost.setDisable(!isEditableDraft() || hasChanges());
-        if (btnEditProductName != null) {
-            btnEditProductName.setDisable(!canEditProductName());
-        }
         var row = listCurrentRow();
         btnDelete.setDisable(btnDelete.isDisable() || row == null || !row.table().containsColumn("TradeStatus")
                 || !TradeStatus.Draft.name().equals(row.get("TradeStatus")));
