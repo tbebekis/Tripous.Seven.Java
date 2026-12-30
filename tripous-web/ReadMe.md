@@ -34,6 +34,14 @@ For a custom form, annotate a provider class with `@WebFormProviderAttribute("Da
 
 The packet includes HTML, ordered stylesheets and scripts, and select and filter metadata from the local module. Remote hosts can append selects from their session metadata when no local module exists. See [WebFormProviderTest](../Tests/tripous-web-tests/src/test/java/tripous/webtests/WebFormProviderTest.java) for both paths and the JSON property names used by TripousJS.
 
+## Ajax operations
+
+Create one `AjaxOperations` registry per application. Mark each concrete `AjaxOperation` with `@AjaxOperationAttribute("App.Read")` and register its class explicitly at startup. Repeat the annotation for additional names on the same class. Names are case-insensitive. A blank or duplicate name rejects the entire registration.
+
+The default registry uses a public no-argument constructor. For constructor injection, pass a factory that creates a fresh instance per call, for example `new AjaxOperations(applicationContext.getAutowireCapableBeanFactory()::createBean)`. The registry keeps the factory and invokes it only when dispatching a known operation.
+
+Call `execute(request, context)` with a `RemoteRequest` and an `AjaxOperationContext` containing the controller and user context. Unknown names return `null`. Operation exceptions propagate to the caller. The protected `getStringParam` helper preserves string whitespace and returns `null` for missing or non-string values. See [AjaxOperationsTest](../Tests/tripous-web-tests/src/test/java/tripous/webtests/AjaxOperationsTest.java) for registration, injection and dispatch examples.
+
 ## Verify and run
 
 From the repository root, run
