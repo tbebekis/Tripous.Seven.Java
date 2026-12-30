@@ -8,11 +8,13 @@
 
 package tripous.webdesk;
 
+import tripous.AppUser;
 import tripous.CommandDef;
 import tripous.CommandPlace;
 import tripous.DefList;
 import tripous.Strings;
 import tripous.UserLevel;
+import tripous.data.DataRegistry;
 
 /** Application-wide WebDesk definitions populated during host startup. */
 public final class WebDeskRegistry {
@@ -54,6 +56,18 @@ public final class WebDeskRegistry {
     /** Returns the matching form or throws if not registered. */
     public static WebFormDef getForm(String name) {
         return forms.get(name);
+    }
+
+    /** Applies the same form and module checks to navigation, lists and direct requests. */
+    static boolean canAccessForm(WebFormDef form, AppUser user) {
+        if (form == null || !form.canAccess(user)) {
+            return false;
+        }
+        if (Strings.isBlank(form.module())) {
+            return true;
+        }
+        var module = DataRegistry.modules().find(form.module());
+        return module != null && module.canAccess(user);
     }
 
     //  ● Commands

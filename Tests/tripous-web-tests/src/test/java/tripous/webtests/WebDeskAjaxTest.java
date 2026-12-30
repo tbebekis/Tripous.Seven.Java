@@ -16,6 +16,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -100,6 +101,34 @@ class WebDeskAjaxTest {
         }
     }
 
+    /** Extracts the same successful packet as tp.AjaxRequest.Execute. */
+    private static Map<?, ?> packet(HttpClient client, URI root, String csrf, String body) throws Exception {
+        var result = Json.deserialize(ajax(client, root, csrf, body, 200), Map.class);
+        assertEquals(true, result.get("IsSuccess"));
+        return (Map<?, ?>) result.get("Packet");
+    }
+    /** Verifies the complete navigation payload and the authorized precompiled partial view. */
+    private static void checkWorkspace(HttpClient client, URI root, String csrf) throws Exception {
+        String commands = "{\"OperationName\":\"App.GetCommands\"}";
+        ajax(client, root, null, commands, 403);
+        assertEquals(List.of(Map.of("Name", "Dashboard", "Title", "Dashboard", "Group", "Workspace",
+                "ImageFileName", "find.png", "PlaceIn", 4, "FormName", "Dashboard", "DisplayMode", "TabPage")),
+                packet(client, root, csrf, commands).get("Commands"));
+        String forms = "{\"OperationName\":\"App.GetWebForms\"}";
+        assertEquals(List.of(Map.of("Name", "Dashboard", "Title", "Dashboard", "Group", "Workspace")),
+                packet(client, root, csrf, forms).get("WebForms"));
+        String open = """
+                {"OperationName":"App.GetWebForm","Params":{"WebFormName":"dashboard"}}
+                """;
+        var form = (Map<?, ?>) packet(client, root, csrf, open).get("Form");
+        assertEquals("Dashboard", form.get("Name"));
+        assertEquals(true, form.get("IsCustom"));
+        assertEquals("<section>Dashboard <strong>Default</strong></section>", form.get("Html").toString().strip());
+        for (String name : List.of("Settings", "Missing", " ")) {
+            assertEquals("", ajax(client, root, csrf, open.replace("dashboard", name), 403));
+        }
+    }
+
     //  ● Authentication
     /** A host session without a Tripous user cannot invoke operations. */
     @Test
@@ -138,6 +167,7 @@ class WebDeskAjaxTest {
             ajax(client, root, before, echo, 403);
             ajax(client, root, token(other, login), echo, 403);
             checkContract(client, root, csrf);
+            checkWorkspace(client, root, csrf);
             assertEquals(403, submit(client, root.resolve("logout"), "invalid", "").statusCode());
             assertEquals(302, submit(client, root.resolve("logout"), csrf, "").statusCode());
             ajax(client, root, csrf, echo, 401);

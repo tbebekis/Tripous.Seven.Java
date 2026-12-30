@@ -42,6 +42,18 @@ The default registry uses a public no-argument constructor. For constructor inje
 
 Call `execute(request, context)` with a `RemoteRequest` and an `AjaxOperationContext` containing the controller and user context. Unknown names return `null`. Operation exceptions propagate to the caller. The protected `getStringParam` helper preserves string whitespace and returns `null` for missing or non-string values. See [AjaxOperationsTest](../Tests/tripous-web-tests/src/test/java/tripous/webtests/AjaxOperationsTest.java) for registration, injection and dispatch examples.
 
+### Standard workspace operations
+
+Call `registerStandard()` on the application's `AjaxOperations` instance during startup to enable the built-in handlers. Registration checks the entire batch before adding any names. A host that supplies its own remote workspace handlers can omit this call.
+
+| Operation | Result |
+| --- | --- |
+| `App.GetCommands` | `Commands` in navigation order, filtered by command, form and module permissions. `PlaceIn` is a numeric mask and `DisplayMode` is an enum name. |
+| `App.GetWebForms` | `WebForms` containing the name, title and group of each accessible form. |
+| `App.GetWebForm` | `Form` containing the provider packet for `Params.WebFormName`, including the rendered HTML. |
+
+Unknown and inaccessible forms both return HTTP 403 when requested directly. In the test workspace, the demo user can open `Dashboard`. The `Settings` form requires administrator access.
+
 ## WebDesk Ajax endpoint
 
 Extend `WebDeskAjaxController` in a concrete MVC controller and implement `getUserContext()` using the host's authenticated session. Pass the renderer and the application's `AjaxOperations` to the base constructor. The host must protect `POST /Ajax/Execute` with authentication and CSRF validation. The library does not install a security filter chain.

@@ -19,10 +19,12 @@ import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import tripous.StartupInfo;
+import tripous.UserLevel;
 import tripous.web.JteViewToStringConverter;
 import tripous.web.TripousImageEndpoints;
 import tripous.web.WebViewAttributes;
 import tripous.webdesk.AjaxOperations;
+import tripous.webdesk.WebDeskRegistry;
 
 /** A loopback-only browser test host with in-memory authentication and no database. */
 @SpringBootApplication(proxyBeanMethods = false)
@@ -36,12 +38,33 @@ public class WebTestHost {
     }
 
     //  ● Ajax
-    /** Registers only the operations of this host and creates them through Spring. */
+    /** Enables standard operations alongside this host's test operations. */
     @Bean
     static AjaxOperations ajaxOperations(AutowireCapableBeanFactory factory) {
         var operations = new AjaxOperations(factory::createBean);
+        operations.registerStandard();
         operations.register(TestOperation.class);
         return operations;
+    }
+
+    /** Registers an accessible and a restricted form for the lifetime of the test host. */
+    @Bean
+    static AutoCloseable workspaceDefinitions() {
+        var dashboard = WebDeskRegistry.addForm("Dashboard", "Dashboard").setCustom(true)
+                .setViewName("partials/webForm").setGroup("Workspace");
+        var settings = WebDeskRegistry.addForm("Settings", "Settings").setCustom(true)
+                .setViewName("partials/webForm").setSecurityLevel(UserLevel.Admin);
+        WebDeskRegistry.forms().checkDescriptors();
+        WebDeskRegistry.addFormCommands();
+        WebDeskRegistry.checkCommands();
+        var openDashboard = WebDeskRegistry.commands().get(dashboard.name()).setImageFileName("find.png");
+        var openSettings = WebDeskRegistry.commands().get(settings.name());
+        return () -> {
+            WebDeskRegistry.commands().remove(openDashboard);
+            WebDeskRegistry.commands().remove(openSettings);
+            WebDeskRegistry.forms().remove(dashboard);
+            WebDeskRegistry.forms().remove(settings);
+        };
     }
 
     //  ● Views

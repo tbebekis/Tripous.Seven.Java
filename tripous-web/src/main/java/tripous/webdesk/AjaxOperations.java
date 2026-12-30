@@ -13,10 +13,10 @@ import tripous.remoteops.RemoteResponse;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Modifier;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
-import java.util.TreeSet;
 import java.util.concurrent.Callable;
 import java.util.function.Function;
 
@@ -42,6 +42,32 @@ public final class AjaxOperations {
         }
     }
 
+    /** Stages all aliases before publishing a registration to the application's dispatcher. */
+    private void registerAll(List<Class<? extends AjaxOperation>> types) {
+        var pending = new TreeMap<String, Callable<AjaxOperation>>(String.CASE_INSENSITIVE_ORDER);
+        for (var type : types) {
+            if (!AjaxOperation.class.isAssignableFrom(type) || Modifier.isAbstract(type.getModifiers())
+                    || type.getTypeParameters().length != 0) {
+                throw new IllegalArgumentException("Expected a concrete Ajax operation: " + type.getName());
+            }
+            var attributes = type.getDeclaredAnnotationsByType(AjaxOperationAttribute.class);
+            if (attributes.length == 0) {
+                throw new IllegalArgumentException("The operation must declare @AjaxOperationAttribute.");
+            }
+            var create = activator(type);
+            for (var attribute : attributes) {
+                String name = attribute.value();
+                if (name.isBlank()) {
+                    throw new IllegalArgumentException("An Ajax operation name is required.");
+                }
+                if (operations.containsKey(name) || pending.putIfAbsent(name, create) != null) {
+                    throw new IllegalStateException("Ajax operation '" + name + "' is already registered.");
+                }
+            }
+        }
+        operations.putAll(pending);
+    }
+
     //  ● Construction
     /** Creates a registry for operations with accessible public no-argument constructors. */
     public AjaxOperations() {
@@ -55,26 +81,11 @@ public final class AjaxOperations {
     //  ● Registration
     /** Registers all names declared directly on the class, rejecting the entire set on any conflict. */
     public synchronized void register(Class<? extends AjaxOperation> type) {
-        Objects.requireNonNull(type, "type");
-        if (!AjaxOperation.class.isAssignableFrom(type) || Modifier.isAbstract(type.getModifiers())
-                || type.getTypeParameters().length != 0) {
-            throw new IllegalArgumentException("Expected a concrete Ajax operation: " + type.getName());
-        }
-        var names = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
-        for (var attribute : type.getDeclaredAnnotationsByType(AjaxOperationAttribute.class)) {
-            String name = attribute.value();
-            if (name.isBlank()) {
-                throw new IllegalArgumentException("An Ajax operation name is required.");
-            }
-            if (!names.add(name) || operations.containsKey(name)) {
-                throw new IllegalStateException("Ajax operation '" + name + "' is already registered.");
-            }
-        }
-        if (names.isEmpty()) {
-            throw new IllegalArgumentException("The operation must declare @AjaxOperationAttribute.");
-        }
-        var create = activator(type);
-        names.forEach(name -> operations.put(name, create));
+        registerAll(List.of(type));
+    }
+    /** Registers the built-in WebDesk operations as a single batch for this application. */
+    public synchronized void registerStandard() {
+        registerAll(List.of(GetCommands.class, GetWebForms.class, GetWebForm.class));
     }
 
     //  ● Execution
