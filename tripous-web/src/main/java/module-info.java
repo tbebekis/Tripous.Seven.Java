@@ -9,6 +9,7 @@
 /** Spring MVC support for Tripous browser applications. */
 module tripous.web {
     requires transitive tripous.remoteops;
+    requires static spring.context;
     requires static spring.web;
     requires static spring.webmvc;
     requires static gg.jte.runtime;

@@ -16,11 +16,13 @@ import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import tripous.StartupInfo;
+import tripous.web.JteViewToStringConverter;
+import tripous.web.TripousImageEndpoints;
 import tripous.web.WebViewAttributes;
 
 /** A loopback-only browser test host with no database or application session. */
 @SpringBootApplication(proxyBeanMethods = false)
-@Import(WebViewAttributes.class)
+@Import({WebViewAttributes.class, JteViewToStringConverter.class, TripousImageEndpoints.class})
 @Controller
 public class WebTestHost {
     //  ● Startup

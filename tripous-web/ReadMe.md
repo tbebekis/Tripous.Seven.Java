@@ -8,6 +8,16 @@ Import `WebViewAttributes` in the host's Spring configuration to make `contextPa
 
 The [test host](../Tests/tripous-web-tests/) owns Spring Boot MVC, the JTE starter and the `io.github.tbebekis:tripous-js` resource JAR. The JTE Maven plugin generates Java sources from [home.jte](../Tests/tripous-web-tests/src/main/jte/home.jte) before compilation. Spring uses the compiled template at runtime. The host supplies a Tripous `StartupInfo` model without opening a database.
 
+## HTML fragments
+
+Import `JteViewToStringConverter` alongside `WebViewAttributes`. The converter uses the host's HTML template engine. It is the primary `IViewToStringConverter` because each `WebController` also implements that interface. Pass the injected converter to the base constructor as in [FragmentController](../Tests/tripous-web-tests/src/main/java/tripous/webtests/FragmentController.java).
+
+Call `viewToString("partials/startup", info)` to return a fragment as a string. The optional third argument supplies named JTE parameters such as `Map.of("caption", caption)`. The renderer reserves `model` for the supplied object and `contextPath` for the current servlet context or an empty string outside a request. Each render has its own output and parameter map. Use application-defined template names relative to the template root, with or without the `.jte` suffix.
+
+## Toolbar images
+
+Import `TripousImageEndpoints` to serve the core library's light and dark icons at `/images/toolbar/find.png` and `/images/toolbar/dark/find.png` relative to the application context. File names are case-sensitive. Missing images return 404. Each PNG carries a SHA-256 ETag and requires revalidation. A matching `If-None-Match` returns 304 without a body.
+
 ## Verify and run
 
 From the repository root, run
@@ -19,4 +29,6 @@ java -jar Tests/tripous-web-tests/target/tripous-web-tests-0.1.0-SNAPSHOT.jar --
 
 Open [the test page](http://127.0.0.1:8080/minicrm/) and choose **Show TripousJS version**. The dialog displays the version loaded by the browser. Stop the host with Ctrl+C. Omit the context path option to serve the page at the root.
 
-The automated tests use random loopback ports for both deployments. They check the rendered model, escaping of request text, stylesheet and script links, and the bytes of all 44 TripousJS resources. They also check that the source template and missing resources are unavailable over HTTP.
+Open [the fragment](http://127.0.0.1:8080/minicrm/fragment?caption=Hello) to see a toolbar icon and a custom caption.
+
+The automated tests use random loopback ports for both deployments. They check the rendered model, partial views, escaping of request text, both icon palettes, conditional requests, stylesheet and script links, and the bytes of all 44 TripousJS resources. They also check that the source template and missing resources are unavailable over HTTP.

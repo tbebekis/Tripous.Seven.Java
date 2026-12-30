@@ -15,11 +15,14 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
+import java.util.HexFormat;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import tripous.TripousImages;
 import org.springframework.boot.SpringApplication;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -58,6 +61,44 @@ class WebHostTest {
         }
         assertEquals(8, count);
     }
+    /** Verifies partial rendering with default and explicit view data. */
+    private static void checkFragments(HttpClient client, URI root) throws Exception {
+        String prefix = "<section><img src=\"" + root.getPath() + "images/toolbar/find.png\" alt=\"\">";
+        String suffix = " <strong>RequiresLogin</strong></section>";
+        var plain = get(client, root.resolve("fragment"));
+        assertEquals(200, plain.statusCode());
+        assertTrue(plain.headers().firstValue("Content-Type").orElseThrow().startsWith("text/html"));
+        assertEquals(prefix + "Startup" + suffix, new String(plain.body(), StandardCharsets.UTF_8).strip());
+        String caption = URLEncoder.encode("Αθήνα <b>&", StandardCharsets.UTF_8);
+        var custom = get(client, root.resolve("fragment?caption=" + caption));
+        assertEquals(200, custom.statusCode());
+        assertEquals(prefix + "Αθήνα &lt;b&gt;&amp;" + suffix, new String(custom.body(), StandardCharsets.UTF_8).strip());
+    }
+    /** Checks the PNG bytes and both matching and stale cache validators. */
+    private static void checkImage(HttpClient client, URI root, boolean dark) throws Exception {
+        URI uri = root.resolve("images/toolbar/" + (dark ? "dark/" : "") + "find.png");
+        var response = get(client, uri);
+        assertEquals(200, response.statusCode());
+        assertEquals("image/png", response.headers().firstValue("Content-Type").orElseThrow());
+        try (var stream = TripousImages.open("find.png", dark)) {
+            assertNotNull(stream);
+            assertArrayEquals(stream.readAllBytes(), response.body());
+        }
+        String policy = "public, max-age=0, must-revalidate";
+        assertEquals(policy, response.headers().firstValue("Cache-Control").orElseThrow());
+        String tag = response.headers().firstValue("ETag").orElseThrow();
+        assertEquals("\"" + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(response.body()))
+                + "\"", tag);
+        var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(10));
+        var cached = client.send(request.setHeader("If-None-Match", tag).build(), HttpResponse.BodyHandlers.ofByteArray());
+        assertEquals(304, cached.statusCode());
+        assertEquals(0, cached.body().length);
+        assertEquals(tag, cached.headers().firstValue("ETag").orElseThrow());
+        assertEquals(policy, cached.headers().firstValue("Cache-Control").orElseThrow());
+        var stale = client.send(request.setHeader("If-None-Match", "\"old\"").build(), HttpResponse.BodyHandlers.ofByteArray());
+        assertEquals(200, stale.statusCode());
+        assertArrayEquals(response.body(), stale.body());
+    }
     /** Compares each public file with the exact bytes supplied by the Maven dependency. */
     private static void checkResources(HttpClient client, URI root) throws Exception {
         var script = WebHostTest.class.getResource("/" + RESOURCES + ASSETS + "js/tp.js");
@@ -92,6 +133,12 @@ class WebHostTest {
             URI root = URI.create("http://127.0.0.1:" + port + contextPath + "/");
             checkView(client, root);
             checkResources(client, root);
+            checkFragments(client, root);
+            checkImage(client, root, false);
+            checkImage(client, root, true);
+            for (String name : new String[]{"missing.png", "dark/missing.png", "find.PNG", "find.js", "other/find.png"}) {
+                assertEquals(404, get(client, root.resolve("images/toolbar/" + name)).statusCode(), name);
+            }
             if (!contextPath.isEmpty()) {
                 assertEquals(404, get(client, root.resolve("/" + ASSETS + "js/tp.js")).statusCode());
             }
