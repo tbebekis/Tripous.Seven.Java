@@ -12,6 +12,7 @@
         <module>tripous-logging</module>
         <module>tripous-data</module>
         <module>tripous-remoteops</module>
+        <module>tripous-web</module>
         <module>tripous-data-logging</module>
         <module>tripous-desktop-fx</module>
         <module>Desktop Demos/01-hello-tripous</module>
@@ -35,6 +36,7 @@
         <module>Samples/MiniErp/MiniErp.WebApi</module>
         <module>Demos/tripous-desktop-demo</module>
         <module>Tests/tripous-tests</module>
+        <module>Tests/tripous-web-tests</module>
     </modules>
 
     <profiles>
@@ -64,6 +66,9 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <javafx.version>25</javafx.version>
         <spring-boot.version>4.2.1</spring-boot.version>
+        <spring-framework.version>7.1.1</spring-framework.version>
+        <jte.version>3.3.0</jte.version>
+        <tripous-js.version>1.0.0</tripous-js.version>
         <sqlite-jdbc.version>3.55.0.0</sqlite-jdbc.version>
         <postgresql.version>42.7.15</postgresql.version>
         <mysql-connector-j.version>26.10.0</mysql-connector-j.version>

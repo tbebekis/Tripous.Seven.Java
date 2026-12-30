@@ -83,6 +83,7 @@ For example, [TradeDataModule](Samples/MiniErp/MiniErp.Lib/src/main/java/minierp
 | [tripous-logging](tripous-logging/) | Logging, log entries and file listeners |
 | [tripous-data-logging](tripous-data-logging/) | Database logging for the system log |
 | [tripous-remoteops](tripous-remoteops/) | Request and response contracts and operations shared by remote hosts |
+| [tripous-web](tripous-web/ReadMe.md) | Spring MVC view support for browser applications |
 | [tripous-desktop-fx](tripous-desktop-fx/) | JavaFX forms, bindings, dialogs, commands, themes and [grid navigation](tripous-desktop-fx/grid-navigation-spec.md) |
 
 ## Samples and demos
@@ -100,7 +101,7 @@ See the [samples guide](Samples/ReadMe.md) for shared setup and session handling
 
 ```text
 tripous/                 Core library
-tripous-*/               Data, logging, remote operations and JavaFX libraries
+tripous-*/               Data, logging, remote operations, web and JavaFX libraries
 Demos/                   Customer Demo
 Desktop Demos/           Four small JavaFX applications
 Samples/
@@ -115,7 +116,7 @@ pom.xml                  Root Maven project
 
 ## TripousJS
 
-[TripousJS](https://github.com/tbebekis/TripousJS) provides browser controls, data binding and the WebDesk workspace. The Java samples currently use JavaFX for the user interface. You can build and run them without a TripousJS checkout.
+[TripousJS](https://github.com/tbebekis/TripousJS) provides browser controls, data binding and the WebDesk workspace. The [MVC test host](tripous-web/ReadMe.md) renders a JTE page and loads TripousJS from a Maven Central dependency. You can build and run it without a TripousJS checkout.
 
 ## Getting started
 
