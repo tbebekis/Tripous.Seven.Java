@@ -69,7 +69,7 @@ class WorkspaceOperationsTest {
     }
 
     //  ● Registration
-    /** A conflict on the last operation must not install either list operation. */
+    /** A conflict on a later workspace operation must not install either list operation. */
     @Test
     void registersOnlyWhenRequested() throws Exception {
         var user = context(UserLevel.User);

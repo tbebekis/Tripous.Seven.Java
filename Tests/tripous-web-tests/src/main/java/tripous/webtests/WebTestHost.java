@@ -20,13 +20,14 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import tripous.StartupInfo;
 import tripous.UserLevel;
+import tripous.remoteops.RemOp;
 import tripous.web.JteViewToStringConverter;
 import tripous.web.TripousImageEndpoints;
 import tripous.web.WebViewAttributes;
 import tripous.webdesk.AjaxOperations;
 import tripous.webdesk.WebDeskRegistry;
 
-/** A loopback-only browser test host with in-memory authentication and no database. */
+/** A loopback-only browser test host with in-memory authentication and optional temporary SQLite data. */
 @SpringBootApplication(proxyBeanMethods = false)
 @Import({WebViewAttributes.class, JteViewToStringConverter.class, TripousImageEndpoints.class})
 @Controller
@@ -41,6 +42,7 @@ public class WebTestHost {
     /** Enables standard operations alongside this host's test operations. */
     @Bean
     static AjaxOperations ajaxOperations(AutowireCapableBeanFactory factory) {
+        RemOp.initialize();
         var operations = new AjaxOperations(factory::createBean);
         operations.registerStandard();
         operations.register(TestOperation.class);

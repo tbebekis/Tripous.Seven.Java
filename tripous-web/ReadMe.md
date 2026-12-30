@@ -54,6 +54,17 @@ Call `registerStandard()` on the application's `AjaxOperations` instance during 
 
 Unknown and inaccessible forms both return HTTP 403 when requested directly. In the test workspace, the demo user can open `Dashboard`. The `Settings` form requires administrator access.
 
+### Data module operations
+
+Call `RemOp.initialize()` during local host startup to register the underlying RemoteOps handlers. The application's `registerStandard()` exposes seven WebDesk operations under `DataModule.*`. The server checks the current user's access to `ModuleName` and to a matching registered form before dispatch.
+
+| Operations | Required form access |
+| --- | --- |
+| `Initialize`, `SelectList`, `Edit`, `GetFactBoxes` | Read access. `Edit` loads an existing item. |
+| `Insert`, `Commit`, `Delete` | Write access. The matching form must allow changes. |
+
+When `WebFormName` is supplied, that specific form must qualify. When it is absent or blank, any qualifying form for the module suffices. A read-only view therefore does not restrict writes through another accessible editor for the same module. `DataModule.GetRowDefaults` is not registered for Ajax.
+
 ## WebDesk Ajax endpoint
 
 Extend `WebDeskAjaxController` in a concrete MVC controller and implement `getUserContext()` using the host's authenticated session. Pass the renderer and the application's `AjaxOperations` to the base constructor. The host must protect `POST /Ajax/Execute` with authentication and CSRF validation. The library does not install a security filter chain.
@@ -76,5 +87,7 @@ Open [the test page](http://127.0.0.1:8080/minicrm/) and choose **Show TripousJS
 Open [the fragment](http://127.0.0.1:8080/minicrm/fragment?caption=Hello) to see a toolbar icon and a custom caption.
 
 Open [the test workspace](http://127.0.0.1:8080/minicrm/workspace) and sign in with username `demo` and password `demo`. Choose **Send message** to call `Test.Echo` through TripousJS, then **Sign out**. This account exists only in the loopback test host.
+
+Add `--tripous.test.data=true` to the launch command to enable an isolated SQLite database with the `Customer` module, read-only `CustomerView` and writable `CustomerEdit`. The host deletes the file on normal shutdown. [DataModuleAjaxTest](../Tests/tripous-web-tests/src/test/java/tripous/webtests/DataModuleAjaxTest.java) exercises the seven operations through authenticated HTTP requests.
 
 The automated tests use random loopback ports for both deployments. They check the rendered model, partial views, escaping of request text, both icon palettes, conditional requests, stylesheet and script links, and the bytes of all 44 TripousJS resources. They also check that the source template and missing resources are unavailable over HTTP.

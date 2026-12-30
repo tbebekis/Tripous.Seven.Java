@@ -41,7 +41,7 @@ class WebDeskAjaxTest {
 
     //  ● HTTP
     /** Reads the hidden token from the generated login form or the signed-in JTE view. */
-    private static String token(HttpClient client, URI uri) throws Exception {
+    static String token(HttpClient client, URI uri) throws Exception {
         var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(10)).build();
         var result = client.send(request, HttpResponse.BodyHandlers.ofString());
         assertEquals(200, result.statusCode());
@@ -50,7 +50,7 @@ class WebDeskAjaxTest {
         return matcher.group(1);
     }
     /** Submits the browser's form fields without following redirects. */
-    private static HttpResponse<String> submit(HttpClient client, URI uri, String token, String fields) throws Exception {
+    static HttpResponse<String> submit(HttpClient client, URI uri, String token, String fields) throws Exception {
         String body = fields + "__RequestVerificationToken=" + URLEncoder.encode(token, StandardCharsets.UTF_8);
         var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "application/x-www-form-urlencoded")
@@ -58,7 +58,7 @@ class WebDeskAjaxTest {
         return client.send(request, HttpResponse.BodyHandlers.ofString());
     }
     /** Requires each Ajax response to carry the expected status and disallow caching. */
-    private static String ajax(HttpClient client, URI root, String token, String body, int expected) throws Exception {
+    static String ajax(HttpClient client, URI root, String token, String body, int expected) throws Exception {
         var request = HttpRequest.newBuilder(root.resolve("Ajax/Execute")).timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body));
         if (token != null) {
@@ -102,7 +102,7 @@ class WebDeskAjaxTest {
     }
 
     /** Extracts the same successful packet as tp.AjaxRequest.Execute. */
-    private static Map<?, ?> packet(HttpClient client, URI root, String csrf, String body) throws Exception {
+    static Map<?, ?> packet(HttpClient client, URI root, String csrf, String body) throws Exception {
         var result = Json.deserialize(ajax(client, root, csrf, body, 200), Map.class);
         assertEquals(true, result.get("IsSuccess"));
         return (Map<?, ?>) result.get("Packet");
